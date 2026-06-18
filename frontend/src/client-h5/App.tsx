@@ -1,0 +1,54 @@
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import H5TabBar from './components/TabBar';
+
+// Pages
+import Home from './pages/Home';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import ProductList from './pages/ProductList';
+import ProductDetail from './pages/ProductDetail';
+import Cart from './pages/Cart';
+import Checkout from './pages/Checkout';
+import Orders from './pages/Orders';
+import OrderDetail from './pages/OrderDetail';
+import User from './pages/User';
+import Addresses from './pages/Addresses';
+import Coupons from './pages/Coupons';
+import Favorites from './pages/Favorites';
+import AftersaleApply from './pages/AftersaleApply';
+import AftersaleList from './pages/AftersaleList';
+import Messages from './pages/Messages';
+import Settings from './pages/Settings';
+
+export default function H5App() {
+  return (
+    <Router>
+      <div className="h5-app">
+        <Routes>
+          <Route path="/" element={<Navigate to="/h5" replace />} />
+          <Route path="/h5" element={<Home />} />
+          <Route path="/h5/login" element={<Login />} />
+          <Route path="/h5/register" element={<Register />} />
+          <Route path="/h5/products" element={<ProductList />} />
+          <Route path="/h5/products/:id" element={<ProductDetail />} />
+          <Route path="/h5/cart" element={<Cart />} />
+          <Route path="/h5/checkout" element={<Checkout />} />
+          <Route path="/h5/orders" element={<Orders />} />
+          <Route path="/h5/orders/:id" element={<OrderDetail />} />
+          <Route path="/h5/user" element={<User />} />
+          <Route path="/h5/addresses" element={<Addresses />} />
+          <Route path="/h5/coupons" element={<Coupons />} />
+          <Route path="/h5/favorites" element={<Favorites />} />
+          <Route path="/h5/aftersale" element={<AftersaleList />} />
+          <Route path="/h5/aftersale/apply/:orderId" element={<AftersaleApply />} />
+          <Route path="/h5/messages" element={<Messages />} />
+          <Route path="/h5/settings" element={<Settings />} />
+          <Route path="/h5/history" element={<Favorites />} />
+          <Route path="*" element={<Navigate to="/h5" replace />} />
+        </Routes>
+        <H5TabBar />
+      </div>
+    </Router>
+  );
+}

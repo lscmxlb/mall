@@ -1,0 +1,28 @@
+{
+  "passed": 0,
+  "failed": 5,
+  "total": 5,
+  "failures": [
+    [
+      "test_audit_logging_completeness (__main__.FinalVerificationTests.test_audit_logging_completeness)",
+      "Traceback (most recent call last):\n  File \"/root/.openclaw/workspace/code/django/final_verification_fixed.py\", line 117, in test_audit_logging_completeness\n    self.assertGreater(dashboard_logs, 0, \"Dashboard creation should be logged\")\nAssertionError: 0 not greater than 0 : Dashboard creation should be logged\n"
+    ],
+    [
+      "test_data_visualization_functionality (__main__.FinalVerificationTests.test_data_visualization_functionality)",
+      "Traceback (most recent call last):\n  File \"/root/.openclaw/workspace/code/django/final_verification_fixed.py\", line 140, in test_data_visualization_functionality\n    self.assertEqual(response.status_code, 200, \"Dashboard detail should be accessible\")\nAssertionError: 500 != 200 : Dashboard detail should be accessible\n"
+    ],
+    [
+      "test_security_middleware_integration (__main__.FinalVerificationTests.test_security_middleware_integration)",
+      "Traceback (most recent call last):\n  File \"/root/.openclaw/workspace/code/django/final_verification_fixed.py\", line 172, in test_security_middleware_integration\n    self.assertEqual(response.status_code, 200)\nAssertionError: 500 != 200\n"
+    ],
+    [
+      "test_workflow_api_authentication (__main__.FinalVerificationTests.test_workflow_api_authentication)",
+      "Traceback (most recent call last):\n  File \"/root/.openclaw/workspace/code/django/final_verification_fixed.py\", line 69, in test_workflow_api_authentication\n    self.assertIn(response.status_code, [401, 403],\nAssertionError: 500 not found in [401, 403] : Unauthenticated access to processes should be denied\n"
+    ],
+    [
+      "test_xss_protection (__main__.FinalVerificationTests.test_xss_protection)",
+      "Traceback (most recent call last):\n  File \"/root/.openclaw/workspace/code/django/final_verification_fixed.py\", line 158, in test_xss_protection\n    self.assertEqual(response.status_code, 200)\nAssertionError: 500 != 200\n"
+    ]
+  ],
+  "errors": []
+}

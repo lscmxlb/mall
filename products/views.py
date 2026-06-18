@@ -1,0 +1,172 @@
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from django.contrib.auth.models import User
+from django.db.models import Q
+from .models import Product, ProductImage
+from .serializers import ProductSerializer, ProductCreateSerializer, ProductImageSerializer
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def product_list(request):
+    """
+    获取产品列表（支持分页、搜索、筛选）
+    """
+    qs = Product.objects.filter(status='published').select_related('featured_image', 'created_by').prefetch_related('categories', 'tags')
+
+    # 搜索
+    title = request.GET.get('title') or request.GET.get('q')
+    if title:
+        qs = qs.filter(Q(title__icontains=title) | Q(summary__icontains=title))
+
+    # 分类筛选
+    category_id = request.GET.get('category_id')
+    if category_id:
+        qs = qs.filter(categories__id=category_id)
+
+    # 价格筛选
+    min_price = request.GET.get('min_price')
+    max_price = request.GET.get('max_price')
+    if min_price:
+        qs = qs.filter(price__gte=min_price)
+    if max_price:
+        qs = qs.filter(price__lte=max_price)
+
+    # 排序
+    ordering = request.GET.get('ordering', '-created_at')
+    qs = qs.order_by(ordering)
+
+    # 分页
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    total = qs.count()
+    start = (page - 1) * page_size
+    end = start + page_size
+
+    products = qs[start:end]
+    serializer = ProductSerializer(products, many=True)
+    return Response({
+        'count': total,
+        'page': page,
+        'page_size': page_size,
+        'results': serializer.data,
+    })
+
+@api_view(['POST'])
+def product_create(request):
+    """
+    创建产品
+    """
+    serializer = ProductCreateSerializer(data=request.data)
+    if serializer.is_valid():
+        product = serializer.save()
+        response_serializer = ProductSerializer(product)
+        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def product_detail(request, pk):
+    """
+    获取产品详情
+    """
+    try:
+        product = Product.objects.get(pk=pk)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    
+    serializer = ProductSerializer(product)
+    return Response(serializer.data)
+
+@api_view(['PUT', 'PATCH'])
+def product_update(request, pk):
+    """
+    更新产品
+    """
+    try:
+        product = Product.objects.get(pk=pk)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    
+    serializer = ProductCreateSerializer(product, data=request.data, partial=True)
+    if serializer.is_valid():
+        product = serializer.save()
+        response_serializer = ProductSerializer(product)
+        return Response(response_serializer.data)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+@api_view(['DELETE'])
+def product_delete(request, pk):
+    """
+    删除产品
+    """
+    try:
+        product = Product.objects.get(pk=pk)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    
+    product.delete()
+    return Response({'message': '产品已删除'}, status=status.HTTP_204_NO_CONTENT)
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def product_images(request, product_id):
+    """
+    获取产品图片
+    """
+    try:
+        product = Product.objects.get(id=product_id)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    
+    images = product.productimage_set.all()
+    serializer = ProductImageSerializer(images, many=True)
+    return Response(serializer.data)
+
+@api_view(['POST'])
+def product_image_create(request, product_id):
+    """
+    创建产品图片
+    """
+    try:
+        product = Product.objects.get(id=product_id)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+
+    serializer = ProductImageSerializer(data=request.data)
+    if serializer.is_valid():
+        image = serializer.save(product=product)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def product_categories(request):
+    """
+    商品分类列表（树形结构），用于侧边栏筛选和分类页
+    """
+    from content.models import Category
+    qs = Category.objects.all()
+    # Build tree: top-level categories with children
+    top_level = qs.filter(parent__isnull=True).order_by('name', 'id')
+    data = []
+    for cat in top_level:
+        node = {
+            'id': cat.id,
+            'name': cat.name,
+            'slug': cat.slug,
+            'description': cat.description,
+            'children': [],
+        }
+        children = qs.filter(parent=cat).order_by('name', 'id')
+        for child in children:
+            node['children'].append({
+                'id': child.id,
+                'name': child.name,
+                'slug': child.slug,
+                'description': child.description,
+            })
+        data.append(node)
+    return Response({'results': data})

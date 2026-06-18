@@ -1,0 +1,87 @@
+import { h5Api, mediaUrl } from './client';
+import { type Review } from './review';
+
+export interface Product {
+  id: number;
+  title: string;
+  slug: string;
+  summary?: string;
+  content?: string;
+  status: string;
+  price: string;
+  original_price?: string;
+  stock: number;
+  sku?: string;
+  is_featured?: boolean;
+  featured_image?: { id: number; url: string; title?: string };
+  categories?: any[];
+  tags?: any[];
+}
+
+export interface ProductImage {
+  id: number;
+  image?: { id: number; url: string; title?: string };
+  is_primary?: boolean;
+}
+
+export interface SpecType {
+  id: number;
+  name: string;
+  values: string[];
+}
+
+export const productApi = {
+  // Product list (paginated)
+  getList: (params?: {
+    page?: number;
+    page_size?: number;
+    q?: string;
+    title?: string;
+    category_id?: number;
+    min_price?: number;
+    max_price?: number;
+    ordering?: string;
+  }) => h5Api.get<{ count: number; page: number; page_size: number; results: Product[] }>('/api/products/', params),
+
+  // Product detail
+  getDetail: (id: number) => h5Api.get<Product>(`/api/products/${id}/`),
+
+  // Product images
+  getImages: (id: number) => h5Api.get<ProductImage[]>(`/api/products/${id}/images/`),
+
+  // Product spec types
+  getSpecTypes: (id: number) => h5Api.get<SpecType[]>(`/api/products/${id}/spec-types/`),
+
+  // Categories (tree)
+  getCategories: () => h5Api.get<any[]>('/api/products/categories/'),
+
+  // Reviews for a product
+  getReviews: (id: number, params?: { page?: number; page_size?: number }) =>
+    h5Api.get<{ count: number; results: Review[] }>(`/api/reviews/`, { product_id: id, ...params }),
+
+  // Toggle favorite
+  toggleFavor: (product_id: number) =>
+    h5Api.post('/api/products/favor/toggle/', { product_id }),
+
+  // My favorites
+  getFavorites: (params?: { page?: number; page_size?: number }) =>
+    h5Api.get<{ count: number; results: Product[] }>('/api/products/favors/', params),
+
+  // Browse history
+  getBrowseHistory: (params?: { page?: number; page_size?: number }) =>
+    h5Api.get<{ count: number; results: Product[] }>('/api/interaction/browse/history/', params),
+
+  // Clear browse history
+  clearBrowseHistory: () => h5Api.post('/api/interaction/browse/history/clear/'),
+
+  // Hot search terms
+  getHotSearch: () => h5Api.get<string[]>('/api/interaction/search/hot/'),
+
+  // Search history
+  getSearchHistory: () => h5Api.get<string[]>('/api/interaction/search/history/'),
+
+  // Clear search history
+  clearSearchHistory: () => h5Api.post('/api/interaction/search/history/clear/'),
+};
+
+export { mediaUrl } from './client';

@@ -1,0 +1,37 @@
+{
+  "report_title": "核心功能测试报告",
+  "test_date": "2026-03-10 02:02:39",
+  "total_tests": 4,
+  "passed": 3,
+  "failed": 1,
+  "results": [
+    {
+      "test_name": "数据库连接测试",
+      "status": "PASS",
+      "message": "数据库连接正常，用户数量: 0",
+      "details": "数据库类型: SQLite",
+      "timestamp": "2026-03-10T02:02:38.892108"
+    },
+    {
+      "test_name": "用户创建测试",
+      "status": "PASS",
+      "message": "用户 test_user_1773079358 创建成功",
+      "details": "ID: 1, 用户名: test_user_1773079358",
+      "timestamp": "2026-03-10T02:02:39.734335"
+    },
+    {
+      "test_name": "角色创建测试",
+      "status": "PASS",
+      "message": "角色 test_role_1773079359 创建成功",
+      "details": "ID: 2, 名称: test_role_1773079359",
+      "timestamp": "2026-03-10T02:02:39.736310"
+    },
+    {
+      "test_name": "操作日志记录测试",
+      "status": "FAIL",
+      "message": "操作日志测试异常: Model class audit.models.OperationLog doesn't declare an explicit app_label and isn't in an application in INSTALLED_APPS.",
+      "details": "",
+      "timestamp": "2026-03-10T02:02:39.737938"
+    }
+  ]
+}

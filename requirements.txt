@@ -1,0 +1,9 @@
+alibabacloud-credentials==1.0.9
+alibabacloud-credentials-api==1.0.0
+alibabacloud-dysmsapi20170525==4.5.1
+alibabacloud-tea==0.4.3
+alibabacloud-tea-openapi==0.4.4
+alibabacloud-tea-util==0.3.14
+alibabacloud_gateway_spi==0.0.3
+darabonba-core==1.0.6
+wechatpayv3>=2.0.2

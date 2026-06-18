@@ -1,0 +1,222 @@
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import Login from '../views/Login';
+import Dashboard from '../views/Dashboard';
+import Users from '../views/Users';
+import Roles from '../views/Roles';
+import AuditLogs from '../views/AuditLogs';
+import AuditLogDetail from '../views/AuditLogDetail';
+import PrivateRoute from '../components/routes/PrivateRoute';
+// 新增导入
+import ArticleList from '../components/management/ArticleList';
+import ArticleForm from '../components/management/ArticleForm';
+import ArticleDetail from '../components/management/ArticleDetail';
+import ProductList from '../components/management/ProductList';
+import ProductForm from '../components/management/ProductForm';
+import ProductDetail from '../components/management/ProductDetail';
+import OrderList from '../components/management/OrderList';
+import OrderForm from '../components/management/OrderForm';
+import OrderDetail from '../components/management/OrderDetail';
+// 批量操作相关导入
+import BatchOperations from '../views/batch/BatchOperations';
+import BatchOperationDetail from '../views/batch/BatchOperationDetail';
+import BatchOperationCreate from '../views/batch/BatchOperationCreate';
+// 系统配置相关导入
+import SystemConfig from '../views/system/SystemConfig';
+// 缓存管理相关导入
+import CacheManagement from '../views/cache/CacheManagement';
+import Layout from '../components/layout/Layout';
+
+// 新增导入
+import ApprovalCenter from '../views/workflow/ApprovalCenter';
+import ApprovalProcesses from '../views/workflow/ApprovalProcesses';
+import ApprovalNodeManagement from '../components/workflow/ApprovalNodeManagement';
+import ApprovalAssignmentManagement from '../components/workflow/ApprovalAssignmentManagement';
+import ScheduledTaskManagement from '../components/tools/ScheduledTaskManagement';
+import TaskDashboard from '../views/tools/TaskDashboard';
+
+// API管理相关导入
+import APIManagementView from '../views/APIManagementView';
+
+// 商户管理
+import MerchantList from '../views/merchants/MerchantList';
+import MerchantDetail from '../views/merchants/MerchantDetail';
+import MerchantForm from '../views/merchants/MerchantForm';
+import ApplicationList from '../views/merchants/ApplicationList';
+
+// 结算与财务
+import SettlementList from '../views/settlement/SettlementList';
+import SettlementDetail from '../views/settlement/SettlementDetail';
+import TransactionList from '../views/settlement/TransactionList';
+import CommissionRuleList from '../views/settlement/CommissionRuleList';
+
+// 评价管理
+import ReviewList from '../views/reviews/ReviewList';
+import ReviewDetail from '../views/reviews/ReviewDetail';
+
+// 商户看板
+import MerchantOverview from '../views/merchant-dashboard/MerchantOverview';
+
+// Phase 1 P0 - 新增
+import Cart from '../views/Cart';
+import AftersaleList from '../views/AftersaleList';
+import AftersaleDetail from '../views/AftersaleDetail';
+import AdminUserManagement from '../views/AdminUserManagement';
+
+// Phase 1 P1 - 新增
+import BrandManagement from '../views/p1/BrandManagement';
+import WarehouseManagement from '../views/p1/WarehouseManagement';
+import ExpressManagement from '../views/p1/ExpressManagement';
+import NotificationLogs from '../views/p1/NotificationLogs';
+import ConfigManagement from '../views/p1/ConfigManagement';
+import InventoryLogView from '../views/p1/InventoryLogView';
+import UserCenter from '../views/p1/UserCenter';
+import FavorList from '../views/p1/FavorList';
+import TemplateManagement from '../views/p1/TemplateManagement';
+import PayRequestLogView from '../views/p1/PayRequestLogView';
+
+// Phase 2 P2 - 新增
+import SlideManagement from '../views/p2/SlideManagement';
+import NavigationManagement from '../views/p2/NavigationManagement';
+import MessageCenter from '../views/p2/MessageCenter';
+import TraceSourceView from '../views/p2/TraceSourceView';
+import StoreManagement from '../views/p2/StoreManagement';
+
+// Phase 3 P3 - 新增
+import DiyPageBuilder from '../views/p3/DiyPageBuilder';
+import FormDesigner from '../views/p3/FormDesigner';
+import PluginMarket from '../views/p3/PluginMarket';
+import LanguageManager from '../views/p3/LanguageManager';
+import AppNavConfig from '../views/p3/AppNavConfig';
+
+// Phase 4 P4 - 新增
+import CouponManagement from '../views/p4/CouponManagement';
+import LinkManagement from '../views/p4/LinkManagement';
+import SEOSettings from '../views/p4/SEOSettings';
+import ScreeningPriceManagement from '../views/p4/ScreeningPriceManagement';
+
+// Phase 5 P5 - 新增
+import StatsDashboard from '../views/p5/StatsDashboard';
+import ProductFilter from '../views/p5/ProductFilter';
+import CartInvalidItems from '../views/p5/CartInvalidItems';
+import IntegralDeduction from '../views/p5/IntegralDeduction';
+import UserManagement from '../views/p5/UserManagement';
+
+// Product Category & Spec Management
+import CategoryManagement from '../views/products/CategoryManagement';
+import SpecManagement from '../views/products/SpecManagement';
+
+const router = createBrowserRouter([
+  {
+    path: '/',
+    element: <PrivateRoute><Layout /></PrivateRoute>,
+    children: [
+      { path: '', element: <Dashboard /> },
+      { path: 'users', element: <Users /> },
+      { path: 'roles', element: <Roles /> },
+      { path: 'audit-logs', element: <AuditLogs /> },
+      { path: 'audit-logs/detail/:id', element: <AuditLogDetail /> },
+      // 新增路由
+      { path: 'articles', element: <ArticleList /> },
+      { path: 'articles/create', element: <ArticleForm /> },
+      { path: 'articles/:id', element: <ArticleDetail /> },
+      { path: 'articles/:id/edit', element: <ArticleForm /> },
+      { path: 'products', element: <ProductList /> },
+      { path: 'products/create', element: <ProductForm /> },
+      { path: 'products/:id', element: <ProductDetail /> },
+      { path: 'products/:id/edit', element: <ProductForm /> },
+      { path: 'orders', element: <OrderList /> },
+      { path: 'orders/create', element: <OrderForm /> },
+      { path: 'orders/:id', element: <OrderDetail /> },
+      { path: 'orders/:id/edit', element: <OrderForm /> },
+      // 批量操作路由
+      { path: 'batch/operations', element: <BatchOperations /> },
+      { path: 'batch/operations/create', element: <BatchOperationCreate /> },
+      { path: 'batch/operations/:id', element: <BatchOperationDetail /> },
+      // 系统配置路由
+      { path: 'system/configs', element: <SystemConfig /> },
+      // 缓存管理路由
+      { path: 'cache/entries', element: <CacheManagement /> },
+      // 工作流路由
+      { path: 'workflow/approvals', element: <ApprovalCenter /> },
+      { path: 'workflow/processes', element: <ApprovalProcesses /> },
+      { path: 'workflow/nodes/:flowId', element: <ApprovalNodeManagement /> },
+      { path: 'workflow/assignments/:recordId', element: <ApprovalAssignmentManagement /> },
+      // 工具路由
+      { path: 'tools/tasks', element: <ScheduledTaskManagement /> },
+      // 商户管理路由
+      { path: 'merchants', element: <MerchantList /> },
+      { path: 'merchants/create', element: <MerchantForm /> },
+      { path: 'merchants/:id', element: <MerchantDetail /> },
+      { path: 'merchants/:id/edit', element: <MerchantForm /> },
+      { path: 'merchants/applications', element: <ApplicationList /> },
+      // 结算与财务路由
+      { path: 'settlement', element: <SettlementList /> },
+      { path: 'settlement/:id', element: <SettlementDetail /> },
+      { path: 'settlement/transactions', element: <TransactionList /> },
+      { path: 'settlement/commission-rules', element: <CommissionRuleList /> },
+      // 评价管理路由
+      { path: 'reviews', element: <ReviewList /> },
+      { path: 'reviews/:id', element: <ReviewDetail /> },
+      // 商户看板路由
+      { path: 'merchant-dashboard/:merchantId', element: <MerchantOverview /> },
+      // Phase 1 P0 - 新增路由
+      { path: 'cart', element: <Cart /> },
+      { path: 'aftersales', element: <AftersaleList /> },
+      { path: 'aftersales/:id', element: <AftersaleDetail /> },
+      { path: 'admin/users', element: <AdminUserManagement /> },
+      // Phase 1 P1 - 新增路由
+      { path: 'brands', element: <BrandManagement /> },
+      { path: 'warehouses', element: <WarehouseManagement /> },
+      { path: 'express', element: <ExpressManagement /> },
+      { path: 'notifications', element: <NotificationLogs /> },
+      { path: 'config', element: <ConfigManagement /> },
+      { path: 'inventory-logs', element: <InventoryLogView /> },
+      { path: 'pay-requests', element: <PayRequestLogView /> },
+      { path: 'user-center', element: <UserCenter /> },
+      { path: 'favors', element: <FavorList /> },
+      { path: 'templates', element: <TemplateManagement /> },
+      // Phase 2 P2 - 新增路由
+      { path: 'slides', element: <SlideManagement /> },
+      { path: 'navigation', element: <NavigationManagement /> },
+      { path: 'messages', element: <MessageCenter /> },
+      { path: 'trace-sources', element: <TraceSourceView /> },
+      { path: 'stores', element: <StoreManagement /> },
+      // Phase 3 P3 - 新增路由
+      { path: 'diy-pages', element: <DiyPageBuilder /> },
+      { path: 'form-designer', element: <FormDesigner /> },
+      { path: 'plugin-market', element: <PluginMarket /> },
+      { path: 'languages', element: <LanguageManager /> },
+      { path: 'app-nav', element: <AppNavConfig /> },
+      // Phase 4 P4 - 新增路由
+      { path: 'coupons', element: <CouponManagement /> },
+      { path: 'links', element: <LinkManagement /> },
+      { path: 'seo', element: <SEOSettings /> },
+      { path: 'screening-prices', element: <ScreeningPriceManagement /> },
+      // Phase 5 P5 - 新增路由
+      { path: 'stats', element: <StatsDashboard /> },
+      { path: 'product-filter', element: <ProductFilter /> },
+      { path: 'cart-invalid', element: <CartInvalidItems /> },
+      { path: 'integral-deduction', element: <IntegralDeduction /> },
+      { path: 'user-soft-delete', element: <UserManagement /> },
+      // Product Category & Spec
+      { path: 'categories', element: <CategoryManagement /> },
+      { path: 'specs', element: <SpecManagement /> },
+    ],
+  },
+  { path: '/login', element: <Login /> },
+], {
+  future: {
+    v7_startTransition: true,
+    v7_relativeSplatPath: true,
+    v7_fetcherPersist: true,
+    v7_normalizeFormMethod: true,
+    v7_partialHydration: true,
+    v7_skipActionErrorRevalidation: true,
+  },
+});
+
+export default router;
+
+export function AppRouter() {
+  return <RouterProvider router={router} />;
+}

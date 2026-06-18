@@ -1,0 +1,439 @@
+from django.db import models
+from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
+from django.contrib.contenttypes.fields import GenericForeignKey
+from products.models import Product
+
+class Order(models.Model):
+    """
+    订单模型
+    """
+    STATUS_CHOICES = [
+        ('pending', '待处理'),
+        ('confirmed', '已确认'),
+        ('shipped', '已发货'),
+        ('delivered', '已送达'),
+        ('cancelled', '已取消'),
+        ('refunded', '已退款'),
+    ]
+
+    ORDER_TYPES = [
+        ('product', '产品订单'),
+        ('service', '服务订单'),
+        ('subscription', '订阅订单'),
+    ]
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name='用户')
+    merchant = models.ForeignKey(
+        'merchants.Merchant', on_delete=models.CASCADE,
+        related_name='orders', null=True, blank=True,
+        verbose_name='所属商户'
+    )
+    order_number = models.CharField(max_length=50, unique=True, verbose_name='订单号')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    order_type = models.CharField(max_length=20, choices=ORDER_TYPES, default='product', verbose_name='订单类型')
+    order_source = models.CharField(max_length=20, default='web', verbose_name='订单来源')
+    total_amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='总金额')
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='折扣金额')
+    final_amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='实付金额')
+    payment_method = models.CharField(max_length=50, verbose_name='支付方式')
+    shipping_address = models.TextField(verbose_name='收货地址')
+    billing_address = models.TextField(verbose_name='账单地址')
+    notes = models.TextField(blank=True, verbose_name='备注')
+    merchant_remark = models.TextField(blank=True, default='', verbose_name='商家备注')
+
+    # 本地生活扩展
+    appointment_time = models.DateTimeField(null=True, blank=True, verbose_name='预约时间')
+    service_address = models.TextField(blank=True, verbose_name='上门服务地址')
+    latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='用户纬度')
+    longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True, verbose_name='用户经度')
+    distance = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, verbose_name='距离(km)')
+
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        app_label = 'orders'
+        verbose_name = '订单'
+        verbose_name_plural = '订单'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['merchant', 'status', '-created_at']),
+            models.Index(fields=['user', '-created_at']),
+        ]
+
+    def __str__(self):
+        merchant_str = f' [{self.merchant.name}]' if self.merchant else ''
+        return f'Order #{self.order_number}{merchant_str} - {self.user.username}'
+
+
+class Payment(models.Model):
+    """支付记录"""
+    STATUS_CHOICES = [
+        ('pending', '待支付'),
+        ('success', '支付成功'),
+        ('failed', '支付失败'),
+        ('refunded', '已退款'),
+    ]
+    METHOD_CHOICES = [
+        ('wechat', '微信支付'),
+        ('alipay', '支付宝'),
+        ('balance', '余额'),
+        ('cod', '货到付款'),
+        ('bank_transfer', '银行转账'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='payments', verbose_name='订单')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='支付金额')
+    payment_method = models.CharField(max_length=20, choices=METHOD_CHOICES, verbose_name='支付方式')
+    transaction_id = models.CharField(max_length=100, blank=True, verbose_name='第三方支付流水号')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    paid_at = models.DateTimeField(null=True, blank=True, verbose_name='支付时间')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        verbose_name = '支付记录'
+        verbose_name_plural = '支付记录'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Payment #{self.id} - {self.order.order_number} - {self.get_status_display()}'
+
+
+class Refund(models.Model):
+    """退款申请"""
+    STATUS_CHOICES = [
+        ('pending', '待处理'),
+        ('approved', '已批准'),
+        ('rejected', '已拒绝'),
+        ('completed', '已完成'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='refunds', verbose_name='订单')
+    merchant = models.ForeignKey('merchants.Merchant', on_delete=models.CASCADE, null=True, blank=True, verbose_name='商户')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='退款金额')
+    reason = models.TextField(verbose_name='退款原因')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='申请时间')
+    handled_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
+    handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, verbose_name='处理人')
+
+    class Meta:
+        verbose_name = '退款申请'
+        verbose_name_plural = '退款申请'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Refund #{self.id} - {self.order.order_number} - {self.get_status_display()}'
+
+class OrderItem(models.Model):
+    """
+    订单项模型
+    """
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items', verbose_name='订单')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, verbose_name='产品')
+    quantity = models.PositiveIntegerField(default=1, verbose_name='数量')
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='单价')
+    total_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='总价')
+    sku = models.CharField(max_length=100, verbose_name='SKU')
+    product_name = models.CharField(max_length=200, verbose_name='产品名称')
+    
+    class Meta:
+        verbose_name = '订单项'
+        verbose_name_plural = '订单项'
+    
+    def __str__(self):
+        return f'{self.quantity}x {self.product_name}'
+
+class OrderLog(models.Model):
+    """
+    订单操作日志
+    """
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, verbose_name='订单')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, verbose_name='操作用户')
+    action = models.CharField(max_length=50, verbose_name='操作')
+    description = models.TextField(verbose_name='描述')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        verbose_name = '订单日志'
+        verbose_name_plural = '订单日志'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.action} - {self.order.order_number}'
+
+
+class OrderStatusHistory(models.Model):
+    """订单状态变更历史"""
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='status_history', verbose_name='订单')
+    from_status = models.CharField(max_length=30, verbose_name='原状态')
+    to_status = models.CharField(max_length=30, verbose_name='新状态')
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, verbose_name='操作人')
+    reason = models.TextField(blank=True, verbose_name='原因')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='变更时间')
+
+    class Meta:
+        verbose_name = '订单状态历史'
+        verbose_name_plural = '订单状态历史'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.order.order_number}: {self.from_status} → {self.to_status}'
+
+
+class OrderAftersale(models.Model):
+    """售后申请主表"""
+    TYPE_CHOICES = [
+        ('only_refund', '仅退款'),
+        ('return_refund', '退货退款'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', '待审核'),
+        ('waiting_return', '待退货'),
+        ('reviewing', '审核中'),
+        ('completed', '已完成'),
+        ('cancelled', '已取消'),
+        ('rejected', '已拒绝'),
+    ]
+    REFUND_METHOD_CHOICES = [
+        ('original', '原路退回'),
+        ('balance', '退至余额'),
+        ('manual', '手动处理'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='aftersales', verbose_name='订单')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name='申请人')
+    type = models.CharField(max_length=20, choices=TYPE_CHOICES, verbose_name='售后类型')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='退款金额')
+    reason = models.TextField(verbose_name='申请原因')
+    images = models.TextField(blank=True, default='[]', verbose_name='凭证图片(JSON)')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    refund_method = models.CharField(max_length=20, choices=REFUND_METHOD_CHOICES, default='original', verbose_name='退款方式')
+    refund_method_text = models.CharField(max_length=50, blank=True, default='', verbose_name='退款方式说明')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='申请时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+    handled_at = models.DateTimeField(null=True, blank=True, verbose_name='处理时间')
+    handled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='handled_aftersales', verbose_name='处理人'
+    )
+
+    class Meta:
+        verbose_name = '售后申请'
+        verbose_name_plural = '售后申请'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'售后#{self.id} - {self.order.order_number} - {self.get_type_display()}'
+
+
+class OrderAftersaleStatusHistory(models.Model):
+    """售后状态变更历史"""
+    aftersale = models.ForeignKey(OrderAftersale, on_delete=models.CASCADE, related_name='status_history', verbose_name='售后申请')
+    from_status = models.CharField(max_length=30, verbose_name='原状态')
+    to_status = models.CharField(max_length=30, verbose_name='新状态')
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, verbose_name='操作人')
+    reason = models.TextField(blank=True, verbose_name='原因')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='变更时间')
+
+    class Meta:
+        verbose_name = '售后状态历史'
+        verbose_name_plural = '售后状态历史'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'售后#{self.aftersale.id}: {self.from_status} → {self.to_status}'
+
+
+class OrderDetail(models.Model):
+    """订单详情快照（下单时的商品快照）"""
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='detail_snapshots', verbose_name='订单')
+    product_id = models.PositiveIntegerField(verbose_name='商品ID')
+    product_name = models.CharField(max_length=200, verbose_name='商品名称')
+    product_image = models.CharField(max_length=500, blank=True, verbose_name='商品图片URL')
+    sku_info = models.JSONField(default=dict, blank=True, verbose_name='SKU信息快照')
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='下单时单价')
+    quantity = models.PositiveIntegerField(verbose_name='购买数量')
+    subtotal = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='小计金额')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '订单详情快照'
+        verbose_name_plural = '订单详情快照'
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.order.order_number} - {self.product_name} x {self.quantity}'
+
+
+class OrderAddress(models.Model):
+    """订单收货地址快照"""
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name='address_snapshot', verbose_name='订单')
+    name = models.CharField(max_length=100, verbose_name='收货人')
+    phone = models.CharField(max_length=20, verbose_name='联系电话')
+    province = models.CharField(max_length=50, verbose_name='省份')
+    city = models.CharField(max_length=50, verbose_name='城市')
+    district = models.CharField(max_length=50, verbose_name='区县')
+    detail = models.CharField(max_length=300, verbose_name='详细地址')
+    postal_code = models.CharField(max_length=10, blank=True, verbose_name='邮编')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '订单地址快照'
+        verbose_name_plural = '订单地址快照'
+
+    def __str__(self):
+        return f'{self.order.order_number} - {self.name} {self.phone}'
+
+
+class OrderExpress(models.Model):
+    """订单发货信息（支持多次发货/多包裹）"""
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='express_list', verbose_name='订单')
+    express = models.ForeignKey(
+        'express.Express', on_delete=models.SET_NULL, null=True, blank=True,
+        verbose_name='快递公司'
+    )
+    tracking_no = models.CharField(max_length=100, verbose_name='快递单号')
+    sender_name = models.CharField(max_length=100, blank=True, verbose_name='寄件人')
+    sender_phone = models.CharField(max_length=20, blank=True, verbose_name='寄件人电话')
+    shipped_at = models.DateTimeField(null=True, blank=True, verbose_name='发货时间')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '订单发货信息'
+        verbose_name_plural = '订单发货信息'
+
+    def __str__(self):
+        express_name = self.express.name if self.express else '未知快递'
+        return f'{self.order.order_number} - {express_name} {self.tracking_no}'
+
+
+class OrderTraceSource(models.Model):
+    """订单溯源（推广来源/流量来源）"""
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='trace_sources', verbose_name='订单')
+    source_type = models.CharField(
+        max_length=30,
+        choices=[
+            ('organic', '自然流量'),
+            ('search', '搜索'),
+            ('ad', '广告'),
+            ('share', '分享'),
+            ('coupon', '优惠券'),
+            ('affiliate', '推广链接'),
+            ('qr_code', '二维码'),
+        ],
+        default='organic',
+        verbose_name='来源类型'
+    )
+    source_name = models.CharField(max_length=100, blank=True, verbose_name='来源名称')
+    campaign_id = models.CharField(max_length=100, blank=True, verbose_name='活动ID')
+    utm_source = models.CharField(max_length=100, blank=True, verbose_name='UTM来源')
+    utm_medium = models.CharField(max_length=100, blank=True, verbose_name='UTM媒介')
+    utm_campaign = models.CharField(max_length=100, blank=True, verbose_name='UTM活动')
+    referrer_url = models.URLField(blank=True, verbose_name='来源URL')
+    share_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='shared_orders', verbose_name='分享用户'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '订单溯源'
+        verbose_name_plural = '订单溯源'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.order.order_number} - {self.get_source_type_display()}'
+
+
+class GoodsInventoryLog(models.Model):
+    """商品库存变动日志"""
+    CHANGE_TYPE_CHOICES = [
+        ('purchase', '采购入库'),
+        ('sale', '销售出库'),
+        ('return', '退货入库'),
+        ('adjust', '手动调整'),
+        ('aftersale', '售后调整'),
+        ('lock', '订单锁定'),
+        ('unlock', '订单解锁'),
+    ]
+
+    product = models.ForeignKey(
+        'products.Product', on_delete=models.CASCADE, related_name='inventory_logs',
+        verbose_name='商品'
+    )
+    sku = models.ForeignKey(
+        'products.GoodsSpecBase', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='inventory_logs', verbose_name='SKU'
+    )
+    warehouse = models.ForeignKey(
+        'warehouse.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='inventory_logs', verbose_name='仓库'
+    )
+    change_type = models.CharField(max_length=20, choices=CHANGE_TYPE_CHOICES, verbose_name='变动类型')
+    change_quantity = models.IntegerField(verbose_name='变动数量（正=增加，负=减少）')
+    before_quantity = models.PositiveIntegerField(verbose_name='变动前库存')
+    after_quantity = models.PositiveIntegerField(verbose_name='变动后库存')
+    order = models.ForeignKey(Order, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='关联订单')
+    reason = models.TextField(blank=True, verbose_name='备注原因')
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, verbose_name='操作人')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='变动时间')
+
+    class Meta:
+        verbose_name = '库存日志'
+        verbose_name_plural = '库存日志'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['product', '-created_at']),
+            models.Index(fields=['product', 'change_type']),
+        ]
+
+    def __str__(self):
+        return f'{self.product.title} {self.get_change_type_display()} {self.change_quantity:+d}'
+
+
+class PayRequestLog(models.Model):
+    """支付请求日志（第三方支付接口请求记录）"""
+    STATUS_CHOICES = [
+        ('pending', '待处理'),
+        ('success', '支付成功'),
+        ('failed', '支付失败'),
+        ('cancelled', '已取消'),
+        ('timeout', '超时'),
+    ]
+    METHOD_CHOICES = [
+        ('wechat', '微信支付'),
+        ('alipay', '支付宝'),
+        ('balance', '余额'),
+        ('unionpay', '银联'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='pay_requests', verbose_name='订单')
+    payment = models.ForeignKey(Payment, on_delete=models.SET_NULL, null=True, blank=True, related_name='request_logs', verbose_name='支付记录')
+    request_id = models.CharField(max_length=100, unique=True, verbose_name='请求流水号')
+    payment_method = models.CharField(max_length=20, choices=METHOD_CHOICES, verbose_name='支付方式')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='请求金额')
+    request_data = models.JSONField(default=dict, blank=True, verbose_name='请求参数')
+    response_data = models.JSONField(default=dict, blank=True, verbose_name='响应数据')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
+    error_msg = models.TextField(blank=True, verbose_name='错误信息')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='请求时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        verbose_name = '支付请求日志'
+        verbose_name_plural = '支付请求日志'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['order', '-created_at']),
+            models.Index(fields=['request_id']),
+        ]
+
+    def __str__(self):
+        return f'{self.order.order_number} - {self.get_payment_method_display()} - {self.get_status_display()}'
+
+
+# P5 models
+from orders.models_p5 import *  # noqa: F401,F403

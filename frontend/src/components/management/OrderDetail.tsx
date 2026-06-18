@@ -1,0 +1,255 @@
+import React, { useState, useEffect } from 'react';
+import { Card, Button, Tag, Divider, Space, Table, Typography, Tabs } from 'antd';
+import { EditOutlined, ArrowLeftOutlined } from '@ant-design/icons';
+import { useNavigate, useParams } from 'react-router-dom';
+import { orderApi } from '../../services/api';
+import OrderOperations from './OrderOperations';
+
+const { Text } = Typography;
+const { TabPane } = Tabs;
+
+const OrderDetail: React.FC = () => {
+  const navigate = useNavigate();
+  const params = useParams();
+  const [order, setOrder] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [orderItems, setOrderItems] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState('info');
+
+  // 获取订单详情
+  const fetchOrder = async (id: number) => {
+    setLoading(true);
+    try {
+      const response = await orderApi.detail(id);
+      setOrder(response.data);
+      
+      // 获取订单项
+      const itemsResponse = await orderApi.getOrderItems(id);
+      setOrderItems(itemsResponse.data || []);
+    } catch (error) {
+      console.error('获取订单详情失败:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (params.id) {
+      fetchOrder(Number(params.id));
+    }
+  }, [params.id]);
+
+  if (loading) {
+    return <div>加载中...</div>;
+  }
+
+  if (!order) {
+    return <div>订单不存在</div>;
+  }
+
+  // 状态标签
+  const getStatusTag = () => {
+    switch (order.status) {
+      case 'pending':
+        return <Tag color="blue">待处理</Tag>;
+      case 'confirmed':
+        return <Tag color="cyan">已确认</Tag>;
+      case 'shipped':
+        return <Tag color="orange">已发货</Tag>;
+      case 'delivered':
+        return <Tag color="green">已送达</Tag>;
+      case 'cancelled':
+        return <Tag color="red">已取消</Tag>;
+      case 'refunded':
+        return <Tag color="purple">已退款</Tag>;
+      default:
+        return <Tag>{order.status}</Tag>;
+    }
+  };
+
+  // 订单类型标签
+  const getOrderTypeTag = () => {
+    switch (order.order_type) {
+      case 'product':
+        return <Tag color="geekblue">产品订单</Tag>;
+      case 'service':
+        return <Tag color="volcano">服务订单</Tag>;
+      case 'subscription':
+        return <Tag color="magenta">订阅订单</Tag>;
+      default:
+        return <Tag>{order.order_type}</Tag>;
+    }
+  };
+
+  // 订单项表格列配置
+  const orderItemColumns = [
+    {
+      title: '产品',
+      dataIndex: 'product_name',
+      key: 'product_name',
+    },
+    {
+      title: 'SKU',
+      dataIndex: 'sku',
+      key: 'sku',
+    },
+    {
+      title: '数量',
+      dataIndex: 'quantity',
+      key: 'quantity',
+    },
+    {
+      title: '单价',
+      dataIndex: 'unit_price',
+      key: 'unit_price',
+      render: (price: string) => `¥${price}`,
+    },
+    {
+      title: '总价',
+      dataIndex: 'total_price',
+      key: 'total_price',
+      render: (price: string) => `¥${price}`,
+    },
+  ];
+
+  // 刷新订单数据
+  const refreshOrderData = () => {
+    fetchOrder(Number(params.id));
+  };
+
+  return (
+    <div>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Button 
+          icon={<ArrowLeftOutlined />}
+          onClick={() => navigate('/orders')}
+          style={{ marginBottom: 12 }}
+        >
+          返回列表
+        </Button>
+        <Space>
+          <Button 
+            icon={<EditOutlined />}
+            onClick={() => navigate(`/orders/${order.id}/edit`)}
+          >
+            编辑
+          </Button>
+        </Space>
+      </div>
+
+      <Card title={`订单 #${order.order_number}`} extra={getStatusTag()}>
+        <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key)}>
+          <TabPane tab="订单信息" key="info">
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
+                <div>
+                  <strong>用户:</strong> {order.user.username} ({order.user.email})
+                </div>
+                <div>
+                  <strong>类型:</strong> {getOrderTypeTag()}
+                </div>
+                <div>
+                  <strong>状态:</strong> {getStatusTag()}
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+                <div>
+                  <strong>总金额:</strong> <Text strong>¥{order.total_amount}</Text>
+                </div>
+                <div>
+                  <strong>折扣金额:</strong> <Text strong>¥{order.discount_amount}</Text>
+                </div>
+                <div>
+                  <strong>实付金额:</strong> <Text strong style={{ color: '#52c41a' }}>¥{order.final_amount}</Text>
+                </div>
+                <div>
+                  <strong>支付方式:</strong> {order.payment_method}
+                </div>
+              </div>
+
+              <Divider />
+
+              <div>
+                <strong>收货地址:</strong>
+                <p style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{order.shipping_address}</p>
+              </div>
+
+              <Divider />
+
+              <div>
+                <strong>账单地址:</strong>
+                <p style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{order.billing_address}</p>
+              </div>
+
+              {order.notes && (
+                <>
+                  <Divider />
+                  <div>
+                    <strong>备注:</strong>
+                    <p style={{ marginTop: 8 }}>{order.notes}</p>
+                  </div>
+                </>
+              )}
+
+              <Divider />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16 }}>
+                <div>
+                  <strong>创建时间:</strong> {new Date(order.created_at).toLocaleString()}
+                </div>
+                <div>
+                  <strong>更新时间:</strong> {new Date(order.updated_at).toLocaleString()}
+                </div>
+              </div>
+            </div>
+          </TabPane>
+          
+          <TabPane tab="订单操作" key="operations">
+            <OrderOperations order={order} onOrderUpdated={refreshOrderData} />
+          </TabPane>
+          
+          <TabPane tab="订单项" key="items">
+            <Table
+              columns={orderItemColumns}
+              dataSource={orderItems}
+              pagination={false}
+              rowKey="id"
+            />
+          </TabPane>
+          
+          <TabPane tab="操作日志" key="logs">
+            <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+              {order.logs && order.logs.length > 0 ? (
+                order.logs.map((log: any, index: number) => (
+                  <div key={index} style={{ marginBottom: 16, padding: '12px', border: '1px solid #f0f0f0', borderRadius: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <strong>{log.action}</strong>
+                      <span style={{ color: '#999', fontSize: '12px' }}>
+                        {new Date(log.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    {log.description && (
+                      <div style={{ color: '#666' }}>{log.description}</div>
+                    )}
+                    {log.user && (
+                      <div style={{ marginTop: 4, fontSize: '12px', color: '#999' }}>
+                        操作人: {log.user.username}
+                      </div>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <div style={{ textAlign: 'center', color: '#999', padding: '20px' }}>
+                  暂无操作日志
+                </div>
+              )}
+            </div>
+          </TabPane>
+        </Tabs>
+      </Card>
+    </div>
+  );
+};
+
+export default OrderDetail;

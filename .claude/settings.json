@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl *)",
+      "Bash(lsof *)",
+      "Bash(ps *)",
+      "Bash(django-env/bin/python manage.py *)",
+      "Bash(django-env/bin/pip install *)",
+      "Bash(django-env/bin/pip *)",
+      "Bash(source django-env/bin/activate)",
+      "Bash(npx *)",
+      "Bash(django-env/bin/pytest *)",
+      "Bash(django-env/bin/python *)",
+      "Edit",
+      "Write",
+      "NotebookEdit"
+    ]
+  }
+}

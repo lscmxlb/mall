@@ -1,0 +1,443 @@
+// API configuration - domain-specific API services
+import { apiClient } from './apiClient';
+
+export const API_BASE_URL = '/api';
+
+export const api = {
+  get: async (url: string, params?: Record<string, any>) => {
+    const res = await apiClient.get(url, params);
+    return res.data;
+  },
+  post: async (url: string, data?: any) => {
+    const res = await apiClient.post(url, data);
+    return res.data;
+  },
+  put: async (url: string, data?: any) => {
+    const res = await apiClient.put(url, data);
+    return res.data;
+  },
+  delete: async (url: string) => {
+    const res = await apiClient.delete(url);
+    return res.data;
+  },
+};
+
+// Product API
+export const productApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/products/', params),
+  detail: (id: number) => apiClient.get(`/products/${id}/`),
+  create: (data: any) => apiClient.post('/products/', data),
+  update: (id: number, data: any) => apiClient.put(`/products/${id}/`, data),
+  delete: (id: number) => apiClient.delete(`/products/${id}/`),
+  getProductImages: (id: number) => apiClient.get(`/products/${id}/images/`),
+  setProductImagePrimary: (imageId: number) => apiClient.put(`/products/images/${imageId}/set-primary/`),
+  deleteProductImage: (imageId: number) => apiClient.delete(`/products/images/${imageId}/delete/`),
+};
+
+// Order API
+export const orderApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/orders/', params),
+  detail: (id: number) => apiClient.get(`/orders/${id}/`),
+  create: (data: any) => apiClient.post('/orders/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/orders/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/orders/${id}/delete/`),
+  getOrderItems: (orderId: number) => apiClient.get(`/orders/${orderId}/items/`),
+  createOrderItem: (orderId: number, data: any) => apiClient.post(`/orders/${orderId}/items/`, data),
+  getOrderLogs: (orderId: number) => apiClient.get(`/orders/${orderId}/logs/`),
+  // Status transitions
+  confirm: (id: number) => apiClient.put(`/orders/${id}/confirm/`),
+  complete: (id: number) => apiClient.put(`/orders/${id}/complete/`),
+  cancel: (id: number) => apiClient.put(`/orders/${id}/cancel/`),
+  transition: (id: number, status: string) => apiClient.put(`/orders/${id}/transition/`, { status }),
+  // Payments
+  payments: (orderId?: number) => {
+    const url = orderId ? `/orders/${orderId}/payments/` : '/orders/payments/';
+    return apiClient.get(url);
+  },
+  createPayment: (data: any) => apiClient.post('/orders/payments/create/', data),
+  // Refunds
+  refunds: (params?: Record<string, any>) => apiClient.get('/orders/refunds/', params),
+  createRefund: (data: any) => apiClient.post('/orders/refunds/', data),
+  approveRefund: (id: number) => apiClient.put(`/orders/refunds/${id}/approve/`),
+  rejectRefund: (id: number) => apiClient.put(`/orders/refunds/${id}/reject/`),
+};
+
+// User API
+export const userApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/users/', params),
+  detail: (id: number) => apiClient.get(`/users/${id}/`),
+  create: (data: any) => apiClient.post('/users/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/users/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/users/${id}/delete/`),
+};
+
+// Article API
+export const articleApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/articles/', params),
+  detail: (id: number) => apiClient.get(`/articles/${id}/`),
+  create: (data: any) => apiClient.post('/articles/', data),
+  update: (id: number, data: any) => apiClient.put(`/articles/${id}/`, data),
+  delete: (id: number) => apiClient.delete(`/articles/${id}/`),
+};
+
+// Role API
+export const roleApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/roles/', params),
+  detail: (id: number) => apiClient.get(`/roles/${id}/`),
+  create: (data: any) => apiClient.post('/roles/', data),
+  update: (id: number, data: any) => apiClient.put(`/roles/${id}/`, data),
+  delete: (id: number) => apiClient.delete(`/roles/${id}/`),
+};
+
+// Re-export domain APIs
+export * from './merchantApi';
+export * from './settlementApi';
+export * from './reviewApi';
+export * from './dashboardApi';
+export * from './auditLogApi';
+
+// SKU API
+export const skuApi = {
+  getSpecTypes: (productId: number) => apiClient.get(`/products/${productId}/spec-types/`),
+  addSpecType: (productId: number, data: any) => apiClient.post(`/products/${productId}/spec-types/`, data),
+  deleteSpecType: (specTypeId: number) => apiClient.delete(`/products/spec-types/${specTypeId}/`),
+  getSpecValues: (specTypeId: number) => apiClient.get(`/spec-values/${specTypeId}/`),
+  addSpecValue: (specTypeId: number, data: any) => apiClient.post(`/products/spec-values/${specTypeId}/create/`, data),
+  deleteSpecValue: (specValueId: number) => apiClient.delete(`/products/spec-values/${specValueId}/delete/`),
+  getSkus: (productId: number) => apiClient.get(`/products/${productId}/skus/`),
+  saveSku: (productId: number, data: any) => apiClient.post(`/products/${productId}/skus/save/`, data),
+  deleteSku: (skuId: number) => apiClient.delete(`/products/skus/${skuId}/`),
+  updateSkuInventory: (skuId: number, data: any) => apiClient.post(`/products/skus/${skuId}/inventory/`, data),
+};
+
+// Cart API
+export const cartApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/cart/items/', params),
+  add: (data: {product_id: number; sku_id?: number; quantity?: number}) => apiClient.post('/cart/add/', data),
+  update: (item_id: number, quantity: number) => apiClient.post('/cart/update/', {item_id, quantity}),
+  remove: (item_id: number) => apiClient.post('/cart/remove/', {item_id}),
+  removeBatch: (item_ids: number[]) => apiClient.post('/cart/remove_batch/', {item_ids}),
+  clear: () => apiClient.post('/cart/clear/', {}),
+  count: () => apiClient.get('/cart/count/'),
+};
+
+// Aftersale API
+export const aftersaleApi = {
+  apply: (data: any) => apiClient.post('/aftersale/apply/', data),
+  list: (params?: Record<string, any>) => apiClient.get('/aftersale/list/', params),
+  detail: (id: number) => apiClient.get(`/aftersale/${id}/`),
+  cancel: (id: number) => apiClient.post('/aftersale/cancel/', {aftersale_id: id}),
+  adminAudit: (id: number, action: string, reason?: string) => apiClient.post('/admin/aftersale/audit/', {aftersale_id: id, action, reason}),
+  confirmReturn: (id: number, reason?: string) => apiClient.post('/admin/aftersale/confirm_return/', {aftersale_id: id, reason}),
+};
+
+// Admin API
+export const adminApi = {
+  listUsers: (params?: Record<string, any>) => apiClient.get('/admin/users/', params),
+  getUser: (id: number) => apiClient.get(`/admin/users/${id}/`),
+  updateUser: (id: number, data: any) => apiClient.put(`/admin/users/${id}/update/`, data),
+  toggleStatus: (id: number) => apiClient.post(`/admin/users/${id}/toggle_status/`, {}),
+  getDashboard: () => apiClient.get('/admin/dashboard/'),
+  listAddresses: (userId: number) => apiClient.get(`/admin/users/${userId}/addresses/`),
+  createAddress: (userId: number, data: any) => apiClient.post(`/admin/users/${userId}/addresses/create/`, data),
+  updateAddress: (userId: number, addressId: number, data: any) => apiClient.put(`/admin/users/${userId}/addresses/${addressId}/update/`, data),
+  deleteAddress: (userId: number, addressId: number) => apiClient.delete(`/admin/users/${userId}/addresses/${addressId}/delete/`),
+};
+
+// Brand API
+export const brandApi = {
+  listCategories: () => apiClient.get('/brand/categories/'),
+  createCategory: (data: any) => apiClient.post('/brand/categories/create/', data),
+  listBrands: (params?: Record<string, any>) => apiClient.get('/brand/list/', params),
+  createBrand: (data: any) => apiClient.post('/brand/create/', data),
+  updateBrand: (id: number, data: any) => apiClient.put(`/brand/${id}/update/`, data),
+  deleteBrand: (id: number) => apiClient.delete(`/brand/${id}/delete/`),
+};
+
+// Warehouse API
+export const warehouseApi = {
+  list: () => apiClient.get('/warehouse/list/'),
+  create: (data: any) => apiClient.post('/warehouse/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/warehouse/${id}/update/`, data),
+  listGoods: (params?: Record<string, any>) => apiClient.get('/warehouse/goods/', params),
+  updateGoods: (id: number, data: any) => apiClient.put(`/warehouse/goods/${id}/update/`, data),
+};
+
+// Express API
+export const expressApi = {
+  list: () => apiClient.get('/express/list/'),
+  listAdmin: () => apiClient.get('/express/admin/list/'),
+  create: (data: any) => apiClient.post('/express/admin/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/express/admin/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/express/admin/${id}/delete/`),
+};
+
+// Notifications API
+export const notificationApi = {
+  listSms: (params?: Record<string, any>) => apiClient.get('/notifications/sms/', params),
+  listEmail: (params?: Record<string, any>) => apiClient.get('/notifications/email/', params),
+};
+
+// User P1 API (Integral, Address, Platform)
+export const userP1Api = {
+  getIntegralBalance: () => apiClient.get('/users/integral/balance/'),
+  getIntegralLogs: (params?: Record<string, any>) => apiClient.get('/users/integral/logs/', params),
+  getAddresses: () => apiClient.get('/users/addresses/'),
+  createAddress: (data: any) => apiClient.post('/users/address/create/', data),
+  updateAddress: (id: number, data: any) => apiClient.put(`/users/address/${id}/update/`, data),
+  deleteAddress: (id: number) => apiClient.delete(`/users/address/${id}/delete/`),
+  getPlatforms: () => apiClient.get('/users/platforms/'),
+  unbindPlatform: (data: any) => apiClient.post('/users/platform/unbind/', data),
+};
+
+// Products P1 API (SpecTemplate, ParamsTemplate, Favor)
+export const productsP1Api = {
+  listSpecTemplates: () => apiClient.get('/products/spec-templates/'),
+  createSpecTemplate: (data: any) => apiClient.post('/products/spec-templates/create/', data),
+  deleteSpecTemplate: (id: number) => apiClient.delete(`/products/spec-templates/${id}/delete/`),
+  listParamsTemplates: () => apiClient.get('/products/params-templates/'),
+  createParamsTemplate: (data: any) => apiClient.post('/products/params-templates/create/', data),
+  deleteParamsTemplate: (id: number) => apiClient.delete(`/products/params-templates/${id}/delete/`),
+  listFavors: () => apiClient.get('/products/favors/'),
+  toggleFavor: (data: any) => apiClient.post('/products/favor/toggle/', data),
+};
+
+// Orders P1 API
+export const ordersP1Api = {
+  getOrderDetails: (orderId: number) => apiClient.get(`/api/orders/orders/${orderId}/details/`),
+  getOrderAddress: (orderId: number) => apiClient.get(`/api/orders/orders/${orderId}/address/`),
+  listInventoryLogs: (params?: Record<string, any>) => apiClient.get('/api/orders/inventory-logs/', params),
+  listPayRequests: (params?: Record<string, any>) => apiClient.get('/api/orders/pay-requests/', params),
+};
+
+// Config API
+export const configApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/api/batch/config/', params),
+  create: (data: any) => apiClient.post('/api/batch/config/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/api/batch/config/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/api/batch/config/${id}/delete/`),
+  getPublic: () => apiClient.get('/api/batch/config/public/'),
+};
+
+// Display API (P2 - Slides, Navigation, QuickNav)
+export const displayApi = {
+  listSlides: () => apiClient.get('/api/display/slides/'),
+  listSlidesAdmin: () => apiClient.get('/api/display/admin/slides/'),
+  createSlide: (data: any) => apiClient.post('/api/display/admin/slides/create/', data),
+  updateSlide: (id: number, data: any) => apiClient.put(`/api/display/admin/slides/${id}/update/`, data),
+  deleteSlide: (id: number) => apiClient.delete(`/api/display/admin/slides/${id}/delete/`),
+  listNavigation: (params?: Record<string, any>) => apiClient.get('/api/display/navigation/', params),
+  listNavigationAdmin: () => apiClient.get('/api/display/admin/navigation/'),
+  createNavigation: (data: any) => apiClient.post('/api/display/admin/navigation/create/', data),
+  updateNavigation: (id: number, data: any) => apiClient.put(`/api/display/admin/navigation/${id}/update/`, data),
+  deleteNavigation: (id: number) => apiClient.delete(`/api/display/admin/navigation/${id}/delete/`),
+  listQuickNav: () => apiClient.get('/api/display/quick-nav/'),
+};
+
+// Interaction API (P2 - Search, Browse, Messages)
+export const interactionApi = {
+  recordSearch: (data: any) => apiClient.post('/api/interaction/search/record/', data),
+  getSearchHistory: () => apiClient.get('/api/interaction/search/history/'),
+  clearSearchHistory: () => apiClient.delete('/api/interaction/search/history/clear/'),
+  getBrowseHistory: () => apiClient.get('/api/interaction/browse/history/'),
+  clearBrowseHistory: () => apiClient.delete('/api/interaction/browse/history/clear/'),
+  listMessages: (params?: Record<string, any>) => apiClient.get('/api/interaction/messages/', params),
+  getMessage: (id: number) => apiClient.get(`/api/interaction/messages/${id}/`),
+  markReadMessage: (data: any) => apiClient.post('/api/interaction/messages/mark-read/', data),
+  clearMessages: () => apiClient.delete('/api/interaction/messages/clear/'),
+};
+
+// Store API (P2)
+export const storeApi = {
+  list: () => apiClient.get('/api/store/list/'),
+  listAdmin: () => apiClient.get('/api/store/admin/list/'),
+  create: (data: any) => apiClient.post('/api/store/admin/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/api/store/admin/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/api/store/admin/${id}/delete/`),
+};
+
+// Orders P2 API
+export const ordersP2Api = {
+  createExpress: (orderId: number, data: any) => apiClient.post(`/api/orders/orders/${orderId}/express/`, data),
+  getExpress: (orderId: number) => apiClient.get(`/api/orders/order/${orderId}/express/`),
+  listTraceSources: (params?: Record<string, any>) => apiClient.get('/api/orders/trace-sources/', params),
+};
+
+// DIY API (P3)
+export const diyApi = {
+  listPublic: () => apiClient.get('/api/diy/pages/'),
+  detailPublic: (pageCode: string) => apiClient.get(`/api/diy/pages/${pageCode}/`),
+  listDiyPagesAdmin: () => apiClient.get('/api/diy/admin/pages/'),
+  createDiyPage: (data: any) => apiClient.post('/api/diy/admin/pages/create/', data),
+  updateDiyPage: (id: number, data: any) => apiClient.put(`/api/diy/admin/pages/${id}/update/`, data),
+  deleteDiyPage: (id: number) => apiClient.delete(`/api/diy/admin/pages/${id}/delete/`),
+  publishDiyPage: (id: number) => apiClient.post(`/api/diy/admin/pages/${id}/publish/`),
+};
+
+// Form API (P3)
+export const formApi = {
+  listPublic: () => apiClient.get('/api/form/list/'),
+  detailPublic: (formCode: string) => apiClient.get(`/api/form/${formCode}/`),
+  submitForm: (formCode: string, data: any) => apiClient.post(`/api/form/${formCode}/submit/`, data),
+  listFormsAdmin: () => apiClient.get('/api/form/admin/list/'),
+  createForm: (data: any) => apiClient.post('/api/form/admin/create/', data),
+  updateForm: (id: number, data: any) => apiClient.put(`/api/form/admin/${id}/update/`, data),
+  deleteForm: (id: number) => apiClient.delete(`/api/form/admin/${id}/delete/`),
+  getFormSubmissions: (formId: number) => apiClient.get(`/api/form/admin/${formId}/submissions/`),
+  deleteFormSubmission: (id: number) => apiClient.delete(`/api/form/admin/submissions/${id}/delete/`),
+};
+
+// Plugin API (P3)
+export const pluginApi = {
+  listPublic: (params?: Record<string, any>) => apiClient.get('/api/plugins/', params),
+  listPluginsAdmin: () => apiClient.get('/api/plugins/admin/list/'),
+  createPlugin: (data: any) => apiClient.post('/api/plugins/admin/create/', data),
+  updatePlugin: (id: number, data: any) => apiClient.put(`/api/plugins/admin/${id}/update/`, data),
+  deletePlugin: (id: number) => apiClient.delete(`/api/plugins/admin/${id}/delete/`),
+  installPlugin: (id: number) => apiClient.post(`/api/plugins/admin/${id}/install/`),
+  enablePlugin: (id: number) => apiClient.post(`/api/plugins/admin/${id}/enable/`),
+  disablePlugin: (id: number) => apiClient.post(`/api/plugins/admin/${id}/disable/`),
+};
+
+// AppNav API (P3)
+export const appnavApi = {
+  listTabbar: () => apiClient.get('/api/appnav/tabbar/'),
+  listHomeNav: () => apiClient.get('/api/appnav/home/'),
+  listCenterNav: () => apiClient.get('/api/appnav/center/'),
+  listTabbarAdmin: () => apiClient.get('/api/appnav/admin/tabbar/'),
+  createTabbar: (data: any) => apiClient.post('/api/appnav/admin/tabbar/create/', data),
+  updateTabbar: (id: number, data: any) => apiClient.put(`/api/appnav/admin/tabbar/${id}/update/`, data),
+  deleteTabbar: (id: number) => apiClient.delete(`/api/appnav/admin/tabbar/${id}/delete/`),
+  listHomeNavAdmin: () => apiClient.get('/api/appnav/admin/home/'),
+  createHomeNav: (data: any) => apiClient.post('/api/appnav/admin/home/create/', data),
+  updateHomeNav: (id: number, data: any) => apiClient.put(`/api/appnav/admin/home/${id}/update/`, data),
+  deleteHomeNav: (id: number) => apiClient.delete(`/api/appnav/admin/home/${id}/delete/`),
+  listCenterNavAdmin: () => apiClient.get('/api/appnav/admin/center/'),
+  createCenterNav: (data: any) => apiClient.post('/api/appnav/admin/center/create/', data),
+  updateCenterNav: (id: number, data: any) => apiClient.put(`/api/appnav/admin/center/${id}/update/`, data),
+  deleteCenterNav: (id: number) => apiClient.delete(`/api/appnav/admin/center/${id}/delete/`),
+};
+
+// Language API (P3)
+export const languageApi = {
+  listLanguages: () => apiClient.get('/api/users/languages/'),
+  createLanguage: (data: any) => apiClient.post('/api/users/languages/create/', data),
+  updateLanguage: (id: number, data: any) => apiClient.put(`/api/users/languages/${id}/update/`, data),
+  deleteLanguage: (id: number) => apiClient.delete(`/api/users/languages/${id}/delete/`),
+};
+
+// Translation API (P3)
+export const translationApi = {
+  listTranslations: () => apiClient.get('/api/users/translations/'),
+  createTranslation: (data: any) => apiClient.post('/api/users/translations/create/', data),
+  updateTranslation: (id: number, data: any) => apiClient.put(`/api/users/translations/${id}/update/`, data),
+  deleteTranslation: (id: number) => apiClient.delete(`/api/users/translations/${id}/delete/`),
+  getByLocale: (locale: string) => apiClient.get(`/api/users/translations/${locale}/`),
+};
+
+// Storage API (P3)
+export const storageApi = {
+  listFiles: (params?: Record<string, any>) => apiClient.get('/api/storage/admin/files/', params),
+  createFile: (data: any) => apiClient.post('/api/storage/admin/files/create/', data),
+  deleteFile: (id: number) => apiClient.delete(`/api/storage/admin/files/${id}/delete/`),
+};
+
+// Coupon API (P4)
+export const couponApi = {
+  listAvailable: () => apiClient.get('/api/coupons/'),
+  claimCoupon: (couponId: number) => apiClient.post(`/api/coupons/${couponId}/claim/`, {}),
+  myCoupons: (status?: string) => apiClient.get('/api/coupons/my/' + (status ? `?status=${status}` : '')),
+  calculateDiscount: (couponUserId: number, orderAmount: number) =>
+    apiClient.post(`/api/coupons/${couponUserId}/calculate/`, { order_amount: orderAmount }),
+  listCouponsAdmin: () => apiClient.get('/api/coupons/admin/list/'),
+  createCoupon: (data: any) => apiClient.post('/api/coupons/admin/create/', data),
+  updateCoupon: (id: number, data: any) => apiClient.put(`/api/coupons/admin/${id}/update/`, data),
+  deleteCoupon: (id: number) => apiClient.delete(`/api/coupons/admin/${id}/delete/`),
+  usageLogs: () => apiClient.get('/api/coupons/admin/usage-logs/'),
+};
+
+// Link API (P4)
+export const linkApi = {
+  list: () => apiClient.get('/api/links/'),
+  listLinksAdmin: () => apiClient.get('/api/links/admin/list/'),
+  createLink: (data: any) => apiClient.post('/api/links/admin/create/', data),
+  updateLink: (id: number, data: any) => apiClient.put(`/api/links/admin/${id}/update/`, data),
+  deleteLink: (id: number) => apiClient.delete(`/api/links/admin/${id}/delete/`),
+};
+
+// Screening API (P4)
+export const screeningApi = {
+  listPrices: () => apiClient.get('/api/screening/prices/'),
+  listPricesAdmin: () => apiClient.get('/api/screening/admin/prices/'),
+  createPrice: (data: any) => apiClient.post('/api/screening/admin/prices/create/', data),
+  updatePrice: (id: number, data: any) => apiClient.put(`/api/screening/admin/prices/${id}/update/`, data),
+  deletePrice: (id: number) => apiClient.delete(`/api/screening/admin/prices/${id}/delete/`),
+};
+
+// Interaction API extended (P4 - hot search)
+export const interactionSearchApi = {
+  getHotSearch: (limit?: number) => apiClient.get(`/api/interaction/search/hot/${limit ? `?limit=${limit}` : ''}`),
+};
+
+// --- P5 APIs ---
+
+// Product Filter API
+export const productFilterApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/api/products/filtered/', params),
+};
+
+// Cart Check API
+export const cartCheckApi = {
+  checkInvalid: () => apiClient.get('/api/cart/check-invalid/'),
+};
+
+// Integral API
+export const integralApi = {
+  calculateDeduction: (data: { order_amount: number; use_integral: number }) =>
+    apiClient.post('/api/integral/calculate-deduction/', data),
+};
+
+// Integral Adjust API (admin)
+export const integralAdjustApi = {
+  adjust: (userId: number, data: { amount: number; reason?: string }) =>
+    apiClient.post(`/api/users/${userId}/integral/adjust/`, data),
+};
+
+// Repurchase API
+export const repurchaseApi = {
+  repurchase: (orderId: number) => apiClient.post(`/api/orders/${orderId}/repurchase/`, {}),
+};
+
+// User Soft Delete API
+export const userSoftDeleteApi = {
+  deactivate: () => apiClient.post('/api/users/deactivate/', {}),
+};
+
+// Stats API
+export const statsApi = {
+  getTopProducts: (params?: Record<string, any>) => apiClient.get('/api/stats/top-products/', params),
+  getPaymentDistribution: (params?: Record<string, any>) => apiClient.get('/api/stats/payment-distribution/', params),
+  getUserTrend: (params?: Record<string, any>) => apiClient.get('/api/stats/user-trend/', params),
+};
+
+// Manual Payment API
+export const manualPaymentApi = {
+  markPayment: (orderId: number, data: { payment_method?: string; transaction_id?: string }) =>
+    apiClient.post(`/api/orders/${orderId}/manual-pay/`, data),
+};
+
+// Category API
+export const categoryApi = {
+  list: () => apiClient.get('/content/categories/'),
+  listFlat: () => apiClient.get('/content/categories/flat/'),
+  create: (data: any) => apiClient.post('/content/categories/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/content/categories/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/content/categories/${id}/delete/`),
+};
+
+// Tag API
+export const tagApi = {
+  list: () => apiClient.get('/content/tags/'),
+  create: (data: any) => apiClient.post('/content/tags/create/', data),
+  delete: (id: number) => apiClient.delete(`/content/tags/${id}/delete/`),
+};

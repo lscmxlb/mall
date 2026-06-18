@@ -1,0 +1,43 @@
+pip install alibabacloud_dysmsapi20170525
+
+from alibabacloud_dysmsapi20170525.client import Client
+from alibabacloud_dysmsapi20170525.models import SendSmsRequest
+from alibabacloud_tea_openapi.models import Config
+import json
+
+# ====================== 【必须修改】你的配置 ======================
+access_key_id = "你的AccessKey ID"
+access_key_secret = "你的AccessKey Secret"
+sign_name = "你的短信签名"
+template_code = "你的模板CODE"
+phone_numbers = "13800138000"  # 接收手机号
+template_param = json.dumps({"code": "123456"})  # 模板变量，如验证码
+
+def send_sms():
+    # 初始化客户端
+    config = Config(
+        access_key_id=access_key_id,
+        access_key_secret=access_key_secret,
+        endpoint="dysmsapi.aliyuncs.com"
+    )
+    client = Client(config)
+
+    # 构造请求
+    request = SendSmsRequest(
+        phone_numbers=phone_numbers,
+        sign_name=sign_name,
+        template_code=template_code,
+        template_param=template_param
+    )
+
+    # 发送并打印结果
+    response = client.send_sms(request)
+    print("接口返回：", response.body)
+    if response.body.code == "OK":
+        print("发送成功！")
+    else:
+        print("发送失败：", response.body.message)
+
+if __name__ == '__main__':
+    send_sms()
+

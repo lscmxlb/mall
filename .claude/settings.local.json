@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(django-env/bin/python *)",
+      "Read(//usr/bin/**)",
+      "Read(//home/liu/django_project/**)",
+      "Bash(/home/liu/django_project/django/django-env/bin/python -m pytest cart/tests.py products/tests_sku.py orders/tests_aftersale.py -v)",
+      "Bash(DJANGO_SETTINGS_MODULE=django_project.settings /home/liu/django_project/django/django-env/bin/python manage.py test cart.tests.CartAPITest.test_add_to_cart cart.tests.CartAPITest.test_add_duplicate_increments_quantity cart.tests.CartAPITest.test_add_nonexistent_product -v 2)"
+    ]
+  }
+}
