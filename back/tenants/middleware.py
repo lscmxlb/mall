@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.http import JsonResponse
 
 from audit.signals import suspend_audit
@@ -34,6 +35,10 @@ class TenantRoutingMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if not getattr(settings, 'TENANT_ROUTING_ENABLED', True):
+            # 测试环境：不做域名解析（避免查询控制库），请求直接走 default（测试库=租户 #1）
+            request.tenant = None
+            return self.get_response(request)
         if request.path.startswith(CONSOLE_PATH_PREFIX):
             activate_control_plane()
             request.tenant = None

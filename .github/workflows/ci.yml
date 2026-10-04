@@ -23,6 +23,14 @@ jobs:
         run: python manage.py check
       - name: pytest 冒烟
         run: python -m pytest
+      # 显式标签集：裸跑会遍历仓库根目录历史脚本（导入副作用），workflow 遗留陈旧用例未纳入
+      - name: 单元/接口回归
+        run: >
+          python manage.py test
+          products cart orders tools settlement express brand articles content
+          roles api_management data_visualization merchants social batch users
+          marketing reviews authentication audit warehouse core finance
+          console tenants
 
   admin:
     runs-on: ubuntu-latest

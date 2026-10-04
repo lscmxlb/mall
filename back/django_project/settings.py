@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import sys
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -138,6 +139,11 @@ DATABASES = {
 CONTROL_DB_ALIAS = 'control'
 TENANT_DB_ALIAS = 'default'
 TENANT_HOST_CACHE_TTL = 60  # 域名→租户路由缓存秒数
+
+# 测试环境（manage.py test / pytest）关闭域名路由中间件的租户解析：
+# 测试请求走 default（测试库即租户 #1），避免查询控制库触发 DatabaseOperationForbidden。
+TESTING = 'test' in sys.argv or 'PYTEST_VERSION' in os.environ
+TENANT_ROUTING_ENABLED = not TESTING
 
 DATABASE_ROUTERS = ['django_project.db_routers.ControlPlaneRouter']
 

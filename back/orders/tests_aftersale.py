@@ -117,7 +117,7 @@ class AftersaleAPITest(TestCase):
 
     def test_aftersale_list_user_scope(self):
         """用户只能看自己的售后"""
-        user2 = User.objects.create_user(username='buyer2', password='pass123', name='买家2')
+        user2 = User.objects.create_user(username='buyer2', password='pass123', first_name='买家2')
         OrderAftersale.objects.create(
             order=self.order, user=self.user, type='only_refund', amount=300, reason='test'
         )

@@ -194,9 +194,11 @@ def user_deactivate(request):
 @permission_classes([IsAdminUser])
 def admin_adjust_integral(request, user_id):
     """管理员手动调整积分"""
-    from users.models_p1 import UserIntegralLog
-    from users.models import User
+    from django.contrib.auth import get_user_model
 
+    from users.models_p1 import UserIntegralLog
+
+    User = get_user_model()
     try:
         user = User.objects.get(id=user_id)
     except User.DoesNotExist:
