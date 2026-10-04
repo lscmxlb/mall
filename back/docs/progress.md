@@ -53,12 +53,13 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - **A/C/D 组取向拍板**：平台超管后台=admin 内独立路由组；菜单后端驱动；自媒体=抖音/视频号/小红书全做；线下=门店订单无 POS；工程约定见 §5。
 - **协作机制**：创建 progress.md；git 凭证迁入 macOS 钥匙串，remote 改纯 https（移除明文 token）。
 - **Phase 0 任务清单立项**：10 项（控制平面/域名路由/迁移编排器/模块开关/会计初始化骨架/权限落地/菜单后端驱动/平台超管后台/租户#1 切换/工程化），详见 §4。
-- **Phase 0 开工 · 控制平面骨架（任务 1/10）**：新增 `tenants` app——Tenant（状态机 provisioning/active/suspended/archived、db_name）、DomainBinding（主域名=计费单位，域名写入归一化）、Subscription（一条/年）、ModuleRegistry+TenantModule（D7 默认全开，种子 7 模块：商城/自媒体/门店/采购/生产/仓储/财务）；新增 `control` 库别名与 `ControlPlaneRouter`（控制 app↔control 库、业务 app↔租户库、迁移操作按平面分流互斥）；控制模型已注册 Django admin；本地建 dev 租户（code=local、域名 localhost）。验证：check 0 issues、双库迁移成功、router 探针与双库隔离检查通过、服务 8020 正常。commit 见本次 commit。
+- **Phase 0 开工 · 控制平面骨架（任务 1/10）**：新增 `tenants` app——Tenant（状态机 provisioning/active/suspended/archived、db_name）、DomainBinding（主域名=计费单位，域名写入归一化）、Subscription（一条/年）、ModuleRegistry+TenantModule（D7 默认全开，种子 7 模块：商城/自媒体/门店/采购/生产/仓储/财务）；新增 `control` 库别名与 `ControlPlaneRouter`（控制 app↔control 库、业务 app↔租户库、迁移操作按平面分流互斥）；控制模型已注册 Django admin；本地建 dev 租户（code=local、域名 localhost）。验证：check 0 issues、双库迁移成功、router 探针与双库隔离检查通过、服务 8020 正常。`c41c65e`
+- **Phase 0 · 域名路由中间件（任务 2/10）**：新增 `tenants/services.py`（`resolve_tenant` 按域名解析 ACTIVE 租户，LocMemCache 60s TTL + False 哨兵；`activate_tenant/reset_tenant_connection` 线程局部重绑 `connections['default'].settings_dict`，不改全局 settings；sqlite 相对路径按 BASE_DIR 解析）与 `tenants/middleware.py`（Host 归一化：小写/去尾点/去端口；未绑定域名回退基础连接并重置，防止线程复用残留他租户库）；中间件挂在 SecurityMiddleware 后、SessionMiddleware 前。本地多域名方案：`localhost/127.0.0.1`→租户 #1（`db.sqlite3`），`demo.localhost`→演示租户（`db_tenant_demo.sqlite3`），测试用 `curl -H 'Host: ...'`。验证：RequestFactory 级（demo.localhost→demo 库探针 True、未绑定→基础库、带端口 Host 解析正常）+ HTTP 级全通过（demo.localhost`demo_probe` 登录 302、同用户 localhost 200 失败、localhost`admin` 302、未知域名 200 无崩溃）。
 
 ## 3. 当前状态（2026-10-05）
 
-- 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架已落地（`tenants` + `control` 库 + DB 路由）。
-- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 进行中（1/10）。
+- 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）与域名路由中间件（Host→租户解析、按请求切换租户库连接）已落地。
+- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 进行中（2/10）。
 - 已知遗留：
   - admin/front 的 tsc 历史类型错误（不阻塞 vite build，建议专项清理）；
   - `back/setup-django.sh` 为旧结构遗留脚本（引用 django-env/mysite），待重写或删除；
@@ -69,7 +70,7 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 
 | Phase | 内容 | 状态 |
 |-------|------|------|
-| 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | 进行中（1/10） |
+| 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | 进行中（2/10） |
 | 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | 未开始 |
 | 2 | 采购模块：供应商往来单位、采购单、应付；税率商品级覆盖粒度在此定 | 未开始 |
 | 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 未开始 |
@@ -79,7 +80,7 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录）：
 
 1. 控制平面骨架：Tenant/DomainBinding/Subscription/ModuleRegistry 模型 + 控制库 + 双平面 settings/DB 路由 —— ✅ 已完成（§2）
-2. 域名路由中间件：Host→租户解析、租户库连接切换、本地开发多域名方案
+2. 域名路由中间件：Host→租户解析、租户库连接切换、本地开发多域名方案 —— ✅ 已完成（§2）
 3. 租户生命周期与迁移编排器：开通建档（建库→migrate→初始化数据）、migrate_all_tenants（灰度/重试）、停用与归档
 4. 模块注册表运行时开关：默认全开、API 层开关校验、与菜单过滤联动
 5. 会计初始化骨架（D10）：AccountingProfile + 建账向导 API 与期初余额录入
@@ -104,3 +105,4 @@ Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录�
 - 2026-10-05：更新 A/C/D 组拍板（D12–D16）、基线 v3、CI/分支/部署约定、凭证钥匙串化。
 - 2026-10-05：回填基线 v4（`7063747`）；同步基线 v5（D14 权限定稿）；Phase 0 任务清单立项（10 项）。
 - 2026-10-05：Phase 0 开工——控制平面骨架（任务 1/10）完成；§1 本地运行增加 control 库迁移步骤。
+- 2026-10-05：域名路由中间件（任务 2/10）完成；本地多域名测试夹具（demo 租户 + `demo.localhost` 绑定 + `db_tenant_demo.sqlite3`）。
