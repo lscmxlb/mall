@@ -47,7 +47,9 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - **依赖补全**：`back/requirements.txt` 增加 Django==6.1.1、djangorestframework、django-cors-headers、redis、psutil（运行时）、pytest、selenium（测试）。commit：`66cc371`
 - **本地全链路验证**：migrate 成功；三服务启动；浏览器实测 H5 首页渲染、管理后台登录（admin）与仪表盘加载正常。
 - **产品架构决策 D1–D11 拍板**（详见基线文档）：SaaS 双平面、每租户独立库、物料主数据+渠道 listing、外部服务插件层、主域名年费、模块默认全开、会计初始化、渠道多表等。
-- **架构基线文档**：v1 commit `2f4a292`；v2（+D10 会计初始化、+D11 渠道多表）commit `1652c75`。
+- **架构基线文档**：v1 commit `2f4a292`；v2（+D10 会计初始化、+D11 渠道多表）commit `1652c75`；v3（+D12–D16：超管后台位置/菜单后端驱动/数据权限/自媒体三平台/门店订单）见本次 commit。
+- **协作机制**：创建 progress.md；git 凭证迁入 macOS 钥匙串，remote 改纯 https（移除明文 token）。
+- **A/C/D 组取向拍板**：平台超管后台=admin 内独立路由组；菜单后端驱动；数据权限=部门树+三档；自媒体=抖音/视频号/小红书全做；线下=门店订单无 POS；工程约定见 §5。
 
 ## 3. 当前状态（2026-10-05）
 
@@ -76,8 +78,10 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - **文档位置**：新文档进 `back/docs/`，测试文档进 `back/docs/test/`；架构决策变更需升基线文档版本号并在 §2 记录。
 - **平面归属**：新增模型先判断属于控制平面还是租户平面（基线 §9 映射表），租户平面模型禁止写跨租户查询。
 - **前端**：admin 与 front 为独立工程，禁止跨工程 import；公共能力各自实现或后续抽包。
-- **分支**：当前 main 直推；多人加入后建议 feature 分支 + PR（团队另行约定）。
+- **分支**：多人加入后 feature 分支 + PR（已定）；CI 用 GitHub Actions：push/PR 跑 back 的 `manage.py check` + pytest 冒烟、admin/front 的 `vite build`（tsc 历史错误暂只警告不阻塞，专项清理另立任务）。
+- **部署**：生产部署拓扑（多库托管、泛域名 DNS、SSL 自动化、迁移编排器运维）上线前讨论；凭证一律环境变量/.env（gitignore），租户级密钥入库加密。
 
 ## 6. 变更记录
 
 - 2026-10-05：创建 progress.md，回填 2026-10-04/05 全部已完成内容与 Phase 计划。
+- 2026-10-05：更新 A/C/D 组拍板（D12–D16）、基线 v3、CI/分支/部署约定、凭证钥匙串化。
