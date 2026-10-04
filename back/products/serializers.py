@@ -129,7 +129,9 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         skus = attrs.get('skus')
         has_specs = attrs.get('has_specs', getattr(self.instance, 'has_specs', False))
         if not skus and not has_specs and not attrs.get('price'):
-            raise serializers.ValidationError('无规格商品必须提供价格（price 或 skus）')
+            # 编辑时价格经 SKU 保存接口维护，不在此强制
+            if self.instance is None:
+                raise serializers.ValidationError('无规格商品必须提供价格（price 或 skus）')
         return attrs
 
     def create(self, validated_data):

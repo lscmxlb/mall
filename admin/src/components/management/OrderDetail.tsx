@@ -21,11 +21,10 @@ const OrderDetail: React.FC = () => {
     setLoading(true);
     try {
       const response = await orderApi.detail(id);
-      setOrder(response.data);
-      
-      // 获取订单项
-      const itemsResponse = await orderApi.getOrderItems(id);
-      setOrderItems(itemsResponse.data || []);
+      const data = response.data;
+      setOrder(data);
+      // 订单项随详情一起返回（含 SKU 快照）
+      setOrderItems(data?.items || []);
     } catch (error) {
       console.error('获取订单详情失败:', error);
     } finally {
@@ -89,9 +88,16 @@ const OrderDetail: React.FC = () => {
       key: 'product_name',
     },
     {
-      title: 'SKU',
-      dataIndex: 'sku',
-      key: 'sku',
+      title: 'SKU编码',
+      dataIndex: 'sku_code',
+      key: 'sku_code',
+    },
+    {
+      title: '规格',
+      dataIndex: 'specs_snapshot',
+      key: 'specs_snapshot',
+      render: (specs: { type: string; value: string }[]) =>
+        Array.isArray(specs) && specs.length > 0 ? specs.map((s) => s.value).join(' / ') : '-',
     },
     {
       title: '数量',
@@ -143,7 +149,10 @@ const OrderDetail: React.FC = () => {
             <div style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
                 <div>
-                  <strong>用户:</strong> {order.user.username} ({order.user.email})
+                  <strong>用户:</strong> {order.user?.username || '未登录用户'} {order.user?.email ? `(${order.user.email})` : ''}
+                </div>
+                <div>
+                  <strong>渠道:</strong> <Tag color="purple">{order.channel_name || order.channel_code || '-'}</Tag>
                 </div>
                 <div>
                   <strong>类型:</strong> {getOrderTypeTag()}
@@ -171,15 +180,16 @@ const OrderDetail: React.FC = () => {
               <Divider />
 
               <div>
-                <strong>收货地址:</strong>
-                <p style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{order.shipping_address}</p>
-              </div>
-
-              <Divider />
-
-              <div>
-                <strong>账单地址:</strong>
-                <p style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{order.billing_address}</p>
+                <strong>收货信息:</strong>
+                {order.receiver ? (
+                  <p style={{ marginTop: 8, whiteSpace: 'pre-line' }}>
+                    {order.receiver.name} {order.receiver.phone}
+                    {'\n'}
+                    {order.receiver.full_address || order.shipping_address}
+                  </p>
+                ) : (
+                  <p style={{ marginTop: 8, whiteSpace: 'pre-line' }}>{order.shipping_address || '-'}</p>
+                )}
               </div>
 
               {order.notes && (

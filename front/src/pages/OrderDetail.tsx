@@ -67,12 +67,9 @@ export default function OrderDetailPage() {
   useEffect(() => {
     if (!id) return;
     const oid = parseInt(id);
-    Promise.all([
-      orderApi.getDetail(oid).catch(() => null),
-      orderApi.getDetails(oid).catch(() => []),
-    ]).then(([o, its]) => {
+    orderApi.getDetail(oid).catch(() => null).then((o) => {
       setOrder(o);
-      setItems(Array.isArray(its) ? its : []);
+      setItems(o?.items || []);
       setLoading(false);
     });
   }, [id]);
@@ -197,6 +194,11 @@ export default function OrderDetailPage() {
             )}
             <div className="h5-order-detail-item-info">
               <div>{item.product_name}</div>
+              {item.specs_snapshot && item.specs_snapshot.length > 0 && (
+                <div style={{ fontSize: 12, color: '#999' }}>
+                  {item.specs_snapshot.map((s) => s.value).join(' / ')}
+                </div>
+              )}
               <div className="h5-order-detail-item-meta">
                 <span>×{item.quantity}</span>
                 <span>¥{Number(item.total_price || item.unit_price).toFixed(2)}</span>
@@ -217,12 +219,21 @@ export default function OrderDetailPage() {
           <span>创建时间</span>
           <span>{new Date(order.created_at).toLocaleString('zh-CN')}</span>
         </div>
-        {order.shipping_address && (
+        {order.receiver ? (
+          <div className="h5-order-detail-info-row">
+            <span>收货信息</span>
+            <span>
+              {order.receiver.name} {order.receiver.phone}
+              <br />
+              {order.receiver.full_address}
+            </span>
+          </div>
+        ) : order.shipping_address ? (
           <div className="h5-order-detail-info-row">
             <span>收货地址</span>
             <span>{order.shipping_address}</span>
           </div>
-        )}
+        ) : null}
         <div className="h5-order-detail-info-row">
           <span>商品总额</span>
           <span>¥{Number(order.total_amount).toFixed(2)}</span>

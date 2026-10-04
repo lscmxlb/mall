@@ -40,13 +40,9 @@ export default function ProductCard({ product }: ProductCardProps) {
         <div className="h5-product-card-title">{product.title}</div>
         <div className="h5-product-card-bottom">
           <span className="h5-product-card-price">
-            ¥{Number(product.price).toFixed(2)}
+            ¥{Number(product.price_min).toFixed(2)}
+            {Number(product.price_max) > Number(product.price_min) && ' 起'}
           </span>
-          {product.original_price && Number(product.original_price) > Number(product.price) && (
-            <span className="h5-product-card-original">
-              ¥{Number(product.original_price).toFixed(2)}
-            </span>
-          )}
         </div>
         <div className="h5-product-card-sales">已售 {Math.floor(Math.random() * 500 + 50)}件</div>
       </div>

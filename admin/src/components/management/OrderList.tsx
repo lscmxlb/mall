@@ -156,16 +156,11 @@ const OrderList: React.FC = () => {
       ),
     },
     {
-      title: '用户',
-      dataIndex: 'user',
-      key: 'user',
-      render: (user: any) => (
-        user ? (
-          <div>
-            <div>{user.username}</div>
-            <div style={{ color: '#999', fontSize: '12px' }}>{user.email}</div>
-          </div>
-        ) : '-'
+      title: '渠道',
+      dataIndex: 'channel_name',
+      key: 'channel_name',
+      render: (name: string, record: any) => (
+        <Tag color="purple">{name || record.channel_code || '-'}</Tag>
       ),
     },
     {
@@ -173,6 +168,12 @@ const OrderList: React.FC = () => {
       dataIndex: 'order_type',
       key: 'order_type',
       render: getOrderTypeTag,
+    },
+    {
+      title: '商品数',
+      dataIndex: 'items_count',
+      key: 'items_count',
+      render: (count: number) => count ?? '-',
     },
     {
       title: '状态',
@@ -191,11 +192,6 @@ const OrderList: React.FC = () => {
       dataIndex: 'final_amount',
       key: 'final_amount',
       render: (amount: string) => `¥${amount}`,
-    },
-    {
-      title: '支付方式',
-      dataIndex: 'payment_method',
-      key: 'payment_method',
     },
     {
       title: '创建时间',

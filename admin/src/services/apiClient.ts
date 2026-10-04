@@ -52,7 +52,7 @@ const request = (url: string, method: string, body?: any): Promise<ApiResponse> 
         return;
       }
       if (status >= 400) {
-        reject(new Error(data.message || data.detail || `${status} ${xhr.statusText}`));
+        reject(new Error(data.message || data.error || data.detail || `${status} ${xhr.statusText}`));
         return;
       }
 

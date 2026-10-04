@@ -13,7 +13,16 @@ def product_list(request):
     """
     获取产品列表（支持分页、搜索、筛选）
     """
-    qs = Product.objects.filter(status='published').select_related('featured_image', 'created_by').prefetch_related('categories', 'tags', 'skus', 'skus__specs')
+    qs = Product.objects.select_related('featured_image', 'created_by').prefetch_related('categories', 'tags', 'skus', 'skus__specs')
+
+    # 状态可见性：staff 可按 status 筛选（不传则全部）；公开端仅已发布
+    is_staff = request.user.is_authenticated and request.user.is_staff
+    status_param = request.GET.get('status')
+    if is_staff:
+        if status_param:
+            qs = qs.filter(status=status_param)
+    else:
+        qs = qs.filter(status='published')
 
     # 搜索
     title = request.GET.get('title') or request.GET.get('q')
@@ -106,14 +115,21 @@ def product_update(request, pk):
 @api_view(['DELETE'])
 def product_delete(request, pk):
     """
-    删除产品
+    删除产品（被订单/SKU 引用时禁删，返回 400，可改为归档）
     """
+    from django.db.models.deletion import ProtectedError
     try:
         product = Product.objects.get(pk=pk)
     except Product.DoesNotExist:
         return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
     
-    product.delete()
+    try:
+        product.delete()
+    except ProtectedError:
+        return Response(
+            {'error': '该商品已被订单或 SKU 引用，不能删除；如需下架请将状态改为「已归档」'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     return Response({'message': '产品已删除'}, status=status.HTTP_204_NO_CONTENT)
 
 @api_view(['GET'])

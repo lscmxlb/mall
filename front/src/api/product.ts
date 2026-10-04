@@ -1,6 +1,20 @@
 import { h5Api, mediaUrl } from './client';
 import { type Review } from './review';
 
+export interface Sku {
+  id: number;
+  code: string;
+  price: string;
+  original_price?: string | null;
+  cost?: string;
+  weight?: string | null;
+  barcode?: string;
+  specs: { id: number; name: string }[];
+  spec_display: string;
+  stock: number;
+  is_active: boolean;
+}
+
 export interface Product {
   id: number;
   title: string;
@@ -8,14 +22,17 @@ export interface Product {
   summary?: string;
   content?: string;
   status: string;
-  price: string;
-  original_price?: string;
+  price_min: string;
+  price_max: string;
   stock: number;
-  sku?: string;
+  has_specs?: boolean;
+  material_type?: string;
+  material_type_display?: string;
   is_featured?: boolean;
   featured_image?: { id: number; url: string; title?: string };
   categories?: any[];
   tags?: any[];
+  skus?: Sku[];
 }
 
 export interface ProductImage {

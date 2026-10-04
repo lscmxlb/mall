@@ -11,6 +11,7 @@ const statusTabs = [
   { key: 'shipped', title: '已发货' },
   { key: 'delivered', title: '已送达' },
   { key: 'cancelled', title: '已取消' },
+  { key: 'refunded', title: '已退款' },
 ];
 
 export default function OrdersPage() {

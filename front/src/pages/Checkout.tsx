@@ -38,7 +38,7 @@ export default function CheckoutPage() {
       // Preview order
       if (cartItems.length > 0) {
         orderApi.preview({
-          items: cartItems.map((i: CartItem) => ({ product_id: i.product_id, quantity: i.quantity })),
+          items: cartItems.map((i: CartItem) => ({ product_id: i.product_id, sku_id: i.sku_id, quantity: i.quantity })),
         })
           .then((p) => setPreview(p))
           .catch(() => {});
@@ -60,22 +60,22 @@ export default function CheckoutPage() {
     }
     setSubmitting(true);
     try {
-      const shippingAddr = [
-        selectedAddress.province,
-        selectedAddress.city,
-        selectedAddress.district,
-        selectedAddress.detail,
-      ].join('');
-
       await orderApi.create({
         order_type: 'product',
         payment_method: paymentMethod,
-        shipping_address: shippingAddr,
-        billing_address: '同收货地址',
         notes: notes || undefined,
         coupon_user_id: selectedCoupon?.id,
+        receiver: {
+          name: selectedAddress.name,
+          phone: selectedAddress.phone,
+          province: selectedAddress.province,
+          city: selectedAddress.city,
+          district: selectedAddress.district,
+          detail: selectedAddress.detail,
+        },
         items: cartItems.map((i: CartItem) => ({
           product_id: i.product_id,
+          sku_id: i.sku_id,
           quantity: i.quantity,
         })),
       });

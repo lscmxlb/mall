@@ -1,24 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Select, DatePicker, Space, message, Upload } from 'antd';
-import { PlusOutlined, UploadOutlined, DollarOutlined } from '@ant-design/icons';
+import { Form, Input, Button, Select, Space, message, Table, Tag, Divider } from 'antd';
+import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { orderApi, productApi } from '../../services/api';
+import { apiClient } from '../../services/apiClient';
 
 const { Option } = Select;
 const { TextArea } = Input;
 
-interface OrderFormData {
-  user_id: number;
-  order_type: 'product' | 'service' | 'subscription';
-  status: 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
-  total_amount: string;
-  discount_amount: string;
-  final_amount: string;
-  payment_method: string;
-  shipping_address: string;
-  billing_address: string;
-  notes: string;
+interface OrderItemRow {
+  key: number;
+  product_id?: number;
+  sku_id?: number;
+  quantity: number;
 }
+
+const PAYMENT_METHODS = [
+  { value: 'wechat', label: '微信支付' },
+  { value: 'alipay', label: '支付宝' },
+  { value: 'cod', label: '货到付款' },
+  { value: 'bank_transfer', label: '银行转账' },
+];
 
 const OrderForm: React.FC = () => {
   const navigate = useNavigate();
@@ -26,44 +28,38 @@ const OrderForm: React.FC = () => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [products, setProducts] = useState<any[]>([]);
-  const [users, setUsers] = useState<any[]>([]);
+  const [channels, setChannels] = useState<any[]>([]);
+  const [items, setItems] = useState<OrderItemRow[]>([{ key: 1, quantity: 1 }]);
+  const [skuOptions, setSkuOptions] = useState<Record<number, any[]>>({});
   const [isEditing, setIsEditing] = useState(false);
+  const [order, setOrder] = useState<any>(null);
+  const channelCode = Form.useWatch('channel_code', form);
 
-  // 获取用户和产品数据
-  const fetchUsersAndProducts = async () => {
+  // 商品与渠道数据
+  const fetchBaseData = async () => {
     try {
-      // 模拟获取用户数据
-      setUsers([
-        { id: 1, username: 'admin', email: 'admin@example.com' },
-        { id: 2, username: 'user1', email: 'user1@example.com' },
-        { id: 3, username: 'user2', email: 'user2@example.com' },
-      ]);
-      
-      // 获取产品列表用于订单项
-      const response = await productApi.list({ page_size: 100 });
-      setProducts(response.data.results || []);
+      const res = await productApi.list({ page_size: 100, status: 'published' });
+      setProducts(res.data.results || []);
     } catch (error) {
-      console.error('获取用户和产品数据失败:', error);
+      console.error('获取商品列表失败:', error);
+    }
+    try {
+      const res = await orderApi.channels();
+      setChannels(res.data.results || []);
+    } catch (error) {
+      console.error('获取渠道列表失败:', error);
     }
   };
 
-  // 加载订单详情（编辑模式）
+  // 加载订单详情（编辑模式：仅允许改支付方式与备注）
   const loadOrder = async (id: number) => {
     try {
       const response = await orderApi.detail(id);
-      const order = response.data;
-      
+      const data = response.data;
+      setOrder(data);
       form.setFieldsValue({
-        user_id: order.user.id,
-        order_type: order.order_type,
-        status: order.status,
-        total_amount: order.total_amount.toString(),
-        discount_amount: order.discount_amount.toString(),
-        final_amount: order.final_amount.toString(),
-        payment_method: order.payment_method,
-        shipping_address: order.shipping_address,
-        billing_address: order.billing_address,
-        notes: order.notes,
+        payment_method: data.payment_method,
+        notes: data.notes,
       });
     } catch (error) {
       console.error('加载订单详情失败:', error);
@@ -71,44 +67,168 @@ const OrderForm: React.FC = () => {
     }
   };
 
-  // 提交表单
-  const onFinish = async (values: OrderFormData) => {
+  const handleProductChange = async (index: number, productId: number) => {
+    const next = [...items];
+    next[index] = { ...next[index], product_id: productId, sku_id: undefined };
+    setItems(next);
+    if (skuOptions[productId]) return;
+    try {
+      const res = await apiClient.get(`/products/${productId}/`);
+      const skus = (res.data.skus || []).filter((s: any) => s.is_active);
+      setSkuOptions((prev) => ({ ...prev, [productId]: skus }));
+      if (skus.length === 1) {
+        const after = [...next];
+        after[index] = { ...after[index], sku_id: skus[0].id };
+        setItems(after);
+      }
+    } catch (error) {
+      console.error('获取商品 SKU 失败:', error);
+    }
+  };
+
+  const onFinish = async (values: any) => {
     setLoading(true);
     try {
-      const formData = {
-        ...values,
-        total_amount: parseFloat(values.total_amount),
-        discount_amount: parseFloat(values.discount_amount),
-        final_amount: parseFloat(values.final_amount),
+      if (params.id) {
+        // 编辑模式：仅备注与支付方式（状态流转走订单操作页）
+        await orderApi.update(Number(params.id), {
+          payment_method: values.payment_method,
+          notes: values.notes || '',
+        });
+        message.success('订单更新成功');
+        navigate('/orders');
+        return;
+      }
+
+      // 创建模式：渠道下单（sku_id 口径 + receiver 收货信息）
+      const validItems = items.filter((i) => i.product_id && i.quantity > 0);
+      if (validItems.length === 0) {
+        message.error('请至少添加一个商品');
+        setLoading(false);
+        return;
+      }
+      const missingSku = validItems.find((i) => !i.sku_id);
+      if (missingSku) {
+        message.error('存在未选择规格的商品，请先选择 SKU');
+        setLoading(false);
+        return;
+      }
+
+      const receiver = {
+        name: values.receiver_name,
+        phone: values.receiver_phone,
+        province: values.province || '',
+        city: values.city || '',
+        district: values.district || '',
+        detail: values.detail,
       };
 
-      if (params.id) {
-        // 编辑模式
-        await orderApi.update(Number(params.id), formData);
-        message.success('订单更新成功');
-      } else {
-        // 创建模式
-        await orderApi.create(formData);
-        message.success('订单创建成功');
-      }
-      
+      await orderApi.create({
+        channel_code: values.channel_code || 'mall',
+        order_type: 'product',
+        payment_method: values.payment_method || 'cod',
+        notes: values.notes || '',
+        receiver,
+        items: validItems.map((i) => ({
+          product_id: i.product_id,
+          sku_id: i.sku_id,
+          quantity: i.quantity,
+        })),
+      });
+      message.success('订单创建成功');
       navigate('/orders');
-    } catch (error) {
+    } catch (error: any) {
       console.error('提交订单失败:', error);
-      message.error('提交订单失败');
+      message.error(error.message || '提交订单失败');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchUsersAndProducts();
-    
+    fetchBaseData();
     if (params.id) {
       setIsEditing(true);
       loadOrder(Number(params.id));
     }
   }, [params.id]);
+
+  const itemColumns = [
+    {
+      title: '商品',
+      key: 'product',
+      render: (_: any, row: OrderItemRow) => (
+        <Select
+          value={row.product_id}
+          onChange={(val) => handleProductChange(items.indexOf(row), val)}
+          placeholder="选择商品"
+          style={{ width: 260 }}
+          showSearch
+          optionFilterProp="children"
+        >
+          {products.map((p) => (
+            <Option key={p.id} value={p.id}>{p.title}</Option>
+          ))}
+        </Select>
+      ),
+    },
+    {
+      title: 'SKU',
+      key: 'sku',
+      render: (_: any, row: OrderItemRow) => {
+        const skus = row.product_id ? skuOptions[row.product_id] || [] : [];
+        return (
+          <Select
+            value={row.sku_id}
+            onChange={(val) => {
+              const next = [...items];
+              next[items.indexOf(row)] = { ...row, sku_id: val };
+              setItems(next);
+            }}
+            placeholder={row.product_id ? '选择规格' : '先选商品'}
+            style={{ width: 220 }}
+            disabled={!row.product_id}
+          >
+            {skus.map((s: any) => (
+              <Option key={s.id} value={s.id}>
+                {s.spec_display || s.code}（¥{s.price} 库存{s.stock}）
+              </Option>
+            ))}
+          </Select>
+        );
+      },
+    },
+    {
+      title: '数量',
+      key: 'quantity',
+      render: (_: any, row: OrderItemRow) => (
+        <Input
+          type="number"
+          min={1}
+          value={row.quantity}
+          onChange={(e) => {
+            const next = [...items];
+            next[items.indexOf(row)] = { ...row, quantity: parseInt(e.target.value) || 1 };
+            setItems(next);
+          }}
+          style={{ width: 80 }}
+        />
+      ),
+    },
+    {
+      title: '',
+      key: 'action',
+      render: (_: any, row: OrderItemRow) => (
+        <Button
+          type="text"
+          danger
+          icon={<DeleteOutlined />}
+          disabled={items.length <= 1}
+          onClick={() => setItems(items.filter((i) => i !== row))}
+        />
+      ),
+    },
+  ];
 
   return (
     <div>
@@ -116,152 +236,144 @@ const OrderForm: React.FC = () => {
         <h2>{isEditing ? '编辑订单' : '新建订单'}</h2>
       </div>
 
-      <Form
-        form={form}
-        layout="vertical"
-        onFinish={onFinish}
-        initialValues={{
-          order_type: 'product',
-          status: 'pending',
-          discount_amount: '0',
-        }}
-      >
-        {/* 基本信息 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item
-            name="user_id"
-            label="用户"
-            rules={[{ required: true, message: '请选择用户' }]}
-          >
-            <Select placeholder="请选择用户">
-              {users.map(user => (
-                <Option key={user.id} value={user.id}>
-                  {user.username} ({user.email})
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-          
-          <Form.Item
-            name="order_type"
-            label="订单类型"
-            rules={[{ required: true, message: '请选择订单类型' }]}
-          >
-            <Select placeholder="请选择订单类型">
-              <Option value="product">产品订单</Option>
-              <Option value="service">服务订单</Option>
-              <Option value="subscription">订阅订单</Option>
-            </Select>
-          </Form.Item>
-        </div>
+      {isEditing && order ? (
+        <div style={{ maxWidth: 640 }}>
+          <div style={{ marginBottom: 16, padding: 16, background: '#f5f5f5', borderRadius: 4 }}>
+            <div style={{ marginBottom: 8 }}>
+              <strong>订单号：</strong>{order.order_number}
+              <Tag color="blue" style={{ marginLeft: 12 }}>{order.status_display || order.status}</Tag>
+              <Tag color="purple">{order.channel_name || order.channel_code}</Tag>
+            </div>
+            <div style={{ marginBottom: 8 }}>
+              <strong>金额：</strong>总额 ¥{order.total_amount} / 实付 ¥{order.final_amount}
+            </div>
+            {order.receiver && (
+              <div style={{ marginBottom: 8 }}>
+                <strong>收货信息：</strong>
+                {order.receiver.name} {order.receiver.phone} {order.receiver.full_address}
+              </div>
+            )}
+            <div style={{ color: '#999', fontSize: 12 }}>
+              状态流转请到订单详情「订单操作」页执行；此处仅可修改支付方式与备注。
+            </div>
+          </div>
 
-        {/* 状态和金额 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item
-            name="status"
-            label="状态"
-            rules={[{ required: true, message: '请选择订单状态' }]}
-          >
-            <Select placeholder="请选择状态">
-              <Option value="pending">待处理</Option>
-              <Option value="confirmed">已确认</Option>
-              <Option value="shipped">已发货</Option>
-              <Option value="delivered">已送达</Option>
-              <Option value="cancelled">已取消</Option>
-              <Option value="refunded">已退款</Option>
-            </Select>
-          </Form.Item>
-          
-          <Form.Item
-            name="payment_method"
-            label="支付方式"
-            rules={[{ required: true, message: '请输入支付方式' }]}
-          >
-            <Input placeholder="请输入支付方式" />
-          </Form.Item>
+          <Form form={form} layout="vertical" onFinish={onFinish}>
+            <Form.Item name="payment_method" label="支付方式">
+              <Select placeholder="请选择支付方式">
+                {PAYMENT_METHODS.map((m) => (
+                  <Option key={m.value} value={m.value}>{m.label}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            <Form.Item name="notes" label="备注">
+              <TextArea rows={3} placeholder="请输入订单备注" />
+            </Form.Item>
+            <Form.Item>
+              <Space>
+                <Button type="primary" htmlType="submit" loading={loading}>保存</Button>
+                <Button onClick={() => navigate('/orders')}>取消</Button>
+              </Space>
+            </Form.Item>
+          </Form>
         </div>
-
-        {/* 金额信息 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item
-            name="total_amount"
-            label="总金额"
-            rules={[{ required: true, message: '请输入总金额' }]}
-          >
-            <Input 
-              prefix={<DollarOutlined />}
-              type="number"
-              step="0.01"
-              placeholder="请输入总金额"
-            />
-          </Form.Item>
-          
-          <Form.Item
-            name="discount_amount"
-            label="折扣金额"
-          >
-            <Input 
-              prefix={<DollarOutlined />}
-              type="number"
-              step="0.01"
-              placeholder="请输入折扣金额"
-            />
-          </Form.Item>
-          
-          <Form.Item
-            name="final_amount"
-            label="实付金额"
-            rules={[{ required: true, message: '请输入实付金额' }]}
-          >
-            <Input 
-              prefix={<DollarOutlined />}
-              type="number"
-              step="0.01"
-              placeholder="请输入实付金额"
-            />
-          </Form.Item>
-        </div>
-
-        {/* 地址信息 */}
-        <div style={{ marginBottom: 24 }}>
-          <Form.Item
-            name="shipping_address"
-            label="收货地址"
-            rules={[{ required: true, message: '请输入收货地址' }]}
-          >
-            <TextArea rows={3} placeholder="请输入收货地址" />
-          </Form.Item>
-        </div>
-
-        <div style={{ marginBottom: 24 }}>
-          <Form.Item
-            name="billing_address"
-            label="账单地址"
-          >
-            <TextArea rows={3} placeholder="请输入账单地址" />
-          </Form.Item>
-        </div>
-
-        {/* 备注 */}
-        <Form.Item
-          name="notes"
-          label="备注"
+      ) : (
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={onFinish}
+          initialValues={{
+            channel_code: 'mall',
+            payment_method: 'cod',
+          }}
         >
-          <TextArea rows={4} placeholder="请输入订单备注" />
-        </Form.Item>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <Form.Item
+              name="channel_code"
+              label="销售渠道"
+              rules={[{ required: true, message: '请选择销售渠道' }]}
+            >
+              <Select placeholder="请选择销售渠道">
+                {channels.map((c) => (
+                  <Option key={c.code} value={c.code}>{c.name}（{c.code}）</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            <Form.Item
+              name="payment_method"
+              label="支付方式"
+              rules={[{ required: true, message: '请选择支付方式' }]}
+            >
+              <Select placeholder="请选择支付方式">
+                {PAYMENT_METHODS.map((m) => (
+                  <Option key={m.value} value={m.value}>{m.label}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </div>
 
-        {/* 操作按钮 */}
-        <Form.Item>
-          <Space>
-            <Button type="primary" htmlType="submit" loading={loading}>
-              {isEditing ? '更新订单' : '创建订单'}
-            </Button>
-            <Button onClick={() => navigate('/orders')}>
-              取消
-            </Button>
-          </Space>
-        </Form.Item>
-      </Form>
+          <Divider orientation="left">收货信息{channelCode !== 'mall' && '（非商城渠道可选填）'}</Divider>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
+            <Form.Item
+              name="receiver_name"
+              label="收货人"
+              rules={channelCode === 'mall' ? [{ required: true, message: '请输入收货人' }] : []}
+            >
+              <Input placeholder="请输入收货人姓名" />
+            </Form.Item>
+            <Form.Item
+              name="receiver_phone"
+              label="联系电话"
+              rules={channelCode === 'mall' ? [{ required: true, message: '请输入联系电话' }] : []}
+            >
+              <Input placeholder="请输入联系电话" />
+            </Form.Item>
+            <Form.Item name="province" label="省份">
+              <Input placeholder="省份" />
+            </Form.Item>
+            <Form.Item name="city" label="城市">
+              <Input placeholder="城市" />
+            </Form.Item>
+            <Form.Item name="district" label="区县">
+              <Input placeholder="区县" />
+            </Form.Item>
+            <Form.Item
+              name="detail"
+              label="详细地址"
+              rules={channelCode === 'mall' ? [{ required: true, message: '请输入详细地址' }] : []}
+            >
+              <Input placeholder="详细地址" />
+            </Form.Item>
+          </div>
+
+          <Divider orientation="left">商品明细</Divider>
+          <Table
+            columns={itemColumns}
+            dataSource={items}
+            pagination={false}
+            rowKey="key"
+            style={{ marginBottom: 12 }}
+          />
+          <Button
+            icon={<PlusOutlined />}
+            onClick={() => setItems([...items, { key: Date.now(), quantity: 1 }])}
+            style={{ marginBottom: 24 }}
+          >
+            添加商品
+          </Button>
+
+          <Form.Item name="notes" label="备注">
+            <TextArea rows={3} placeholder="请输入订单备注" />
+          </Form.Item>
+
+          <Form.Item>
+            <Space>
+              <Button type="primary" htmlType="submit" loading={loading}>创建订单</Button>
+              <Button onClick={() => navigate('/orders')}>取消</Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      )}
     </div>
   );
 };

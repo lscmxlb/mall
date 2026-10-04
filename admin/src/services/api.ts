@@ -26,12 +26,10 @@ export const api = {
 export const productApi = {
   list: (params?: Record<string, any>) => apiClient.get('/products/', params),
   detail: (id: number) => apiClient.get(`/products/${id}/`),
-  create: (data: any) => apiClient.post('/products/', data),
-  update: (id: number, data: any) => apiClient.put(`/products/${id}/`, data),
-  delete: (id: number) => apiClient.delete(`/products/${id}/`),
+  create: (data: any) => apiClient.post('/products/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/products/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/products/${id}/delete/`),
   getProductImages: (id: number) => apiClient.get(`/products/${id}/images/`),
-  setProductImagePrimary: (imageId: number) => apiClient.put(`/products/images/${imageId}/set-primary/`),
-  deleteProductImage: (imageId: number) => apiClient.delete(`/products/images/${imageId}/delete/`),
 };
 
 // Order API
@@ -44,11 +42,14 @@ export const orderApi = {
   getOrderItems: (orderId: number) => apiClient.get(`/orders/${orderId}/items/`),
   createOrderItem: (orderId: number, data: any) => apiClient.post(`/orders/${orderId}/items/`, data),
   getOrderLogs: (orderId: number) => apiClient.get(`/orders/${orderId}/logs/`),
-  // Status transitions
+  // 渠道
+  channels: () => apiClient.get('/orders/channels/'),
+  // Status transitions（状态机，PUT）
   confirm: (id: number) => apiClient.put(`/orders/${id}/confirm/`),
   complete: (id: number) => apiClient.put(`/orders/${id}/complete/`),
   cancel: (id: number) => apiClient.put(`/orders/${id}/cancel/`),
-  transition: (id: number, status: string) => apiClient.put(`/orders/${id}/transition/`, { status }),
+  transition: (id: number, status: string, reason?: string) =>
+    apiClient.put(`/orders/${id}/transition/`, { status, reason }),
   // Payments
   payments: (orderId?: number) => {
     const url = orderId ? `/orders/${orderId}/payments/` : '/orders/payments/';
@@ -161,6 +162,11 @@ export const warehouseApi = {
   update: (id: number, data: any) => apiClient.put(`/warehouse/${id}/update/`, data),
   listGoods: (params?: Record<string, any>) => apiClient.get('/warehouse/goods/', params),
   updateGoods: (id: number, data: any) => apiClient.put(`/warehouse/goods/${id}/update/`, data),
+  // 手动调整（增量，经流水写入口）
+  adjustGoods: (data: { sku_id: number; warehouse_id: number; change_quantity: number; remark?: string }) =>
+    apiClient.post('/warehouse/goods/adjust/', data),
+  // 库存流水
+  movements: (params?: Record<string, any>) => apiClient.get('/warehouse/movements/', params),
 };
 
 // Express API
@@ -204,10 +210,10 @@ export const productsP1Api = {
 
 // Orders P1 API
 export const ordersP1Api = {
-  getOrderDetails: (orderId: number) => apiClient.get(`/api/orders/orders/${orderId}/details/`),
-  getOrderAddress: (orderId: number) => apiClient.get(`/api/orders/orders/${orderId}/address/`),
-  listInventoryLogs: (params?: Record<string, any>) => apiClient.get('/api/orders/inventory-logs/', params),
-  listPayRequests: (params?: Record<string, any>) => apiClient.get('/api/orders/pay-requests/', params),
+  getOrderDetails: (orderId: number) => apiClient.get(`/orders/orders/${orderId}/details/`),
+  getOrderAddress: (orderId: number) => apiClient.get(`/orders/orders/${orderId}/address/`),
+  listInventoryLogs: (params?: Record<string, any>) => apiClient.get('/orders/inventory-logs/', params),
+  listPayRequests: (params?: Record<string, any>) => apiClient.get('/orders/pay-requests/', params),
 };
 
 // Config API

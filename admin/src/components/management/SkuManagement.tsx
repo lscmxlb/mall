@@ -20,14 +20,16 @@ interface SpecValue {
 
 interface SkuData {
   id?: number;
-  specs: string[];
-  spec_value_ids: number[];
+  specs: { id: number; name: string }[];
+  spec_ids: number[];
   price: string;
   original_price?: string;
-  inventory: number;
+  cost: string;
   weight?: string;
-  coding: string;
   barcode: string;
+  code: string;
+  is_active: boolean;
+  stock?: number;
 }
 
 interface SkuManagementProps {
@@ -64,14 +66,18 @@ const SkuManagement: React.FC<SkuManagementProps> = ({ productId }) => {
     setLoading(true);
     try {
       const res: any = await skuApi.getSkus(productId);
-      setSkus((res.data || []).map((sku: any) => ({
-        ...sku,
+      setSkus((res.data?.results || []).map((sku: any) => ({
+        id: sku.id,
+        specs: sku.specs || [],
+        spec_ids: (sku.specs || []).map((s: any) => s.id),
         price: sku.price || '0',
         original_price: sku.original_price || '',
-        inventory: sku.inventory || 0,
+        cost: sku.cost || '0',
         weight: sku.weight || '',
-        coding: sku.coding || '',
         barcode: sku.barcode || '',
+        code: sku.code || '',
+        is_active: sku.is_active !== false,
+        stock: sku.stock || 0,
       })));
     } catch {
       // 静默失败
@@ -126,8 +132,8 @@ const SkuManagement: React.FC<SkuManagementProps> = ({ productId }) => {
     const allValues: { id: number; name: string }[][] = specTypes.map((st) => st.values || []);
 
     // Cartesian product
-    const combinations: { ids: number[]; names: string[] }[] = [];
-    const generate = (index: number, current: { ids: number[]; names: string[] }) => {
+    const combinations: { ids: number[]; specs: { id: number; name: string }[] }[] = [];
+    const generate = (index: number, current: { ids: number[]; specs: { id: number; name: string }[] }) => {
       if (index === allValues.length) {
         combinations.push(current);
         return;
@@ -136,35 +142,47 @@ const SkuManagement: React.FC<SkuManagementProps> = ({ productId }) => {
       for (const val of allValues[index]) {
         generate(index + 1, {
           ids: [...current.ids, val.id],
-          names: [...current.names, val.name],
+          specs: [...current.specs, { id: val.id, name: val.name }],
         });
       }
     };
-    generate(0, { ids: [], names: [] });
+    generate(0, { ids: [], specs: [] });
 
     return combinations.map((c) => ({
-      specs: c.names,
-      spec_value_ids: c.ids,
+      spec_ids: c.ids,
+      specs: c.specs,
       price: '0',
       original_price: '',
-      inventory: 0,
+      cost: '0',
       weight: '',
-      coding: '',
       barcode: '',
+      code: '',
+      is_active: true,
+      stock: 0,
     }));
   };
 
   const handleBulkSave = async () => {
     setLoading(true);
     try {
-      const results = [];
+      // 新增行必须已选规格；编码留空由后端自动取号（D20）
       for (const sku of skus) {
-        results.push(await skuApi.saveSku(productId, sku));
+        await skuApi.saveSku(productId, {
+          id: sku.id,
+          price: sku.price,
+          original_price: sku.original_price || null,
+          cost: sku.cost || '0',
+          weight: sku.weight || null,
+          barcode: sku.barcode || '',
+          code: sku.code || '',
+          is_active: sku.is_active,
+          spec_ids: sku.spec_ids,
+        });
       }
-      message.success(`成功保存 ${results.length} 个SKU`);
+      message.success(`成功保存 ${skus.length} 个SKU`);
       fetchSkus();
-    } catch {
-      message.error('批量保存失败');
+    } catch (err: any) {
+      message.error(err?.message || '批量保存失败');
     } finally {
       setLoading(false);
     }
@@ -179,10 +197,13 @@ const SkuManagement: React.FC<SkuManagementProps> = ({ productId }) => {
   const matrixSkus = skus.length === 0 && specTypes.length > 0 ? generateSkuMatrix() : skus;
 
   const columns = [
-    { title: '规格组合', render: (__: any, _r: any, index: number) => (matrixSkus[index]?.specs.join(' / ') || '') },
+    {
+      title: '规格组合',
+      render: (__: any, row: SkuData) => (row.specs || []).map((s) => s.name).join(' / ') || '默认规格',
+    },
     {
       title: '价格',
-      render: (__: any, _r: any, index: number) => (
+      render: (__: any, _r: SkuData, index: number) => (
         <InputNumber
           min={0}
           precision={2}
@@ -194,37 +215,61 @@ const SkuManagement: React.FC<SkuManagementProps> = ({ productId }) => {
     },
     {
       title: '原价',
-      render: (__: any, _r: any, index: number) => (
+      render: (__: any, _r: SkuData, index: number) => (
         <InputNumber
           min={0}
           precision={2}
           size="small"
-          value={matrixSkus[index]?.original_price ? parseFloat(matrixSkus[index].original_price) || undefined : undefined}
+          value={matrixSkus[index]?.original_price ? parseFloat(matrixSkus[index].original_price as string) || undefined : undefined}
           onChange={(v) => updateSku(index, 'original_price', v ? v.toString() : '')}
         />
       ),
     },
     {
-      title: '库存',
-      render: (__: any, _r: any, index: number) => (
+      title: '成本',
+      render: (__: any, _r: SkuData, index: number) => (
         <InputNumber
           min={0}
+          precision={2}
           size="small"
-          value={matrixSkus[index]?.inventory || 0}
-          onChange={(v) => updateSku(index, 'inventory', v || 0)}
+          value={parseFloat(matrixSkus[index]?.cost) || 0}
+          onChange={(v) => updateSku(index, 'cost', v?.toString() || '0')}
         />
       ),
     },
     {
+      title: '库存',
+      render: (__: any, row: SkuData) => (
+        <Tag color={(row.stock || 0) > 0 ? 'success' : 'error'}>{row.stock || 0}</Tag>
+      ),
+    },
+    {
       title: 'SKU编码',
-      render: (__: any, _r: any, index: number) => (
-        <Input size="small" value={matrixSkus[index]?.coding || ''} onChange={(e) => updateSku(index, 'coding', e.target.value)} />
+      render: (__: any, _r: SkuData, index: number) => (
+        <Input
+          size="small"
+          placeholder="留空自动取号"
+          value={matrixSkus[index]?.code || ''}
+          onChange={(e) => updateSku(index, 'code', e.target.value)}
+        />
       ),
     },
     {
       title: '条形码',
-      render: (__: any, _r: any, index: number) => (
+      render: (__: any, _r: SkuData, index: number) => (
         <Input size="small" value={matrixSkus[index]?.barcode || ''} onChange={(e) => updateSku(index, 'barcode', e.target.value)} />
+      ),
+    },
+    {
+      title: '状态',
+      render: (__: any, _row: SkuData, index: number) => (
+        <Tag
+          color={matrixSkus[index]?.is_active !== false ? 'blue' : 'default'}
+          style={{ cursor: 'pointer' }}
+          onClick={() => updateSku(index, 'is_active', !(matrixSkus[index]?.is_active !== false))}
+        >
+          {matrixSkus[index]?.is_active !== false ? '启用' : '停用'}
+        </Tag>
       ),
     },
   ];
@@ -265,10 +310,13 @@ const SkuManagement: React.FC<SkuManagementProps> = ({ productId }) => {
       </Panel>
 
       <Panel header={`SKU矩阵 (${matrixSkus.length} 个SKU)`} key="matrix">
+        <p style={{ color: '#999', marginBottom: 12 }}>
+          库存为各仓库可用库存汇总（只读），入库/调整请到「仓库管理 → 库存流水/调整」操作。
+        </p>
         {matrixSkus.length > 0 ? (
           <>
             <Table
-              rowKey={(_, index) => index?.toString() || ''}
+              rowKey={(row) => row.id?.toString() || `new-${row.spec_ids.join('-')}`}
               columns={columns}
               dataSource={matrixSkus}
               loading={loading}

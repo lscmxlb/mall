@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Popconfirm, message, Tag, DatePicker, Input, Modal, Select } from 'antd';
-import { SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined, DownOutlined } from '@ant-design/icons';
+import { SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { productApi } from '../../services/api';
 import { apiClient } from '../../services/apiClient';
@@ -11,10 +11,12 @@ const { TextArea } = Input;
 interface Product {
   id: number;
   title: string;
-  price: string;
-  original_price: string | null;
+  price_min: string;
+  price_max: string;
   stock: number;
-  sku: string;
+  material_type: string;
+  material_type_display: string;
+  has_specs: boolean;
   is_featured: boolean;
   status: string;
   created_at: string;
@@ -32,7 +34,6 @@ const ProductList: React.FC = () => {
   });
   const [filters, setFilters] = useState({
     title: '',
-    sku: '',
     status: '',
     minPrice: '',
     maxPrice: '',
@@ -59,7 +60,6 @@ const ProductList: React.FC = () => {
       };
       
       if (filters.title) params.title = filters.title;
-      if (filters.sku) params.sku = filters.sku;
       if (filters.status) params.status = filters.status;
       if (filters.minPrice) params.min_price = filters.minPrice;
       if (filters.maxPrice) params.max_price = filters.maxPrice;
@@ -102,7 +102,6 @@ const ProductList: React.FC = () => {
   const handleReset = () => {
     setFilters({
       title: '',
-      sku: '',
       status: '',
       minPrice: '',
       maxPrice: '',
@@ -177,24 +176,27 @@ const ProductList: React.FC = () => {
       ),
     },
     {
-      title: 'SKU',
-      dataIndex: 'sku',
-      key: 'sku',
+      title: '物料类型',
+      dataIndex: 'material_type_display',
+      key: 'material_type',
+      render: (text: string, record: Product) => (
+        <Tag color={record.material_type === 'finished' ? 'blue' : record.material_type === 'semi' ? 'orange' : 'default'}>
+          {text || record.material_type}
+        </Tag>
+      ),
     },
     {
       title: '价格',
-      dataIndex: 'price',
+      dataIndex: 'price_min',
       key: 'price',
-      render: (price: string, record: Product) => (
-        <div>
-          <span style={{ fontWeight: 'bold' }}>¥{price}</span>
-          {record.original_price && (
-            <span style={{ marginLeft: 4, textDecoration: 'line-through', color: '#999' }}>
-              ¥{record.original_price}
-            </span>
-          )}
-        </div>
-      ),
+      render: (priceMin: string, record: Product) => {
+        const min = Number(priceMin || 0);
+        const max = Number(record.price_max || 0);
+        if (max > min) {
+          return <span style={{ fontWeight: 'bold' }}>¥{min.toFixed(2)} ~ ¥{max.toFixed(2)}</span>;
+        }
+        return <span style={{ fontWeight: 'bold' }}>¥{min.toFixed(2)}</span>;
+      },
     },
     {
       title: '库存',
@@ -282,15 +284,6 @@ const ProductList: React.FC = () => {
               onChange={(e) => setFilters({...filters, title: e.target.value})}
               placeholder="请输入标题"
               style={{ width: 200 }}
-            />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span style={{ marginRight: 8 }}>SKU:</span>
-            <Input
-              value={filters.sku}
-              onChange={(e) => setFilters({...filters, sku: e.target.value})}
-              placeholder="请输入SKU"
-              style={{ width: 150 }}
             />
           </div>
           <div style={{ display: 'flex', alignItems: 'center' }}>

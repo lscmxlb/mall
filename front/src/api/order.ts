@@ -2,26 +2,42 @@ import { h5Api } from './client';
 
 export interface OrderItem {
   id: number;
-  product_id: number;
-  product_name: string;
+  sku?: number;
+  sku_code?: string;
+  specs_snapshot?: { type: string; value: string }[];
   quantity: number;
   unit_price: string;
   total_price: string;
-  sku?: string;
+  product_name: string;
   product_image?: string;
+}
+
+export interface OrderReceiver {
+  name: string;
+  phone: string;
+  province: string;
+  city: string;
+  district: string;
+  detail: string;
+  postal_code?: string;
+  full_address?: string;
 }
 
 export interface Order {
   id: number;
   order_number: string;
-  merchant_name: string;
+  merchant_name?: string;
+  channel_code?: string;
+  channel_name?: string;
   status: string;
+  status_display?: string;
   order_type: string;
   total_amount: string;
   discount_amount: string;
   final_amount: string;
   items_count: number;
   created_at: string;
+  receiver?: OrderReceiver | null;
   shipping_address?: string;
   notes?: string;
   items?: OrderItem[];
@@ -30,6 +46,8 @@ export interface Order {
 export interface OrderPreview {
   items: {
     product_id: number;
+    sku_id: number;
+    sku_code: string;
     product_name: string;
     quantity: number;
     unit_price: number;
@@ -40,6 +58,24 @@ export interface OrderPreview {
   discount_amount: number;
   final_amount: number;
   coupon?: { id: number; name: string; type: string; discount: number };
+}
+
+export interface CreateOrderPayload {
+  order_type?: string;
+  payment_method: string;
+  channel_code?: string;
+  receiver: {
+    name: string;
+    phone: string;
+    province: string;
+    city: string;
+    district: string;
+    detail: string;
+    postal_code?: string;
+  };
+  notes?: string;
+  coupon_user_id?: number;
+  items: { product_id: number; sku_id?: number | null; quantity: number }[];
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -57,20 +93,11 @@ export function getStatusLabel(status: string): string {
 
 export const orderApi = {
   // Create order
-  create: (data: {
-    order_type?: string;
-    payment_method: string;
-    shipping_address: string;
-    billing_address?: string;
-    notes?: string;
-    city?: string;
-    coupon_user_id?: number;
-    items: { product_id: number; quantity: number }[];
-  }) => h5Api.post<Order>('/api/orders/create/', data),
+  create: (data: CreateOrderPayload) => h5Api.post<Order>('/api/orders/create/', data),
 
   // Preview order (calculate price without creating)
   preview: (data: {
-    items: { product_id: number; quantity: number }[];
+    items: { product_id: number; sku_id?: number | null; quantity: number }[];
     coupon_user_id?: number;
   }) => h5Api.post<OrderPreview>('/api/orders/preview/', data),
 
@@ -78,18 +105,14 @@ export const orderApi = {
   getList: (params?: { page?: number; page_size?: number; status?: string }) =>
     h5Api.get<{ count: number; page: number; page_size: number; results: Order[] }>('/api/orders/', params),
 
-  // Order detail
+  // Order detail（含订单项与收货人快照）
   getDetail: (id: number) => h5Api.get<Order>(`/api/orders/${id}/`),
 
-  // Order items detail
-  getDetails: (orderId: number) =>
-    h5Api.get<OrderItem[]>(`/api/orders/${orderId}/details/`),
+  // Cancel order（后端 PUT，释放锁定库存）
+  cancel: (id: number) => h5Api.put(`/api/orders/${id}/cancel/`),
 
-  // Cancel order
-  cancel: (id: number) => h5Api.post(`/api/orders/${id}/cancel/`),
-
-  // Confirm receipt
-  confirm: (id: number) => h5Api.post(`/api/orders/${id}/confirm/`),
+  // Confirm receipt（已发货 → 已送达）
+  confirm: (id: number) => h5Api.put(`/api/orders/${id}/complete/`),
 
   // Repurchase
   repurchase: (id: number) => h5Api.post(`/api/orders/${id}/repurchase/`),
