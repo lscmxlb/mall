@@ -116,6 +116,7 @@ DATABASES = {
 }
 CONTROL_DB_ALIAS = 'control'
 TENANT_DB_ALIAS = 'default'
+TENANT_HOST_CACHE_TTL = 60  # 域名→租户路由缓存秒数
 
 DATABASE_ROUTERS = ['django_project.db_routers.ControlPlaneRouter']
 
