@@ -112,6 +112,10 @@ class GlobalAPIPermissionMiddleware:
             except (Token.DoesNotExist, Exception):
                 return None
 
+        # 控制平面（/console/）仅认 Token：租户会话/X-Session-Key 一律不得跨平面认证
+        if request.path.startswith('/console/'):
+            return None
+
         # Check session auth (DRF SessionAuthentication works with WSGIRequest)
         if request.user.is_authenticated:
             return (request.user, None)
@@ -207,5 +211,6 @@ class GlobalAPIPermissionMiddleware:
             '/api/products/categories/',  # Product categories (public)
             '/api/reviews/',  # Product reviews (public read)
             '/api/interaction/search/hot/',  # Hot search terms (public)
+            '/console/api/auth/login/',  # 平台控制台登录（其余 /console/ 一律 Token）
         )
         return any(path.startswith(p) for p in public_paths)

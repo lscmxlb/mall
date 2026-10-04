@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'screening',
     # Phase 0 apps
     'finance',
+    'console',
 ]
 
 MIDDLEWARE = [

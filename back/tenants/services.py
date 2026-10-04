@@ -63,21 +63,71 @@ def reset_tenant_connection():
     conn.settings_dict = dict(base)
 
 
+def activate_control_plane():
+    """把默认连接切换到控制库：供 /console/ 平台请求与平台命令行使用。
+
+    roles/auth/authtoken 等双平面同构 app 运行时跟随默认连接，
+    平台请求期间默认连接指向 control 库，平台账号与 Token 才解析到正确平面。
+    """
+    conn = connections[settings.TENANT_DB_ALIAS]
+    config = dict(settings.DATABASES[settings.CONTROL_DB_ALIAS])
+    name = config['NAME']
+    if config['ENGINE'] == 'django.db.backends.sqlite3' and not os.path.isabs(name):
+        config['NAME'] = str(settings.BASE_DIR / name)
+    if str(conn.settings_dict.get('NAME')) == str(config['NAME']):
+        return
+    conn.close()
+    conn.settings_dict = config
+
+
+def _restore_connection(conn, config):
+    """恢复进入切换上下文前的连接配置（对象引用保持不变才算未变）。"""
+    if conn.settings_dict is config:
+        return
+    conn.close()
+    conn.settings_dict = config
+
+
+@contextmanager
+def control_plane_db():
+    """临时切换到控制库执行操作，退出时恢复到进入前的连接状态。
+
+    注意：恢复目标是“进入前的配置”而非基础租户库——平台请求（/console/）
+    进入时默认连接已是控制库，切换租户库执行迁移后必须切回控制库，
+    否则同一请求后续的控制平面查询会落到错误的库。
+    """
+    conn = connections[settings.TENANT_DB_ALIAS]
+    previous = conn.settings_dict
+    activate_control_plane()
+    try:
+        yield
+    finally:
+        _restore_connection(conn, previous)
+
+
 @contextmanager
 def tenant_db(tenant):
-    """临时切换到指定租户库执行操作，退出时恢复基础连接。"""
+    """临时切换到指定租户库执行操作，退出时恢复到进入前的连接状态。"""
+    conn = connections[settings.TENANT_DB_ALIAS]
+    previous = conn.settings_dict
     activate_tenant(tenant)
     try:
         yield
     finally:
-        reset_tenant_connection()
+        _restore_connection(conn, previous)
 
 
 def migrate_tenant(tenant, verbosity=0):
-    """对指定租户库执行全部租户平面迁移（幂等，可重复执行）。"""
+    """对指定租户库执行全部租户平面迁移（幂等，可重复执行）。
+
+    迁移期间暂停审计信号：请求内开通（provision_tenant 由控制台发起）时，
+    各迁移建表先后不一，审计写入必然失败并可能污染迁移事务（静默回滚）。
+    """
     from django.core.management import call_command
 
-    with tenant_db(tenant):
+    from audit.signals import suspend_audit
+
+    with tenant_db(tenant), suspend_audit():
         call_command('migrate', database=settings.TENANT_DB_ALIAS, interactive=False, verbosity=verbosity)
 
 

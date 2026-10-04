@@ -29,8 +29,10 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - 双库：`db.sqlite3`=租户平面（租户 #1）、`db_control.sqlite3`=控制平面；两条 migrate 都要执行（Django 会在各库记录全量迁移历史，实际建表由 `ControlPlaneRouter` 按平面分流）
 - 后端依赖：`back/requirements.txt`（已补全，pip install 后 `manage.py check` 通过）
 - 本地超级管理员：admin / admin123456（仅本地 db.sqlite3，不入库）
+- 平台超管：platform_admin / Platform@2026（仅本地 db_control.sqlite3，控制台入口 http://127.0.0.1:3300/platform/login；重建方式 `manage.py create_platform_admin`）
+- 本地测试租户：demo（`db_tenant_demo.sqlite3`/demo.localhost）、acme（`db_tenant_acme.sqlite3`/acme.localhost）、globex（`db_tenant_globex.sqlite3`/globex.localhost，开通向导生成）
 - Redis 可选：不启动仅缓存降级，不影响运行
-- 前端 /api 请求代理到 127.0.0.1:8020
+- 前端 /api 请求代理到 127.0.0.1:8020（admin 另代理 /console 控制平面 API）
 
 ## 2. 已完成工作
 
@@ -59,12 +61,13 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - **Phase 0 · 模块注册表运行时开关（任务 4/10）**：新增 `tenants/modules.py` 模块→URL 路径前缀映射（mall=商品/订单/购物车/优惠券/链接/筛选/评价/品牌/售后/展示/互动；store=门店；warehouse=仓储/批次/快递；media=文章/内容；采购/生产/财务待路由落地补映射；未映射路径属平台基础能力不参与开关）；`services.py` 增加 `module_enabled`（无租户覆盖记录时取注册表默认，默认全开）与 `enabled_module_codes`（菜单过滤消费方，任务 7 用）；新增 `ModuleSwitchMiddleware`（挂 TenantRouting 之后：命中模块路径且未开通→403 JSON；开关无缓存、即时生效；未绑定租户不校验）；新增 `tenant_module` 管理命令（列表/开关，列表标注默认或租户覆盖）。验证：acme 关闭 mall+warehouse → `/api/products/`、`/api/warehouse/` 403；`/api/users/`（平台基础）与租户 #1 均不受影响；恢复后回归 200。`f5263cd`
 - **Phase 0 · 会计初始化骨架（任务 5/10）**：新增租户平面 `finance` app——AccountingProfile（每租户一条：status not_opened/opened、open_date、taxpayer_type 小规模/一般、currency、costing_method 移动加权/先进先出，TextChoices）、TaxRate（税率表，迁移种子 6 条：小规模 1%/3%、一般 13%/9%/6%/0%）、期初余额三组：OpeningInventoryItem（仓库×商品×SKU×数量×成本）、OpeningReceivablePayable（方向/往来单位名称/金额）、OpeningFundItem（现金/银行 + 账户名称）；建账向导 API（`/api/finance/`，admin only）：会计档案 GET/PATCH（open_date/currency/costing_method 开账后锁定，taxpayer_type 可调）、`POST accounting-profile/open/` 确认开账（校验建账日期）、税率表 GET（按纳税人身份筛选）、期初三组 GET/POST/DELETE（开账后写入一律 400）；模型注册 Django admin；模块映射补 `/api/finance/`→finance（开关即时拦截）。验证：acme 全流程（税率 6/2 条、三类期初录入 201、开账 200、开账后改 currency 与录期初均 400、未登录 401、租户 #1 隔离为独立 not_opened；finance 模块关闭→403、恢复→401）。验证后已重置 acme 为未开账。后续衔接：期初应收应付/资金账户模型 Phase 2 随往来单位与账户体系改 FK，税率商品级覆盖 Phase 2 落地。`2ad1a8b`
 - **Phase 0 · 权限体系落地（任务 6/10）**：`roles` app 按 D14 重建为六表——Department（部门树）、Role（role_code/user_type 平台·租户/data_scope 四档）、Menu（parent 树、menu_type 目录·菜单·按钮、三段式 permission_key 唯一、路由/图标/排序/可见）、RoleMenu（actions JSON：节点键前两段展开动作集合）、UserRole（user→`settings.AUTH_USER_MODEL`）、RoleDept；`services.py`：权限键全集/用户键并集（超管=全集）、数据范围多角色取最宽、部门子树、三段式校验，版本化缓存（`rbac:perm_version`，五模型信号 bump → 全用户缓存整体失效、权限不进 JWT、值缓存 TTL 300s）；`require_permission('module:resource:action')` 装饰器统一接口校验（401/403 JSON）；`data_scope.DataScopeQuerySet/Manager` 统一查询混入（`for_user()` 单一执行点，`scope_user_field/scope_dept_field` 按模型声明，无部门字段回退归属人部门；本部门档修复为仅本部门、及以下档含子树）；roles CRUD/菜单授权/用户角色分配 API 全部受权限键保护。AdminProfile 修正：user 由废弃自定义模型改指 `AUTH_USER_MODEL`、department 改 FK `roles.Department`（用户→部门数据权限归属扩展位）。迁移：手写 `roles.0003`（旧'管理员'行转换 tenant_admin、种子最小菜单树 17 节点 + 角色 tenant_admin/staff + 总部部门 + 超管角色绑定）+ `users.0009`；修正 `users.0002` 数据迁移的活模型 import（原实现全新库 migrate 时模型与物理 schema 代差会崩溃）。顺带修复 audit 全局信号缺陷：`serialize_instance` 原样 dump 模型 `__dict__`（含 datetime/Decimal）写 JSONField 失败且把外层 atomic 标脏——凡"删除+重建"型原子接口必 500，已做 JSON-safe 转换。验证：三租户库 `migrate_all_tenants` 通过；shell 断言（种子/权限键/版本号 bump 即时失效/orders 表演示四档数据范围与多角色取最宽）；HTTP E2E 全绿（未登录 401、无权限 403、创建 201、非法编码 400、授权后同会话立即 200、菜单键未授仍 403、删除保护 400/204、审计日志同步落库）。遗留：users.User 废弃模型与 AUTH_USER_MODEL 分裂列入待拍板；平台平面复用本模型（control 库迁移放行 + 平台种子）留任务 8；完整业务菜单树留任务 7。`7d1d901`
-- **Phase 0 · 菜单后端驱动（任务 7/10）**：`roles.0004` 完整菜单种子——修复菜单 1 非法两段键（`dashboard:view`→`core:dashboard:view`）；菜单 20 提为顶层（/roles）；21/22/30 置 visible=False（页面未实现，数据保留）；全量业务树 26 个顶层（98 节点，对齐 admin 路由），权限键首段命名空间与 `tenants.MODULE_PATH_PREFIXES` 对齐（模块开关关闭→对应菜单自动从下发树消失），迁移内三段式自检；tenant_admin 授权重建（CRUD 菜单展开实际动作、纯查看菜单不展开，清除种子期垃圾键）。`services.user_menu_tree(user, tenant)`（模块开关∩角色权限：目录随可见子节点存在、hidden 不下发、超管全量）+ `GET /api/roles/menus/mine/`（仅认证，返回菜单树+权限键集合+数据范围）。admin 翻改：Sidebar 由 API 驱动（图标名→antd 映射、localStorage 缓存防闪烁、当前路径祖先目录自动展开，硬编码菜单移除）；新增 `Permission` 按钮级组件与 `hasPermissionKey`（未初始化安全拒绝）；Header 登出补后端 logout + 清权限缓存；Roles.tsx 对齐任务 6 新接口（role_code/role_desc/数据范围/状态/用户数）并接入三按钮权限。修正 antd 图标名（ApartmentOutlined/AccountBookOutlined，三租户库同步）。验证：shell 21 断言（98 菜单全键合法、超管树 64 节点/26 顶层、staff 仅仪表盘、授权即增删、demo 关 mall 后 mall 菜单全消失非 mall 保留）；HTTP E2E 16 断言全绿；浏览器实测（admin 完整菜单树+角色页全按钮；probe 仅 2 菜单项、角色页只读无新建/编辑/删除按钮）；admin `vite build` 通过。遗留：菜单管理/部门管理/会计初始化管理页未实现暂 hidden，页面落地后置 visible。
+- **Phase 0 · 菜单后端驱动（任务 7/10）**：`roles.0004` 完整菜单种子——修复菜单 1 非法两段键（`dashboard:view`→`core:dashboard:view`）；菜单 20 提为顶层（/roles）；21/22/30 置 visible=False（页面未实现，数据保留）；全量业务树 26 个顶层（98 节点，对齐 admin 路由），权限键首段命名空间与 `tenants.MODULE_PATH_PREFIXES` 对齐（模块开关关闭→对应菜单自动从下发树消失），迁移内三段式自检；tenant_admin 授权重建（CRUD 菜单展开实际动作、纯查看菜单不展开，清除种子期垃圾键）。`services.user_menu_tree(user, tenant)`（模块开关∩角色权限：目录随可见子节点存在、hidden 不下发、超管全量）+ `GET /api/roles/menus/mine/`（仅认证，返回菜单树+权限键集合+数据范围）。admin 翻改：Sidebar 由 API 驱动（图标名→antd 映射、localStorage 缓存防闪烁、当前路径祖先目录自动展开，硬编码菜单移除）；新增 `Permission` 按钮级组件与 `hasPermissionKey`（未初始化安全拒绝）；Header 登出补后端 logout + 清权限缓存；Roles.tsx 对齐任务 6 新接口（role_code/role_desc/数据范围/状态/用户数）并接入三按钮权限。修正 antd 图标名（ApartmentOutlined/AccountBookOutlined，三租户库同步）。验证：shell 21 断言（98 菜单全键合法、超管树 64 节点/26 顶层、staff 仅仪表盘、授权即增删、demo 关 mall 后 mall 菜单全消失非 mall 保留）；HTTP E2E 16 断言全绿；浏览器实测（admin 完整菜单树+角色页全按钮；probe 仅 2 菜单项、角色页只读无新建/编辑/删除按钮）；admin `vite build` 通过。遗留：菜单管理/部门管理/会计初始化管理页未实现暂 hidden，页面落地后置 visible。`43c86af`
+- **Phase 0 · 平台超管后台（任务 8/10）**：双平面彻底隔离 + 控制台全栈落地。**后端**：新增控制平面 `console` app（`/console/api/` 16 端点），`/console/` 请求由 TenantRoutingMiddleware 切默认连接至控制库；API 权限中间件对该前缀仅认 Token（会话与 X-Session-Key 一律拒绝，登录路径公开）；rbac 复用（roles 六表在 control 库同构迁移，`SHARED_APP_LABELS` 双库放行、运行时跟随默认连接）；平台权限键 `platform:*`（11 键）+ `roles.0003/0004` 加控制库守卫（业务种子不写控制库）；`console.0001` 平台种子：5 顶层菜单（概览/租户/域名/模块/订阅）+ platform_admin 角色（user_type=platform）；`create_platform_admin` 命令。端点：登录（校验超管或 platform 角色，Token 签发）/登出/当前用户/我的菜单、租户列表（q/status 筛选）与开通（复用 provision_tenant：建库→87 迁移→角色种子→管理员→域名绑定→active，返回随机管理员密码于 notes）、状态机（停服/归档/恢复）、模块覆盖列表与开关键、模块注册表、域名绑定（归一化+查重+路由缓存失效）/解绑、订阅列表/创建。**关键修复**：① 控制库重建——历史损坏（roles 迁移已记录但物理表缺失，根因即 mark_for_rollback_on_error 事务污染）：dump 控制注册表→重建迁移→loaddata 恢复 3 租户/4 域名/7 模块；② audit 全局信号在"请求内租户迁移"时写日志失败并污染迁移事务（ContentType 表未建好 + 控制库无审计表 + 未知 `logging` NameError 炸穿迁移）：补 import logging、跳过框架内部模型（sender 模块 `django.` 前缀）与非整型主键（authtoken.Token 字符串键），新增 `suspend_audit()` 线程局部暂停（migrate_tenant 全程 + /console/ 请求全程挂起）；③ `tenant_db`/`control_plane_db` 连接恢复语义改为"恢复进入前配置"——平台请求中默认连接已是控制库，租户迁移后必须切回，否则同请求后续控制查询落错库。**前端（admin `/platform/*`）**：`consoleApi`（独立 token `console_token`、401 统一跳 /platform/login）；PlatformLogin、PlatformLayout（侧边栏由 /console/api/menus/mine/ 后端驱动、图标映射）、PrivateConsoleRoute 守卫；5 页面：概览（统计卡+最近开通）、租户管理（筛选/开通向导+成功弹窗展示账号密码/状态管理/模块配置开关+来源标注）、域名管理（绑定/解绑）、模块注册表、订阅管理；vite 增加 `/console` 代理。验证：shell 断言（连接切换、11 权限键、菜单树、租户 #1 零污染）；HTTP E2E 37 断言全绿（登录 200/401/400/403 语义、跨平面 401×3、globex 开通 201→域名路由 200→租户管理员登录 200、停服 503/归档 410/恢复 200、acme 模块开关 403↔200、域名 201/重复 400/解绑 200、订阅 201、登出 401）；globex 新库 133 表/88 迁移/角色种子/管理员完整；浏览器实测（登录→概览→租户模块配置开关往返→模块/订阅页→登出→守卫重定向全部正常）；admin `vite build` 通过。遗留：控制库无 audit 表——平台操作暂不落审计（随请求挂起），待 audit 双平面化；tsc 历史错误照旧不阻塞构建。
 
 ## 3. 当前状态（2026-10-05）
 
-- 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）、权限体系（RBAC 六表、三段式权限键、四档数据范围、版本化缓存即时生效）、菜单后端驱动（完整业务树 26 顶层下发、模块开关∩角色权限、按钮级权限组件）已落地。
-- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 进行中（7/10）。
+- 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）、权限体系（RBAC 六表、三段式权限键、四档数据范围、版本化缓存即时生效）、菜单后端驱动（完整业务树 26 顶层下发、模块开关∩角色权限、按钮级权限组件）、平台超管后台（`/console/api/` 控制平面 API + admin `/platform/*` 控制台：租户开通/状态机/模块覆盖/域名/订阅，双平面 Token 与会话彻底隔离）已落地。
+- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 进行中（8/10）。
 - 已知遗留：
   - `batch` 存在未生成迁移的模型改动（`fe56a93` 起 `Config.group` 字段变更未 `makemigrations`），所有租户库一致未应用；需确认后生成迁移并 `migrate_all_tenants` 统一应用；
   - admin/front 的 tsc 历史类型错误（不阻塞 vite build，建议专项清理）；
@@ -76,7 +79,7 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 
 | Phase | 内容 | 状态 |
 |-------|------|------|
-| 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | 进行中（7/10） |
+| 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | 进行中（8/10） |
 | 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | 未开始 |
 | 2 | 采购模块：供应商往来单位、采购单、应付；税率商品级覆盖粒度在此定 | 未开始 |
 | 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 未开始 |
@@ -92,7 +95,7 @@ Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录�
 5. 会计初始化骨架（D10）：AccountingProfile + 建账向导 API 与期初余额录入 —— ✅ 已完成（§2）
 6. 权限体系落地（D14 定稿）：六表迁移、三段式 permission_key、四档数据范围、版本化缓存、统一查询混入、现有数据迁移与种子 —— ✅ 已完成（§2；平台平面复用 control 库迁移放行与平台种子在任务 8）
 7. 菜单后端驱动（D13）：菜单树下发 API（模块开关∩角色权限）+ admin 写死菜单翻改 + 按钮级权限指令 —— ✅ 已完成（§2）
-8. 平台超管后台（D12）：/platform/* 路由组 + /console/api/ 前缀 + platform_admin（user_type=platform）
+8. 平台超管后台（D12）：/platform/* 路由组 + /console/api/ 前缀 + platform_admin（user_type=platform） —— ✅ 已完成（§2；控制库重建 + 双平面隔离 + 控制台前端全落地）
 9. 现有库转为租户 #1：注册绑定、全链路回归验证
 10. 工程化：CI（check+pytest+双前端 build）、.env 模板、本地一键启动脚本
 
@@ -117,3 +120,4 @@ Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录�
 - 2026-10-05：会计初始化骨架（任务 5/10）完成；新增 finance app（租户平面）+ 建账向导 API；migrate_all_tenants 首次随真实模型变更在全租户库演练。
 - 2026-10-05：权限体系落地（任务 6/10）完成；roles 重建为 D14 六表（含旧数据转换与种子）；AdminProfile 修正为 AUTH_USER_MODEL + 部门 FK；修复 users.0002 全新库迁移顺序缺陷与 audit 信号 JSON 序列化缺陷。
 - 2026-10-05：菜单后端驱动（任务 7/10）完成；全量业务菜单树 26 顶层下发（对齐 admin 路由、与模块开关映射联动）；admin Sidebar 翻改为 API 驱动 + 按钮级 Permission 组件；Roles 页对齐新角色接口。
+- 2026-10-05：平台超管后台（任务 8/10）完成；新增 console app（/console/api/ 16 端点）与 admin /platform/* 控制台（5 页面）；控制库重建恢复注册表；修复审计信号污染迁移事务两处深坑并新增 suspend_audit 暂停机制；连接上下文恢复语义改为"恢复进入前配置"。

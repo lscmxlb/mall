@@ -1,8 +1,16 @@
 from django.http import JsonResponse
 
+from audit.signals import suspend_audit
+
 from .models import Tenant
 from .modules import module_for_path
-from .services import activate_tenant, module_enabled, reset_tenant_connection, resolve_tenant
+from .services import (
+    activate_control_plane,
+    activate_tenant,
+    module_enabled,
+    reset_tenant_connection,
+    resolve_tenant,
+)
 
 _BLOCKED_RESPONSES = {
     Tenant.Status.PROVISIONING: (503, '该站点正在开通中，请稍后再试'),
@@ -10,10 +18,13 @@ _BLOCKED_RESPONSES = {
     Tenant.Status.ARCHIVED: (410, '该站点已归档'),
 }
 
+CONSOLE_PATH_PREFIX = '/console/'
+
 
 class TenantRoutingMiddleware:
     """按请求域名解析租户并切换租户平面（default）数据库连接。
 
+    - /console/：平台控制台独立路由组，不解析域名，默认连接切到控制库（平台平面）；
     - 已绑定且 active：切换连接，正常服务；
     - 已绑定但开通中/停服/归档：直接返回 503/410，不触达任何租户库；
     - 未绑定：回退基础连接（本地开发/测试即租户 #1；生产未绑定域名策略随部署方案定）。
@@ -23,6 +34,13 @@ class TenantRoutingMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path.startswith(CONSOLE_PATH_PREFIX):
+            activate_control_plane()
+            request.tenant = None
+            # 控制库无审计表：暂停审计信号，避免写失败污染控制平面业务事务；
+            # 平台操作审计待 audit 表双平面化后另行落地。
+            with suspend_audit():
+                return self.get_response(request)
         domain = request.get_host().lower().rstrip('.').split(':')[0]
         tenant = resolve_tenant(domain)
         request.tenant = tenant

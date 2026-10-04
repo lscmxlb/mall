@@ -9,6 +9,7 @@
 """
 import re
 
+from django.conf import settings
 from django.db import migrations
 
 KEY_RE = re.compile(r'^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*:[a-zA-Z][a-zA-Z0-9_]*$')
@@ -139,6 +140,8 @@ SPECIAL_ACTIONS = {2700: ['view', 'reply', 'delete']}
 
 
 def seed_full_menu(apps, schema_editor):
+    if schema_editor.connection.alias == settings.CONTROL_DB_ALIAS:
+        return  # 平台平面菜单树见 console.0001
     Menu = apps.get_model('roles', 'Menu')
     Role = apps.get_model('roles', 'Role')
     RoleMenu = apps.get_model('roles', 'RoleMenu')

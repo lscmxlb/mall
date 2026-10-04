@@ -10,12 +10,15 @@ D14 权限体系重建：六表模型 + 旧 Role 改造 + 种子数据。
   （users.0002 已修正为使用历史模型）。
 """
 import django.utils.timezone
+from django.conf import settings
 from django.db import migrations, models
 import django.db.models.deletion
 
 
 def migrate_legacy_roles(apps, schema_editor):
-    """旧角色行转换为 D14 角色。"""
+    """旧角色行转换为 D14 角色（仅租户平面）。"""
+    if schema_editor.connection.alias == settings.CONTROL_DB_ALIAS:
+        return
     legacy_map = {
         '管理员': ('tenant_admin', '租户管理员', 'all'),
     }
@@ -32,7 +35,9 @@ def migrate_legacy_roles(apps, schema_editor):
 
 
 def seed_rbac(apps, schema_editor):
-    """种子：总部部门 / 最小菜单树 / 默认角色 / 超管角色绑定。"""
+    """种子：总部部门 / 最小菜单树 / 默认角色 / 超管角色绑定（仅租户平面；平台平面见 console.0001）。"""
+    if schema_editor.connection.alias == settings.CONTROL_DB_ALIAS:
+        return
     Department = apps.get_model('roles', 'Department')
     Menu = apps.get_model('roles', 'Menu')
     Role = apps.get_model('roles', 'Role')

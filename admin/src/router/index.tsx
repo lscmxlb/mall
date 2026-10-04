@@ -1,4 +1,4 @@
-import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import Login from '../views/Login';
 import Dashboard from '../views/Dashboard';
 import Users from '../views/Users';
@@ -105,6 +105,16 @@ import UserManagement from '../views/p5/UserManagement';
 import CategoryManagement from '../views/products/CategoryManagement';
 import SpecManagement from '../views/products/SpecManagement';
 
+// 平台控制台（D12，独立于租户后台 /platform/*）
+import PlatformLogin from '../platform/PlatformLogin';
+import PlatformLayout from '../platform/PlatformLayout';
+import PlatformDashboard from '../platform/PlatformDashboard';
+import PlatformTenants from '../platform/PlatformTenants';
+import PlatformDomains from '../platform/PlatformDomains';
+import PlatformModules from '../platform/PlatformModules';
+import PlatformSubscriptions from '../platform/PlatformSubscriptions';
+import PrivateConsoleRoute from '../platform/PrivateConsoleRoute';
+
 const router = createBrowserRouter([
   {
     path: '/',
@@ -204,6 +214,26 @@ const router = createBrowserRouter([
     ],
   },
   { path: '/login', element: <Login /> },
+  {
+    path: '/platform/login',
+    element: <PlatformLogin />,
+  },
+  {
+    path: '/platform',
+    element: (
+      <PrivateConsoleRoute>
+        <PlatformLayout />
+      </PrivateConsoleRoute>
+    ),
+    children: [
+      { index: true, element: <Navigate to="/platform/dashboard" replace /> },
+      { path: 'dashboard', element: <PlatformDashboard /> },
+      { path: 'tenants', element: <PlatformTenants /> },
+      { path: 'domains', element: <PlatformDomains /> },
+      { path: 'modules', element: <PlatformModules /> },
+      { path: 'subscriptions', element: <PlatformSubscriptions /> },
+    ],
+  },
 ], {
   future: {
     v7_startTransition: true,

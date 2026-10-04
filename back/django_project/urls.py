@@ -94,4 +94,6 @@ urlpatterns = [
     path('api/', include('orders.urls_p5')),
     # Phase 0 URLs
     path('api/finance/', include('finance.urls')),
+    # Platform console (control plane)
+    path('console/api/', include('console.urls')),
 ]
