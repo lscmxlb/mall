@@ -1,3 +1,15 @@
+# Django 核心
+Django==6.1.1
+djangorestframework==3.18.1
+django-cors-headers==4.9.0
+redis==8.1.0
+psutil==7.2.2
+
+# 测试
+pytest==9.1.1
+selenium==4.50.0
+
+# 阿里云短信
 alibabacloud-credentials==1.0.9
 alibabacloud-credentials-api==1.0.0
 alibabacloud-dysmsapi20170525==4.5.1
