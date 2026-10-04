@@ -1,17 +1,31 @@
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 from django.contrib.contenttypes.models import ContentType
+from datetime import date, datetime, time
+from decimal import Decimal
 import json
 
 from .models import OperationLog
 from .utils import get_client_ip, get_user_agent
 
+
+def _json_safe(value):
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
+
 def serialize_instance(instance):
-    """序列化模型实例为字典"""
+    """序列化模型实例为 JSON 安全字典"""
     if hasattr(instance, 'to_dict'):
-        return instance.to_dict()
+        data = instance.to_dict()
+        if isinstance(data, dict):
+            return {k: _json_safe(v) for k, v in data.items()}
+        return str(data)
     elif hasattr(instance, '__dict__'):
-        return {k: v for k, v in instance.__dict__.items() 
+        return {k: _json_safe(v) for k, v in instance.__dict__.items() 
                 if not k.startswith('_')}
     return str(instance)
 

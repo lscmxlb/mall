@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 
@@ -48,9 +49,12 @@ class User(AbstractUser):
 
 
 class AdminProfile(models.Model):
-    """管理员扩展信息"""
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='admin_profile', verbose_name='用户')
-    department = models.CharField(max_length=100, blank=True, verbose_name='部门')
+    """管理员扩展信息（用户→部门的数据权限归属扩展位）"""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='admin_profile', verbose_name='用户')
+    department = models.ForeignKey(
+        'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='admin_profiles', verbose_name='部门',
+    )
     phone = models.CharField(max_length=50, blank=True, verbose_name='工作电话')
     last_login_ip = models.CharField(max_length=50, blank=True, verbose_name='最后登录IP')
     created_at = models.DateTimeField(auto_now_add=True)

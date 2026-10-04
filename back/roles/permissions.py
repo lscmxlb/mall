@@ -1,53 +1,41 @@
-from django.contrib.auth.models import Permission
-from django.contrib.contenttypes.models import ContentType
-from django.db import models
+"""D14 统一按钮/接口级权限校验装饰器（三段式 permission_key）。"""
+from functools import wraps
 
-def create_default_permissions():
-    """
-    创建默认权限
-    """
-    # 获取用户模型的ContentType
-    user_content_type = ContentType.objects.get_for_model('users.User')
-    
-    # 创建用户管理权限
-    permissions_data = [
-        ('can_view_user', '可以查看用户'),
-        ('can_add_user', '可以添加用户'),
-        ('can_change_user', '可以修改用户'),
-        ('can_delete_user', '可以删除用户'),
-        ('can_manage_user', '可以管理用户'),
-    ]
-    
-    created_permissions = []
-    for codename, name in permissions_data:
-        permission, created = Permission.objects.get_or_create(
-            content_type=user_content_type,
-            codename=codename,
-            defaults={'name': name}
-        )
-        if created:
-            created_permissions.append(permission)
-    
-    return created_permissions
+from rest_framework import status
+from rest_framework.response import Response
 
-def create_admin_role():
+from .models import validate_permission_key
+from .services import has_permission
+
+
+def require_permission(permission_key):
+    """要求当前用户持有指定权限键。
+
+    用法（注意装饰顺序：DRF 装饰器在外，本装饰器紧贴视图函数）：
+
+        @api_view(['GET'])
+        @authentication_classes([TokenAuthentication, SessionAuthentication])
+        @require_permission('settings:role:view')
+        def role_list(request): ...
     """
-    创建管理员角色
-    """
-    from .models import Role
-    
-    admin_role, created = Role.objects.get_or_create(
-        name='管理员',
-        defaults={'description': '系统管理员角色'}
-    )
-    
-    if created:
-        # 获取所有用户管理权限
-        user_permissions = Permission.objects.filter(
-            content_type__model='user'
-        )
-        
-        # 添加权限到管理员角色
-        admin_role.permissions.set(user_permissions)
-    
-    return admin_role
+    validate_permission_key(permission_key)
+
+    def decorator(view_func):
+        @wraps(view_func)
+        def _wrapped(request, *args, **kwargs):
+            user = getattr(request, 'user', None)
+            if user is None or not user.is_authenticated:
+                return Response(
+                    {'detail': '需要身份认证'},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+            if not has_permission(user, permission_key):
+                return Response(
+                    {'detail': f'权限不足：{permission_key}', 'permission': permission_key},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            return view_func(request, *args, **kwargs)
+
+        return _wrapped
+
+    return decorator

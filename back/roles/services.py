@@ -1,0 +1,148 @@
+"""
+D14 权限计算层：三段式权限键集合、数据范围档位、版本化缓存。
+
+缓存策略：值缓存的 key 全部带全局版本号 `rbac:perm_version`；
+角色/菜单/授权任一变更 → 版本号 +1 → 全部用户缓存整体失效（即时生效，权限不进 JWT）。
+bulk_create / 裸 SQL 等不触发信号的操作需手动调用 invalidate_permissions()。
+"""
+from django.core.cache import cache
+
+from .models import (
+    DATA_SCOPE_ORDER,
+    DataScope,
+    Department,
+    Menu,
+    Role,
+    RoleMenu,
+    validate_permission_key,  # noqa: F401  (对外统一从此模块引用)
+)
+
+PERM_VERSION_KEY = 'rbac:perm_version'
+PERM_CACHE_TTL = 300
+
+
+def _perm_version():
+    version = cache.get(PERM_VERSION_KEY)
+    if version is None:
+        version = 1
+        cache.set(PERM_VERSION_KEY, version, None)
+    return version
+
+
+def invalidate_permissions():
+    """版本号 +1，全部权限缓存整体失效。"""
+    try:
+        cache.incr(PERM_VERSION_KEY)
+    except ValueError:
+        cache.set(PERM_VERSION_KEY, _perm_version() + 1, None)
+
+
+def _expand_menu_keys(menu, actions):
+    """菜单节点自身 permission_key + 在其三段键前两段上展开 actions。"""
+    keys = set()
+    if not menu.permission_key:
+        return keys
+    keys.add(menu.permission_key)
+    parts = menu.permission_key.split(':')
+    if len(parts) == 3:
+        module, resource, _ = parts
+        for action in actions or []:
+            keys.add(f'{module}:{resource}:{action}')
+    return keys
+
+
+def all_menu_keys():
+    """全部启用菜单的权限键集合（含按钮节点，超管视为持有全集）。"""
+    cache_key = f'rbac:all_keys:{_perm_version()}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    keys = frozenset(
+        Menu.objects.filter(status=True)
+        .exclude(permission_key__isnull=True)
+        .exclude(permission_key='')
+        .values_list('permission_key', flat=True)
+    )
+    cache.set(cache_key, keys, PERM_CACHE_TTL)
+    return keys
+
+
+def user_permission_keys(user):
+    """用户全部有效权限键（多角色并集；超管为全集）。"""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return frozenset()
+    if user.is_superuser:
+        return all_menu_keys()
+    cache_key = f'rbac:perms:{user.pk}:{_perm_version()}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    keys = set()
+    role_menus = RoleMenu.objects.filter(
+        role__status=True,
+        role__user_links__user=user,
+        menu__status=True,
+    ).select_related('menu')
+    for role_menu in role_menus:
+        keys |= _expand_menu_keys(role_menu.menu, role_menu.actions)
+    result = frozenset(keys)
+    cache.set(cache_key, result, PERM_CACHE_TTL)
+    return result
+
+
+def user_data_scope(user):
+    """用户数据范围（启用角色取最宽档位；超管为 all）。"""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return DataScope.SELF
+    if user.is_superuser:
+        return DataScope.ALL
+    cache_key = f'rbac:scope:{user.pk}:{_perm_version()}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    scope = str(DataScope.SELF)
+    best = DATA_SCOPE_ORDER.index(DataScope.SELF)
+    values = (
+        Role.objects.filter(status=True, user_links__user=user)
+        .values_list('data_scope', flat=True)
+        .distinct()
+    )
+    for value in values:
+        if value in DATA_SCOPE_ORDER:
+            index = DATA_SCOPE_ORDER.index(value)
+            if index > best:
+                best, scope = index, value
+    cache.set(cache_key, scope, PERM_CACHE_TTL)
+    return scope
+
+
+def user_department_id(user):
+    """用户所属部门（经 AdminProfile 扩展位）。"""
+    profile = getattr(user, 'admin_profile', None)
+    if profile is None:
+        return None
+    return profile.department_id
+
+
+def department_subtree_ids(department_id, include_self=True):
+    """部门子树 id 列表（含自身可选）。"""
+    if not department_id:
+        return []
+    ids = [department_id] if include_self else []
+    frontier = [department_id]
+    while frontier:
+        frontier = list(
+            Department.objects.filter(parent_id__in=frontier).values_list('id', flat=True)
+        )
+        ids.extend(frontier)
+    return ids
+
+
+def has_permission(user, permission_key):
+    """判断用户是否持有指定三段式权限键。"""
+    validate_permission_key(permission_key)
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser:
+        return True
+    return permission_key in user_permission_keys(user)

@@ -57,24 +57,25 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - **Phase 0 · 域名路由中间件（任务 2/10）**：新增 `tenants/services.py`（`resolve_tenant` 按域名解析 ACTIVE 租户，LocMemCache 60s TTL + False 哨兵；`activate_tenant/reset_tenant_connection` 线程局部重绑 `connections['default'].settings_dict`，不改全局 settings；sqlite 相对路径按 BASE_DIR 解析）与 `tenants/middleware.py`（Host 归一化：小写/去尾点/去端口；未绑定域名回退基础连接并重置，防止线程复用残留他租户库）；中间件挂在 SecurityMiddleware 后、SessionMiddleware 前。本地多域名方案：`localhost/127.0.0.1`→租户 #1（`db.sqlite3`），`demo.localhost`→演示租户（`db_tenant_demo.sqlite3`），测试用 `curl -H 'Host: ...'`。验证：RequestFactory 级（demo.localhost→demo 库探针 True、未绑定→基础库、带端口 Host 解析正常）+ HTTP 级全通过（demo.localhost`demo_probe` 登录 302、同用户 localhost 200 失败、localhost`admin` 302、未知域名 200 无崩溃）。`5fbf111`
 - **Phase 0 · 租户生命周期与迁移编排器（任务 3/10）**：`tenants` 新增三个管理命令——`provision_tenant <code>`（幂等开通：建档→建库迁移→建管理员账号→绑域名→置 active，密码缺省随机生成并打印；域名被其他租户占用即报错）、`migrate_all_tenants [--tenant CODE]...`（灰度先单租户后全量；默认排除归档、含停服；单个失败不中断、跑完汇总、重跑即重试、有失败退出码 1）、`tenant_status <code> <status>`（active/suspended/archived 变更 + 路由缓存清除，归档提示数据保留）；`services.py` 增加 `tenant_db` 上下文、`migrate_tenant`、`set_tenant_status`、`provision_tenant`、`invalidate_tenant_cache`，`resolve_tenant` 改为解析任意状态租户（状态判定移交中间件）；中间件对非 active 租户直接返回 503（开通中/停服）/410（归档），修复原实现会把停服租户域名错误回落租户 #1 数据的问题。验证：开通 acme（`db_tenant_acme.sqlite3` + `acme.localhost` + `acme_admin`）→ HTTP 登录 302；demo 停服→503、acme 归档→410、localhost 不受影响、migrate_all 排除归档含停服；恢复后回归 302。已知限制：路由缓存为 LocMemCache（进程内），状态变更后运行中的服务最长 60s 生效（跨进程靠 TTL，后续接 Redis 可即时失效）。`3de0a4a`
 - **Phase 0 · 模块注册表运行时开关（任务 4/10）**：新增 `tenants/modules.py` 模块→URL 路径前缀映射（mall=商品/订单/购物车/优惠券/链接/筛选/评价/品牌/售后/展示/互动；store=门店；warehouse=仓储/批次/快递；media=文章/内容；采购/生产/财务待路由落地补映射；未映射路径属平台基础能力不参与开关）；`services.py` 增加 `module_enabled`（无租户覆盖记录时取注册表默认，默认全开）与 `enabled_module_codes`（菜单过滤消费方，任务 7 用）；新增 `ModuleSwitchMiddleware`（挂 TenantRouting 之后：命中模块路径且未开通→403 JSON；开关无缓存、即时生效；未绑定租户不校验）；新增 `tenant_module` 管理命令（列表/开关，列表标注默认或租户覆盖）。验证：acme 关闭 mall+warehouse → `/api/products/`、`/api/warehouse/` 403；`/api/users/`（平台基础）与租户 #1 均不受影响；恢复后回归 200。`f5263cd`
-- **Phase 0 · 会计初始化骨架（任务 5/10）**：新增租户平面 `finance` app——AccountingProfile（每租户一条：status not_opened/opened、open_date、taxpayer_type 小规模/一般、currency、costing_method 移动加权/先进先出，TextChoices）、TaxRate（税率表，迁移种子 6 条：小规模 1%/3%、一般 13%/9%/6%/0%）、期初余额三组：OpeningInventoryItem（仓库×商品×SKU×数量×成本）、OpeningReceivablePayable（方向/往来单位名称/金额）、OpeningFundItem（现金/银行 + 账户名称）；建账向导 API（`/api/finance/`，admin only）：会计档案 GET/PATCH（open_date/currency/costing_method 开账后锁定，taxpayer_type 可调）、`POST accounting-profile/open/` 确认开账（校验建账日期）、税率表 GET（按纳税人身份筛选）、期初三组 GET/POST/DELETE（开账后写入一律 400）；模型注册 Django admin；模块映射补 `/api/finance/`→finance（开关即时拦截）。验证：acme 全流程（税率 6/2 条、三类期初录入 201、开账 200、开账后改 currency 与录期初均 400、未登录 401、租户 #1 隔离为独立 not_opened；finance 模块关闭→403、恢复→401）。验证后已重置 acme 为未开账。后续衔接：期初应收应付/资金账户模型 Phase 2 随往来单位与账户体系改 FK，税率商品级覆盖 Phase 2 落地。
+- **Phase 0 · 会计初始化骨架（任务 5/10）**：新增租户平面 `finance` app——AccountingProfile（每租户一条：status not_opened/opened、open_date、taxpayer_type 小规模/一般、currency、costing_method 移动加权/先进先出，TextChoices）、TaxRate（税率表，迁移种子 6 条：小规模 1%/3%、一般 13%/9%/6%/0%）、期初余额三组：OpeningInventoryItem（仓库×商品×SKU×数量×成本）、OpeningReceivablePayable（方向/往来单位名称/金额）、OpeningFundItem（现金/银行 + 账户名称）；建账向导 API（`/api/finance/`，admin only）：会计档案 GET/PATCH（open_date/currency/costing_method 开账后锁定，taxpayer_type 可调）、`POST accounting-profile/open/` 确认开账（校验建账日期）、税率表 GET（按纳税人身份筛选）、期初三组 GET/POST/DELETE（开账后写入一律 400）；模型注册 Django admin；模块映射补 `/api/finance/`→finance（开关即时拦截）。验证：acme 全流程（税率 6/2 条、三类期初录入 201、开账 200、开账后改 currency 与录期初均 400、未登录 401、租户 #1 隔离为独立 not_opened；finance 模块关闭→403、恢复→401）。验证后已重置 acme 为未开账。后续衔接：期初应收应付/资金账户模型 Phase 2 随往来单位与账户体系改 FK，税率商品级覆盖 Phase 2 落地。`2ad1a8b`
+- **Phase 0 · 权限体系落地（任务 6/10）**：`roles` app 按 D14 重建为六表——Department（部门树）、Role（role_code/user_type 平台·租户/data_scope 四档）、Menu（parent 树、menu_type 目录·菜单·按钮、三段式 permission_key 唯一、路由/图标/排序/可见）、RoleMenu（actions JSON：节点键前两段展开动作集合）、UserRole（user→`settings.AUTH_USER_MODEL`）、RoleDept；`services.py`：权限键全集/用户键并集（超管=全集）、数据范围多角色取最宽、部门子树、三段式校验，版本化缓存（`rbac:perm_version`，五模型信号 bump → 全用户缓存整体失效、权限不进 JWT、值缓存 TTL 300s）；`require_permission('module:resource:action')` 装饰器统一接口校验（401/403 JSON）；`data_scope.DataScopeQuerySet/Manager` 统一查询混入（`for_user()` 单一执行点，`scope_user_field/scope_dept_field` 按模型声明，无部门字段回退归属人部门；本部门档修复为仅本部门、及以下档含子树）；roles CRUD/菜单授权/用户角色分配 API 全部受权限键保护。AdminProfile 修正：user 由废弃自定义模型改指 `AUTH_USER_MODEL`、department 改 FK `roles.Department`（用户→部门数据权限归属扩展位）。迁移：手写 `roles.0003`（旧'管理员'行转换 tenant_admin、种子最小菜单树 17 节点 + 角色 tenant_admin/staff + 总部部门 + 超管角色绑定）+ `users.0009`；修正 `users.0002` 数据迁移的活模型 import（原实现全新库 migrate 时模型与物理 schema 代差会崩溃）。顺带修复 audit 全局信号缺陷：`serialize_instance` 原样 dump 模型 `__dict__`（含 datetime/Decimal）写 JSONField 失败且把外层 atomic 标脏——凡"删除+重建"型原子接口必 500，已做 JSON-safe 转换。验证：三租户库 `migrate_all_tenants` 通过；shell 断言（种子/权限键/版本号 bump 即时失效/orders 表演示四档数据范围与多角色取最宽）；HTTP E2E 全绿（未登录 401、无权限 403、创建 201、非法编码 400、授权后同会话立即 200、菜单键未授仍 403、删除保护 400/204、审计日志同步落库）。遗留：users.User 废弃模型与 AUTH_USER_MODEL 分裂列入待拍板；平台平面复用本模型（control 库迁移放行 + 平台种子）留任务 8；完整业务菜单树留任务 7。
 
 ## 3. 当前状态（2026-10-05）
 
-- 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）已落地。
-- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 进行中（5/10）。
+- 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）、权限体系（RBAC 六表、三段式权限键、四档数据范围、版本化缓存即时生效）已落地。
+- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 进行中（6/10）。
 - 已知遗留：
   - `batch` 存在未生成迁移的模型改动（`fe56a93` 起 `Config.group` 字段变更未 `makemigrations`），所有租户库一致未应用；需确认后生成迁移并 `migrate_all_tenants` 统一应用；
   - admin/front 的 tsc 历史类型错误（不阻塞 vite build，建议专项清理）；
   - `back/setup-django.sh` 为旧结构遗留脚本（引用 django-env/mysite），待重写或删除；
   - 商城侧 merchants/抽佣代码冻结（D8：自营跑通后重定义为租户内可选入驻模式）。
-- 挂起决策：多品牌独立主域名计费（归入后期模块租赁）；税率商品级覆盖粒度（Phase 2 财务开工时定）。
+- 挂起决策：多品牌独立主域名计费（归入后期模块租赁）；税率商品级覆盖粒度（Phase 2 财务开工时定）；users.User 废弃自定义模型（认证实际走 auth.User）的收敛方式——删除 vs 启用为 AUTH_USER_MODEL，不阻塞当前开发。
 
 ## 4. 阶段计划与进度
 
 | Phase | 内容 | 状态 |
 |-------|------|------|
-| 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | 进行中（5/10） |
+| 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | 进行中（6/10） |
 | 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | 未开始 |
 | 2 | 采购模块：供应商往来单位、采购单、应付；税率商品级覆盖粒度在此定 | 未开始 |
 | 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 未开始 |
@@ -88,7 +89,7 @@ Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录�
 3. 租户生命周期与迁移编排器：开通建档（建库→migrate→初始化数据）、migrate_all_tenants（灰度/重试）、停用与归档 —— ✅ 已完成（§2）
 4. 模块注册表运行时开关：默认全开、API 层开关校验、与菜单过滤联动 —— ✅ 已完成（§2；菜单过滤联动在任务 7 消费 `enabled_module_codes`）
 5. 会计初始化骨架（D10）：AccountingProfile + 建账向导 API 与期初余额录入 —— ✅ 已完成（§2）
-6. 权限体系落地（D14 定稿）：六表迁移、三段式 permission_key、四档数据范围、版本化缓存、统一查询混入、现有数据迁移与种子
+6. 权限体系落地（D14 定稿）：六表迁移、三段式 permission_key、四档数据范围、版本化缓存、统一查询混入、现有数据迁移与种子 —— ✅ 已完成（§2；平台平面复用 control 库迁移放行与平台种子在任务 8）
 7. 菜单后端驱动（D13）：菜单树下发 API（模块开关∩角色权限）+ admin 写死菜单翻改 + 按钮级权限指令
 8. 平台超管后台（D12）：/platform/* 路由组 + /console/api/ 前缀 + platform_admin（user_type=platform）
 9. 现有库转为租户 #1：注册绑定、全链路回归验证
@@ -113,3 +114,4 @@ Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录�
 - 2026-10-05：租户生命周期与迁移编排器（任务 3/10）完成；新增 acme 测试租户（`acme.localhost` + `db_tenant_acme.sqlite3`）；登记 `batch` 迁移缺失遗留。
 - 2026-10-05：模块注册表运行时开关（任务 4/10）完成；模块→路径映射就位（采购/生产/财务待路由落地补映射）。
 - 2026-10-05：会计初始化骨架（任务 5/10）完成；新增 finance app（租户平面）+ 建账向导 API；migrate_all_tenants 首次随真实模型变更在全租户库演练。
+- 2026-10-05：权限体系落地（任务 6/10）完成；roles 重建为 D14 六表（含旧数据转换与种子）；AdminProfile 修正为 AUTH_USER_MODEL + 部门 FK；修复 users.0002 全新库迁移顺序缺陷与 audit 信号 JSON 序列化缺陷。
