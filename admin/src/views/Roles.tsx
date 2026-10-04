@@ -1,9 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Button, Space, Modal, message, Input, Form } from 'antd';
+import { Table, Button, Space, Modal, message, Input, Form, Select, Switch, Tag } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
 import { roleApi } from '../services/api';
+import Permission from '../components/auth/Permission';
 
 const { Search, TextArea } = Input;
+
+const DATA_SCOPE_OPTIONS = [
+  { value: 'self', label: '本人' },
+  { value: 'department', label: '本部门' },
+  { value: 'department_below', label: '本部门及以下' },
+  { value: 'all', label: '全部' },
+];
 
 const Roles: React.FC = () => {
   const [roles, setRoles] = useState<any[]>([]);
@@ -25,11 +33,12 @@ const Roles: React.FC = () => {
       const response = await roleApi.list();
       let filteredRoles = response.data.results || response.data;
 
-      // 过滤搜索
       if (searchText) {
+        const kw = searchText.toLowerCase();
         filteredRoles = filteredRoles.filter((role: any) =>
-          role.name.toLowerCase().includes(searchText.toLowerCase()) ||
-          role.description.toLowerCase().includes(searchText.toLowerCase())
+          (role.name || '').toLowerCase().includes(kw) ||
+          (role.role_code || '').toLowerCase().includes(kw) ||
+          (role.role_desc || '').toLowerCase().includes(kw)
         );
       }
 
@@ -50,8 +59,8 @@ const Roles: React.FC = () => {
           await roleApi.delete(roleId);
           message.success('角色删除成功');
           fetchRoles();
-        } catch (error) {
-          message.error('删除角色失败');
+        } catch (error: any) {
+          message.error(error.message || '删除角色失败');
         }
       },
     });
@@ -59,7 +68,12 @@ const Roles: React.FC = () => {
 
   const handleEdit = (record: any) => {
     setCurrentRole(record);
-    editForm.setFieldsValue(record);
+    editForm.setFieldsValue({
+      name: record.name,
+      role_desc: record.role_desc,
+      data_scope: record.data_scope,
+      status: record.status,
+    });
     setEditModal(true);
   };
 
@@ -71,8 +85,8 @@ const Roles: React.FC = () => {
       setEditModal(false);
       editForm.resetFields();
       fetchRoles();
-    } catch {
-      message.error('更新失败');
+    } catch (error: any) {
+      message.error(error.message || '更新失败');
     }
   };
 
@@ -83,12 +97,18 @@ const Roles: React.FC = () => {
       setCreateModal(false);
       createForm.resetFields();
       fetchRoles();
-    } catch {
-      message.error('创建失败');
+    } catch (error: any) {
+      message.error(error.message || '创建失败');
     }
   };
 
   const columns = [
+    {
+      title: '角色编码',
+      dataIndex: 'role_code',
+      key: 'role_code',
+      render: (code: string) => <Tag>{code}</Tag>,
+    },
     {
       title: '角色名称',
       dataIndex: 'name',
@@ -96,42 +116,50 @@ const Roles: React.FC = () => {
     },
     {
       title: '描述',
-      dataIndex: 'description',
-      key: 'description',
+      dataIndex: 'role_desc',
+      key: 'role_desc',
       ellipsis: true,
     },
     {
-      title: '权限数量',
-      dataIndex: 'permissions',
-      key: 'permissions',
-      render: (permissions: any[]) => permissions?.length || 0,
+      title: '数据范围',
+      dataIndex: 'data_scope_label',
+      key: 'data_scope_label',
     },
     {
-      title: '创建时间',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      render: (date: string) => date ? new Date(date).toLocaleDateString() : '-',
+      title: '用户数',
+      dataIndex: 'user_count',
+      key: 'user_count',
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: boolean) => status ? <Tag color="green">启用</Tag> : <Tag color="red">停用</Tag>,
     },
     {
       title: '操作',
       key: 'action',
       render: (_: any, record: any) => (
         <Space size="middle">
-          <Button
-            icon={<EditOutlined />}
-            size="small"
-            onClick={() => handleEdit(record)}
-          >
-            编辑
-          </Button>
-          <Button
-            icon={<DeleteOutlined />}
-            size="small"
-            danger
-            onClick={() => handleDelete(record.id)}
-          >
-            删除
-          </Button>
+          <Permission required="settings:role:update">
+            <Button
+              icon={<EditOutlined />}
+              size="small"
+              onClick={() => handleEdit(record)}
+            >
+              编辑
+            </Button>
+          </Permission>
+          <Permission required="settings:role:delete">
+            <Button
+              icon={<DeleteOutlined />}
+              size="small"
+              danger
+              onClick={() => handleDelete(record.id)}
+            >
+              删除
+            </Button>
+          </Permission>
         </Space>
       ),
     },
@@ -143,19 +171,21 @@ const Roles: React.FC = () => {
         <h2>角色管理</h2>
         <div style={{ display: 'flex', gap: 12 }}>
           <Search
-            placeholder="搜索角色名称或描述"
+            placeholder="搜索角色名称/编码/描述"
             allowClear
             onChange={(e) => setSearchText(e.target.value)}
-            style={{ width: 200 }}
+            style={{ width: 220 }}
             suffix={<SearchOutlined />}
           />
-          <Button
-            icon={<PlusOutlined />}
-            type="primary"
-            onClick={() => setCreateModal(true)}
-          >
-            新建角色
-          </Button>
+          <Permission required="settings:role:create">
+            <Button
+              icon={<PlusOutlined />}
+              type="primary"
+              onClick={() => setCreateModal(true)}
+            >
+              新建角色
+            </Button>
+          </Permission>
         </div>
       </div>
 
@@ -177,8 +207,14 @@ const Roles: React.FC = () => {
           <Form.Item name="name" label="角色名称" rules={[{ required: true, message: '请输入角色名称' }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="description" label="描述">
+          <Form.Item name="role_desc" label="描述">
             <TextArea rows={3} />
+          </Form.Item>
+          <Form.Item name="data_scope" label="数据范围" rules={[{ required: true, message: '请选择数据范围' }]}>
+            <Select options={DATA_SCOPE_OPTIONS} />
+          </Form.Item>
+          <Form.Item name="status" label="启用" valuePropName="checked">
+            <Switch />
           </Form.Item>
           <Form.Item>
             <Button type="primary" htmlType="submit">保存</Button>
@@ -192,12 +228,33 @@ const Roles: React.FC = () => {
         onCancel={() => { setCreateModal(false); createForm.resetFields(); }}
         footer={null}
       >
-        <Form form={createForm} onFinish={handleCreate} layout="vertical">
+        <Form
+          form={createForm}
+          onFinish={handleCreate}
+          layout="vertical"
+          initialValues={{ data_scope: 'self', status: true }}
+        >
+          <Form.Item
+            name="role_code"
+            label="角色编码"
+            rules={[
+              { required: true, message: '请输入角色编码' },
+              { pattern: /^[a-z][a-z0-9_]*$/, message: '仅支持小写字母/数字/下划线，且以字母开头' },
+            ]}
+          >
+            <Input placeholder="如 warehouse_admin" />
+          </Form.Item>
           <Form.Item name="name" label="角色名称" rules={[{ required: true, message: '请输入角色名称' }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="description" label="描述">
+          <Form.Item name="role_desc" label="描述">
             <TextArea rows={3} />
+          </Form.Item>
+          <Form.Item name="data_scope" label="数据范围" rules={[{ required: true, message: '请选择数据范围' }]}>
+            <Select options={DATA_SCOPE_OPTIONS} />
+          </Form.Item>
+          <Form.Item name="status" label="启用" valuePropName="checked">
+            <Switch />
           </Form.Item>
           <Form.Item>
             <Button type="primary" htmlType="submit">创建</Button>

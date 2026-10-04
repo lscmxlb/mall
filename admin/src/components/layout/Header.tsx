@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Layout, Menu, Button, Dropdown, Avatar, Badge } from 'antd';
+import { Layout, Button, Dropdown, Avatar, Badge } from 'antd';
 import { UserOutlined, LogoutOutlined, ShoppingCartOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { cartApi } from '../../services/api';
+import { authApi } from '../../services/apiClient';
+import { clearAuthData } from '../../utils/auth';
+import { clearPermissionKeys } from '../../utils/permissions';
 
 const { Header } = Layout;
 
@@ -19,7 +22,10 @@ const AppHeader: React.FC = () => {
   }, []);
 
   const handleLogout = () => {
+    authApi.logout().catch(() => {});
     localStorage.removeItem('token');
+    clearAuthData();
+    clearPermissionKeys();
     navigate('/login');
   };
 

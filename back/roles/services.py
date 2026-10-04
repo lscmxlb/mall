@@ -146,3 +146,62 @@ def has_permission(user, permission_key):
     if user.is_superuser:
         return True
     return permission_key in user_permission_keys(user)
+
+
+def user_menu_tree(user, tenant=None):
+    """当前用户可见菜单树（D13：模块开关 ∩ 角色权限）。
+
+    - 仅返回目录/菜单节点（按钮节点不进树，前端按钮控制用权限键集合）
+    - 菜单节点需持有自身 permission_key 且所属模块对租户开通（'module:resource:action' 首段为模块名）
+    - 目录节点随可见子节点存在；visible=False 节点不下发（数据保留）
+    - 超管可见全部启用且 visible 的节点
+    """
+    from tenants.modules import MODULE_PATH_PREFIXES
+    from tenants.services import module_enabled
+
+    nodes = list(
+        Menu.objects.filter(status=True, menu_type__in=(Menu.MenuType.DIRECTORY, Menu.MenuType.MENU))
+        .order_by('sort_order', 'id')
+    )
+    children_map = {}
+    for node in nodes:
+        children_map.setdefault(node.parent_id, []).append(node)
+
+    granted = user_permission_keys(user)
+    is_super = user is not None and getattr(user, 'is_superuser', False)
+
+    def qualified(node):
+        if not node.permission_key:
+            return True
+        if not is_super and node.permission_key not in granted:
+            return False
+        module = node.permission_key.split(':')[0]
+        if tenant is not None and module in MODULE_PATH_PREFIXES and not module_enabled(tenant, module):
+            return False
+        return True
+
+    def build(parent_id):
+        result = []
+        for node in children_map.get(parent_id, []):
+            if not node.visible:
+                continue
+            children = build(node.id)
+            if node.menu_type == Menu.MenuType.DIRECTORY:
+                if not children:
+                    continue
+            elif not qualified(node) and not children:
+                continue
+            result.append({
+                'id': node.id,
+                'parent_id': parent_id,
+                'menu_name': node.menu_name,
+                'menu_type': node.menu_type,
+                'route_path': node.route_path,
+                'icon': node.icon,
+                'sort_order': node.sort_order,
+                'permission_key': node.permission_key,
+                'children': children,
+            })
+        return result
+
+    return build(None)

@@ -1,6 +1,38 @@
 import { message } from 'antd';
 
-// 权限检查工具函数
+// ===== RBAC 三段式权限键（D14/D13）：module:resource:action =====
+const RBAC_KEYS_STORAGE = 'rbac_permission_keys';
+export const RBAC_MENU_CACHE = 'rbac_menu_tree';
+
+export const setPermissionKeys = (keys: string[]): void => {
+  localStorage.setItem(RBAC_KEYS_STORAGE, JSON.stringify(keys));
+};
+
+// 返回 null 表示尚未从后端初始化（区别于「已初始化但为空」）
+export const getPermissionKeys = (): string[] | null => {
+  const stored = localStorage.getItem(RBAC_KEYS_STORAGE);
+  if (stored === null) return null;
+  try {
+    const keys = JSON.parse(stored);
+    return Array.isArray(keys) ? keys : null;
+  } catch {
+    return null;
+  }
+};
+
+export const clearPermissionKeys = (): void => {
+  localStorage.removeItem(RBAC_KEYS_STORAGE);
+  localStorage.removeItem(RBAC_MENU_CACHE);
+};
+
+// 按钮级权限判断：未初始化时返回 false（安全默认）
+export const hasPermissionKey = (permissionKey: string): boolean => {
+  const keys = getPermissionKeys();
+  if (keys === null) return false;
+  return keys.includes(permissionKey);
+};
+
+// 权限检查工具函数（旧版字符串权限，逐步淘汰）
 export const hasPermission = (permission: string): boolean => {
   try {
     const stored = localStorage.getItem('user_permissions');

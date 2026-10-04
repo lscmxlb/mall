@@ -5,6 +5,7 @@ from rest_framework.authentication import SessionAuthentication, TokenAuthentica
 from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
+from . import services
 from .models import Menu, Role, RoleMenu, UserRole
 from .permissions import require_permission
 from .serializers import MenuSerializer, RoleMenuItemSerializer, RoleSerializer, RoleWriteSerializer
@@ -116,6 +117,20 @@ def menu_list(request):
     menus = Menu.objects.all()
     data = MenuSerializer(menus, many=True).data
     return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def menu_tree_mine(request):
+    """当前登录用户的菜单树（D13）——无需额外权限，任何登录用户都可读取自己的菜单"""
+    if not request.user.is_authenticated:
+        return Response({'detail': '需要身份认证'}, status=status.HTTP_401_UNAUTHORIZED)
+    tenant = getattr(request, 'tenant', None)
+    return Response({
+        'results': services.user_menu_tree(request.user, tenant),
+        'permission_keys': sorted(services.user_permission_keys(request.user)),
+        'data_scope': services.user_data_scope(request.user),
+    })
 
 
 @api_view(['GET'])

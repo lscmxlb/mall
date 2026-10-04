@@ -6,6 +6,7 @@ urlpatterns = [
     path('', views.role_list, name='role_list'),
     path('create/', views.role_create, name='role_create'),
     path('menus/', views.menu_list, name='menu_list'),
+    path('menus/mine/', views.menu_tree_mine, name='menu_tree_mine'),
     path('user/<int:user_id>/roles/', views.user_roles, name='user_roles'),
     path('user/<int:user_id>/roles/update/', views.user_roles_update, name='user_roles_update'),
     path('<int:pk>/', views.role_detail, name='role_detail'),
