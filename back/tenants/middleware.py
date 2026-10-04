@@ -1,7 +1,8 @@
 from django.http import JsonResponse
 
 from .models import Tenant
-from .services import activate_tenant, reset_tenant_connection, resolve_tenant
+from .modules import module_for_path
+from .services import activate_tenant, module_enabled, reset_tenant_connection, resolve_tenant
 
 _BLOCKED_RESPONSES = {
     Tenant.Status.PROVISIONING: (503, '该站点正在开通中，请稍后再试'),
@@ -36,3 +37,26 @@ class TenantRoutingMiddleware:
             {'detail': message, 'tenant': tenant.code, 'status': tenant.status},
             status=status_code,
         )
+
+
+class ModuleSwitchMiddleware:
+    """按租户模块开关拦截请求：命中模块路径且未开通的返回 403。
+
+    必须挂在 TenantRoutingMiddleware 之后（用 request.tenant）；
+    未绑定租户不校验（平台侧接口独立前缀）；未映射路径属于平台基础能力。
+    开关无缓存，切换即时生效。
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        tenant = getattr(request, 'tenant', None)
+        if tenant is not None:
+            module_code = module_for_path(request.path)
+            if module_code is not None and not module_enabled(tenant, module_code):
+                return JsonResponse(
+                    {'detail': f'该租户未开通模块“{module_code}”', 'module': module_code},
+                    status=403,
+                )
+        return self.get_response(request)

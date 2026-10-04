@@ -81,6 +81,39 @@ def migrate_tenant(tenant, verbosity=0):
         call_command('migrate', database=settings.TENANT_DB_ALIAS, interactive=False, verbosity=verbosity)
 
 
+def module_enabled(tenant, code):
+    """租户模块开关：无租户级覆盖记录时取注册表默认（默认全开）。"""
+    from .models import ModuleRegistry, TenantModule
+
+    override = (
+        TenantModule.objects.filter(tenant=tenant, module__code=code)
+        .values_list('enabled', flat=True)
+        .first()
+    )
+    if override is not None:
+        return override
+    default = (
+        ModuleRegistry.objects.filter(code=code)
+        .values_list('is_default_enabled', flat=True)
+        .first()
+    )
+    return bool(default)
+
+
+def enabled_module_codes(tenant):
+    """租户当前启用的模块码集合（注册表 ∩ 租户覆盖），供菜单过滤等使用。"""
+    from .models import ModuleRegistry, TenantModule
+
+    overrides = dict(
+        TenantModule.objects.filter(tenant=tenant).values_list('module__code', 'enabled')
+    )
+    return {
+        code
+        for code, default in ModuleRegistry.objects.values_list('code', 'is_default_enabled')
+        if overrides.get(code, default)
+    }
+
+
 def set_tenant_status(tenant, status):
     """变更租户状态并清除路由缓存。"""
     tenant.status = status
