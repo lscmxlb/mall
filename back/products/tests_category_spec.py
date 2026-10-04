@@ -4,7 +4,7 @@ from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import get_user_model
 from content.models import Category, Tag
-from products.models import Product, GoodsSpecType, GoodsSpecValue, GoodsSpecBase
+from products.models import Product, GoodsSpecType, GoodsSpecValue, Sku
 
 User = get_user_model()
 
@@ -123,8 +123,7 @@ class SpecAPITest(TestCase):
         self.admin_client = APIClient()
         self.admin_client.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token.key}')
         self.product = Product.objects.create(
-            title='测试商品', price=99.9, sku='TEST-001',
-            status='published', content='test content',
+            title='测试商品', status='published', content='test content',
         )
 
     def test_spec_type_list_empty(self):
@@ -174,44 +173,38 @@ class SpecAPITest(TestCase):
     def test_sku_create(self):
         res = self.admin_client.post(
             f'/api/products/{self.product.id}/skus/save/',
-            {'price': '88.00', 'inventory': 100}
+            {'price': '88.00'}
         )
         self.assertEqual(res.status_code, 201)
-        self.assertEqual(GoodsSpecBase.objects.filter(product=self.product).count(), 1)
+        self.assertEqual(Sku.objects.filter(product=self.product).count(), 1)
 
     def test_sku_create_without_price(self):
         res = self.admin_client.post(
             f'/api/products/{self.product.id}/skus/save/',
-            {'inventory': 100}
+            {'cost': '10.00'}
         )
         self.assertEqual(res.status_code, 400)
 
-    def test_sku_update(self):
-        sku = GoodsSpecBase.objects.create(product=self.product, price=99, inventory=10)
+    def test_sku_create_auto_code(self):
         res = self.admin_client.post(
             f'/api/products/{self.product.id}/skus/save/',
-            {'id': sku.id, 'price': '77.00', 'inventory': 50}
+            {'price': '88.00'}
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertTrue(res.data['code'].startswith('SKU'))
+
+    def test_sku_update(self):
+        sku = Sku.objects.create(product=self.product, price=99)
+        res = self.admin_client.post(
+            f'/api/products/{self.product.id}/skus/save/',
+            {'id': sku.id, 'price': '77.00'}
         )
         self.assertEqual(res.status_code, 200)
         sku.refresh_from_db()
         self.assertEqual(str(sku.price), '77.00')
 
     def test_sku_delete(self):
-        sku = GoodsSpecBase.objects.create(product=self.product, price=99, inventory=10)
+        sku = Sku.objects.create(product=self.product, price=99)
         res = self.admin_client.delete(f'/api/products/skus/{sku.id}/')
         self.assertEqual(res.status_code, 200)
-        self.assertFalse(GoodsSpecBase.objects.filter(id=sku.id).exists())
-
-    def test_sku_inventory_update(self):
-        sku = GoodsSpecBase.objects.create(product=self.product, price=99, inventory=10)
-        res = self.admin_client.post(f'/api/products/skus/{sku.id}/inventory/', {'delta': 5})
-        self.assertEqual(res.status_code, 200)
-        sku.refresh_from_db()
-        self.assertEqual(sku.inventory, 15)
-
-    def test_sku_inventory_update_negative_delta(self):
-        sku = GoodsSpecBase.objects.create(product=self.product, price=99, inventory=10)
-        res = self.admin_client.post(f'/api/products/skus/{sku.id}/inventory/', {'delta': -3})
-        self.assertEqual(res.status_code, 200)
-        sku.refresh_from_db()
-        self.assertEqual(sku.inventory, 7)
+        self.assertFalse(Sku.objects.filter(id=sku.id).exists())

@@ -11,11 +11,14 @@ class SearchHistorySerializer(serializers.ModelSerializer):
 class GoodsBrowseSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.title', read_only=True)
     product_image = serializers.SerializerMethodField()
-    product_price = serializers.CharField(source='product.price', read_only=True)
+    product_price = serializers.SerializerMethodField()
 
     class Meta:
         model = GoodsBrowse
         fields = '__all__'
+
+    def get_product_price(self, obj):
+        return str(obj.product.min_price)
 
     def get_product_image(self, obj):
         if obj.product.featured_image:

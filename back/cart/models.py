@@ -6,7 +6,7 @@ class CartItem(models.Model):
     """购物车项"""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='cart_items', verbose_name='用户')
     product = models.ForeignKey('products.Product', on_delete=models.CASCADE, related_name='cart_items', verbose_name='商品')
-    sku = models.ForeignKey('products.GoodsSpecBase', on_delete=models.SET_NULL, null=True, blank=True, related_name='cart_items', verbose_name='SKU规格')
+    sku = models.ForeignKey('products.Sku', on_delete=models.SET_NULL, null=True, blank=True, related_name='cart_items', verbose_name='SKU')
     quantity = models.PositiveIntegerField(default=1, verbose_name='数量')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='添加时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
@@ -28,4 +28,4 @@ class CartItem(models.Model):
 
     @property
     def subtotal(self):
-        return self.product.price * self.quantity
+        return (self.sku.price if self.sku else 0) * self.quantity

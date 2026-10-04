@@ -114,7 +114,7 @@ class ContentBase(models.Model):
     
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.title)
+            self.slug = slugify(self.title) or f'item-{uuid.uuid4().hex[:10]}'
         super().save(*args, **kwargs)
 
 class ContentRelation(models.Model):

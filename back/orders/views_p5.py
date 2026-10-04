@@ -45,7 +45,7 @@ def manual_mark_payment(request, order_id):
 @permission_classes([])
 def product_filter_list(request):
     """商品列表筛选（分类/品牌/规格/价格）"""
-    from products.models import Product, GoodsSpecBase
+    from products.models import Product
     qs = Product.objects.all()
 
     category = request.GET.get('category')
@@ -56,12 +56,15 @@ def product_filter_list(request):
     if brand:
         qs = qs.filter(brand=brand)
 
+    # 价格筛选（SKU 口径）
     price_min = request.GET.get('price_min')
     price_max = request.GET.get('price_max')
     if price_min:
-        qs = qs.filter(price__gte=price_min)
+        qs = qs.filter(skus__price__gte=price_min, skus__is_active=True)
     if price_max:
-        qs = qs.filter(price__lte=price_max)
+        qs = qs.filter(skus__price__lte=price_max, skus__is_active=True)
+    if price_min or price_max:
+        qs = qs.distinct()
 
     spec_type = request.GET.get('spec_type')
     spec_value = request.GET.get('spec_value')
@@ -87,18 +90,25 @@ def product_filter_list(request):
 def cart_check_invalid(request):
     """检查购物车中失效商品（库存不足/下架）"""
     from cart.models import CartItem
-    from products.models import Product
+    from warehouse.services import available_stock
 
-    items = CartItem.objects.filter(user=request.user).select_related('product')
+    items = CartItem.objects.filter(user=request.user).select_related('product', 'sku')
     invalid_ids = []
     for item in items:
         product = item.product
-        if not product.is_active or (product.stock <= 0 and not product.has_specs):
+        reason = None
+        if product.status != 'published':
+            reason = '商品已下架'
+        else:
+            sku = item.sku or product.skus.filter(is_active=True).order_by('id').first()
+            if sku is None or available_stock(sku) <= 0:
+                reason = '库存不足'
+        if reason:
             invalid_ids.append({
                 'item_id': item.id,
                 'product_id': product.id,
                 'product_name': product.title,
-                'reason': '库存不足' if product.stock <= 0 else '商品已下架',
+                'reason': reason,
             })
 
     return Response({'invalid_items': invalid_ids, 'invalid_count': len(invalid_ids)})

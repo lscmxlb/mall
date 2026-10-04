@@ -13,5 +13,4 @@ urlpatterns = [
     path('<int:product_id>/skus/', views_p2.sku_list, name='sku_list'),
     path('<int:product_id>/skus/save/', views_p2.sku_save, name='sku_save'),
     path('skus/<int:pk>/', views_p2.sku_delete, name='sku_delete'),
-    path('skus/<int:pk>/inventory/', views_p2.sku_inventory_update, name='sku_inventory_update'),
 ]

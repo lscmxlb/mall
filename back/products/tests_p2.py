@@ -87,7 +87,7 @@ class GoodsBrowseModelTest(TestCase):
         from interaction.models import GoodsBrowse
         from products.models import Product
         user = _create_user()
-        p = Product.objects.create(title='测试商品', slug='test-product', price='99.00', sku='SKU001')
+        p = Product.objects.create(title='测试商品', slug='test-product')
         b = GoodsBrowse.objects.create(user=user, product=p, browse_count=3)
         self.assertEqual(str(b), 'testuser 浏览 测试商品')
         self.assertEqual(b.browse_count, 3)
@@ -96,7 +96,7 @@ class GoodsBrowseModelTest(TestCase):
         from interaction.models import GoodsBrowse
         from products.models import Product
         user = _create_user()
-        p = Product.objects.create(title='测试商品', slug='test-product', price='99.00', sku='SKU001')
+        p = Product.objects.create(title='测试商品', slug='test-product')
         GoodsBrowse.objects.create(user=user, product=p)
         with self.assertRaises(Exception):
             GoodsBrowse.objects.create(user=user, product=p)
@@ -207,10 +207,9 @@ class GoodsCopyModelTest(TestCase):
     def test_product_clone(self):
         from products.models import Product
         original = Product.objects.create(
-            title='原始商品', slug='original', price='100.00', sku='ORIG001'
+            title='原始商品', slug='original'
         )
         clone = Product.objects.create(
-            title=f'{original.title} (副本)', slug='clone', price=original.price, sku='CLONE001'
+            title=f'{original.title} (副本)', slug='clone'
         )
         self.assertEqual(clone.title, '原始商品 (副本)')
-        self.assertEqual(clone.price, original.price)

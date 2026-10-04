@@ -70,7 +70,7 @@ class WarehouseModelTest(TestCase):
             contact='A', phone='1', province='广东', city='深圳', district='南山', address='A'
         )
         p = Product.objects.create(
-            title='测试商品', slug='test-product', price='99.00', sku='SKU001'
+            title='测试商品', slug='test-product'
         )
         wg = WarehouseGoods.objects.create(warehouse=w, product=p, quantity=100, min_quantity=10)
         self.assertEqual(str(wg), '仓库 - 测试商品 x 100')
@@ -185,7 +185,7 @@ class FavorModelTest(TestCase):
         from products.models import GoodsFavor, Product
         user = _create_user()
         p = Product.objects.create(
-            title='测试商品', slug='test-product', price='99.00', sku='SKU001'
+            title='测试商品', slug='test-product'
         )
         f = GoodsFavor.objects.create(user=user, product=p)
         self.assertEqual(user.favors.count(), 1)
@@ -194,7 +194,7 @@ class FavorModelTest(TestCase):
         from products.models import GoodsFavor, Product
         user = _create_user()
         p = Product.objects.create(
-            title='测试商品', slug='test-product', price='99.00', sku='SKU001'
+            title='测试商品', slug='test-product'
         )
         GoodsFavor.objects.create(user=user, product=p)
         with self.assertRaises(Exception):
@@ -251,7 +251,7 @@ class InventoryLogModelTest(TestCase):
         from orders.models import GoodsInventoryLog
         from products.models import Product
         p = Product.objects.create(
-            title='测试商品', slug='test-product', price='99.00', sku='SKU001'
+            title='测试商品', slug='test-product'
         )
         log = GoodsInventoryLog.objects.create(
             product=p, change_type='purchase',

@@ -102,7 +102,7 @@ class ProductP4FieldsTest(TestCase):
     def test_video_url_field(self):
         from products.models import Product
         p = Product.objects.create(
-            title='视频商品', slug='video-product', price='99.00', sku='VID001',
+            title='视频商品', slug='video-product',
             video_url='https://example.com/video.mp4',
             share_image_url='https://example.com/share.jpg',
         )
@@ -111,18 +111,10 @@ class ProductP4FieldsTest(TestCase):
     def test_origin_manufacturer_fields(self):
         from products.models import Product
         p = Product.objects.create(
-            title='药品商品', slug='drug-product', price='29.00', sku='DRUG001',
+            title='药品商品', slug='drug-product',
             origin='广东深圳', manufacturer='某某制药', approval_number='国药准字H123456',
             batch_number='BATCH20260523',
         )
         self.assertEqual(p.origin, '广东深圳')
         self.assertEqual(p.manufacturer, '某某制药')
         self.assertEqual(p.approval_number, '国药准字H123456')
-
-    def test_inventory_deduct_at(self):
-        from products.models import Product
-        p = Product.objects.create(
-            title='库存商品', slug='inv-product', price='19.00', sku='INV001',
-            inventory_deduct_at='pay',
-        )
-        self.assertEqual(p.inventory_deduct_at, 'pay')

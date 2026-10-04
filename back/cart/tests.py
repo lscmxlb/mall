@@ -19,10 +19,12 @@ def _make_user():
 def _make_product(user=None):
     global _counter
     _counter += 1
-    return Product.objects.create(
-        title=f'商品{_counter}', slug=f'cart-prod-{_counter}',
-        price=99.99, stock=100, sku=f'CART-{_counter:04d}'
+    product = Product.objects.create(
+        title=f'商品{_counter}', slug=f'cart-prod-{_counter}'
     )
+    from products.services import ensure_default_sku
+    ensure_default_sku(product, price='99.99')
+    return product
 
 
 class CartModelTest(TestCase):
@@ -33,7 +35,8 @@ class CartModelTest(TestCase):
         self.product = _make_product()
 
     def test_create_cart_item(self):
-        item = CartItem.objects.create(user=self.user, product=self.product, quantity=2)
+        sku = self.product.skus.first()
+        item = CartItem.objects.create(user=self.user, product=self.product, sku=sku, quantity=2)
         self.assertEqual(item.quantity, 2)
         self.assertEqual(float(item.subtotal), 199.98)
 

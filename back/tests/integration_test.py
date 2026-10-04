@@ -78,10 +78,7 @@ class IntegrationTest(TestCase):
             content='测试产品内容',
             status='published',
             created_by=self.admin_user,
-            updated_by=self.admin_user,
-            price=99.99,
-            stock=10,
-            sku='TEST-001'
+            updated_by=self.admin_user
         )
         
         self.order = Order.objects.create(

@@ -365,7 +365,7 @@ class GoodsInventoryLog(models.Model):
         verbose_name='商品'
     )
     sku = models.ForeignKey(
-        'products.GoodsSpecBase', on_delete=models.CASCADE, null=True, blank=True,
+        'products.Sku', on_delete=models.CASCADE, null=True, blank=True,
         related_name='inventory_logs', verbose_name='SKU'
     )
     warehouse = models.ForeignKey(

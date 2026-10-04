@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.db.models import Sum, F
 from .models import CartItem
-from products.models import Product, GoodsSpecBase
+from products.models import Product, Sku
 
 
 @api_view(['GET'])
@@ -29,17 +29,19 @@ def cart_list(request):
         spec_names = []
         if item.sku:
             spec_names = [v.name for v in item.sku.specs.all()]
+        price = item.sku.price if item.sku else None
         data.append({
             'id': item.id,
             'product_id': item.product.id,
             'product_name': item.product.title,
             'product_image': item.product.featured_image.file.url if item.product.featured_image else None,
-            'price': str(item.product.price),
             'sku_id': item.sku.id if item.sku else None,
+            'sku_code': item.sku.code if item.sku else None,
             'sku_specs': spec_names,
-            'sku_price': str(item.sku.price) if item.sku else str(item.product.price),
+            'price': str(price) if price is not None else None,
+            'sku_price': str(price) if price is not None else None,
             'quantity': item.quantity,
-            'subtotal': str(item.product.price * item.quantity),
+            'subtotal': str(price * item.quantity) if price is not None else None,
         })
 
     return Response({
@@ -71,9 +73,14 @@ def cart_add(request):
     sku = None
     if sku_id:
         try:
-            sku = GoodsSpecBase.objects.get(id=sku_id, product=product)
-        except GoodsSpecBase.DoesNotExist:
+            sku = Sku.objects.get(id=sku_id, product=product)
+        except Sku.DoesNotExist:
             return Response({'error': 'SKU规格不存在'}, status=404)
+    elif not product.has_specs:
+        # 无规格商品回退默认 SKU
+        sku = product.skus.filter(is_active=True).order_by('id').first()
+    if not sku:
+        return Response({'error': '请选择商品规格'}, status=400)
 
     # 如果已存在，增加数量
     try:

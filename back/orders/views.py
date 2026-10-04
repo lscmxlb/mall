@@ -104,7 +104,8 @@ def order_create(request):
 @permission_classes([IsAuthenticated])
 def order_preview(request):
     """订单预览（计算总价、库存校验，不创建订单）"""
-    from products.models import Product
+    from products.models import Product, Sku
+    from warehouse.services import available_stock
     items_data = request.data.get('items', [])
     coupon_user_id = request.data.get('coupon_user_id')
 
@@ -117,6 +118,7 @@ def order_preview(request):
 
     for idx, item in enumerate(items_data):
         product_id = item.get('product_id')
+        sku_id = item.get('sku_id')
         quantity = item.get('quantity', 1)
 
         if quantity <= 0:
@@ -133,20 +135,35 @@ def order_preview(request):
             errors.append(f'商品「{product.title}」已下架')
             continue
 
-        if product.stock < quantity:
-            errors.append(f'商品「{product.title}」库存不足（库存: {product.stock}）')
+        sku = None
+        if sku_id:
+            sku = Sku.objects.filter(pk=sku_id, product=product).first()
+            if sku is None:
+                errors.append(f'第{idx+1}项商品规格不存在')
+                continue
+        elif not product.has_specs:
+            sku = product.skus.filter(is_active=True).order_by('id').first()
+        if sku is None:
+            errors.append(f'商品「{product.title}」请选择规格')
             continue
 
-        unit_price = float(product.price)
+        avail = available_stock(sku)
+        if avail < quantity:
+            errors.append(f'商品「{product.title}」库存不足（可用: {avail}）')
+            continue
+
+        unit_price = float(sku.price)
         item_total = round(unit_price * quantity, 2)
         total_amount += item_total
         items_preview.append({
             'product_id': product_id,
+            'sku_id': sku.id,
+            'sku_code': sku.code,
             'product_name': product.title,
             'quantity': quantity,
             'unit_price': unit_price,
             'subtotal': item_total,
-            'stock': product.stock,
+            'stock': avail,
         })
 
     if errors:

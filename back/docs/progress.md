@@ -69,14 +69,16 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - **Phase 0 · 现有库转为租户 #1 + 全链路回归（任务 9/10）**：租户 #1 的注册绑定随骨架落地（任务 1：code=local、`db.sqlite3`、域名 localhost+127.0.0.1），本次补齐全链路回归验证并固化为可重跑脚本 `back/docs/test/phase0_e2e.sh`——12 组 49 断言：控制台登录与异常分支（错误密码 401/空参 400/租户账号 401）、控制台资源列表、跨平面隔离（租户会话→控制台 401、平台 token→租户 API 401、匿名 401、登录公开放行）、租户开通幂等（globex 重跑返回"已存在"且不重置密码）、域名路由与租户管理员登录、生命周期（停服 503/归档 410/恢复 200）、租户 #1 模块开关运行时拦截（关闭 mall→`/api/products/` 403→恢复→200，结束态开通）、域名绑定/重复 400/新域名路由/解绑、订阅创建与列表、租户 #1 核心链路（登录/当前用户/菜单树/角色/商品/订单/审计日志）、多租户登录与跨租户会话隔离（demo/acme 登录 200，租户 #1 会话跨租户 401）、控制台登出后 token 失效 401。密码仅经环境变量传入（PLATFORM_PWD/T1_PWD/DEMO_PWD/ACME_PWD/GLOBEX_PWD），不落库；连续两次运行 49/49 全绿（幂等），结束态核验：四租户 active、mall 模块全开通、域名解绑、`db.sqlite3`/`db_control.sqlite3` integrity_check ok。脚本踩坑修复：初版在 `"$( ... )"` 命令替换内嵌 `\"` 转义引号，macOS bash 3.2 会截断请求体造成假 400（服务端 JSON parse error）——改为请求体先入变量 + `req()` 函数直接发请求并断言，规避嵌套引号。`3c2294f`
 - **Phase 0 · 工程化（任务 10/10）**：CI + 环境变量 + 一键启动三件套落地。**CI**：`.github/workflows/ci.yml`（push/PR 触发）——back job（Python 3.14 + pip 缓存：`manage.py check` + `python -m pytest`）与 admin/front job（Node 24 + npm 缓存：`npm ci` + `npx vite build`；tsc 历史错误按 §5 约定不阻塞构建，专项清理后改回 `npm run build`）。**pytest 冒烟**：新增 `back/pytest.ini`（testpaths=tests/smoke，python_files=test_*.py——规避 `tests/data_visualization` 与 `*_test.py` 遗留脚本被误收集）、`back/conftest.py`（注入 back 到 sys.path + `django.setup()`，`python -m pytest` 与裸 `pytest` 均可运行）、`back/tests/smoke/test_smoke.py` 4 项无库断言（Django check 通过、控制平面路由约定——tenants/console→control、业务 app 回落 default、双平面 allow_migrate 矩阵、模块路径映射 mall/finance/未映射、控制台 URL resolve）。**环境变量与 .env**：settings.py 的 SECRET_KEY/DEBUG/ALLOWED_HOSTS 改为读环境变量（保留原开发默认值，本地行为不变），新增 python-dotenv 依赖（可选导入，`back/.env` 存在时自动加载，系统环境变量优先）；模板 `back/.env.example`（三项清单 + 生产提示，真实值不入库）。**一键启动**：`scripts/dev.sh`（缺 .venv/node_modules 自动安装 → 双库 migrate → 并行拉起三服务，子进程 exec 便于信号停止，Ctrl+C 统一退出）。验证：`manage.py check` 0 issues；pytest 4/4；环境变量与 .env 加载实测生效（`DJANGO_DEBUG=false`、ALLOWED_HOSTS 覆盖）；admin/front `vite build` 通过；实跑 `scripts/dev.sh` 起三服务后全链路回归 49/49 全绿（栈由脚本托管）。
 
-- **Phase 1 开工 · 统一编号服务（D20，任务 1/6）**：新增租户平面 `core` app——`NumberRule`（biz_type 唯一/名称/前缀/日期段格式/流水号位数/当前流水号/启用）+ `core.services.next_number(biz_type)` 统一取号（事务内 `select_for_update` 行锁防重，示例 `SO202610050001`、`SKU000001`），业务模块禁止自拼编号；迁移种子两条规则（sale_order、sku）；模型注册 admin；`TIME_ZONE` 由 UTC 调整为 `Asia/Shanghai`（单号日期段与本地业务日对齐；存储仍 UTC，不影响既有数据）。验证：种子/格式/递增/缺失规则与停用规则报错逐项断言通过；串行 50 连号全唯一并复位计数器（sqlite 不支持并发写，行锁语义在 PostgreSQL 生产生效，D21）；`migrate_all_tenants` 四租户库建表与种子齐全、控制库无表（路由分流正确）；check 0 issues、pytest 4/4。回填任务 10 提交哈希（`d4d1512`）。
+- **Phase 1 开工 · 统一编号服务（D20，任务 1/6）**：新增租户平面 `core` app——`NumberRule`（biz_type 唯一/名称/前缀/日期段格式/流水号位数/当前流水号/启用）+ `core.services.next_number(biz_type)` 统一取号（事务内 `select_for_update` 行锁防重，示例 `SO202610050001`、`SKU000001`），业务模块禁止自拼编号；迁移种子两条规则（sale_order、sku）；模型注册 admin；`TIME_ZONE` 由 UTC 调整为 `Asia/Shanghai`（单号日期段与本地业务日对齐；存储仍 UTC，不影响既有数据）。验证：种子/格式/递增/缺失规则与停用规则报错逐项断言通过；串行 50 连号全唯一并复位计数器（sqlite 不支持并发写，行锁语义在 PostgreSQL 生产生效，D21）；`migrate_all_tenants` 四租户库建表与种子齐全、控制库无表（路由分流正确）；check 0 issues、pytest 4/4。回填任务 10 提交哈希（`d4d1512`）；本任务提交：`c92502c`。
+
+- **Phase 1 · 物料主数据 + SKU 粒度（任务 2/6）**：`Product` 转型物料主数据（新增 `material_type` 原材料/半成品/成品，默认成品；移除 SPU 级 price/original_price/stock/sku/inventory_deduct_at）；`GoodsSpecBase` 演进为 `Sku`（档案最小单位：`code` 唯一、缺省自动取号 D20 `SKU000001`、price/original_price/cost/weight/barcode、specs M2M、is_active；移除 inventory 字段）；新增 `products.services.ensure_default_sku`（无规格商品默认 SKU 机制：多规格商品调用报错、重复调用幂等返回既有）与 `Product.min_price` 起价属性；新增 `warehouse.services.available_stock/available_stock_map`（SKU 可用库存 = Σ(quantity−locked_quantity) 活跃仓库汇总，锁定字段 P1-3 接流水时启用）。**API 适配**：商品列表价格筛选/排序改 SKU 口径（Min 聚合 + distinct）、详情输出 price_min/price_max/stock/material_type/skus（同一序列化实例缓存 SKU 与库存映射防重复查询）、创建支持显式 `skus` 数组或 `price` 便捷字段（无规格必须给价，否则 400）；SKU 管理接口（列表带 code/cost/stock、save 支持改价与自动编码，删除 inventory 更新端点）；购物车挂 `CartItem.sku` FK（无规格加购回退默认 SKU，小计按 SKU 价）、订单预览/下单按 SKU 解析与计价（订单号走 D20 `sale_order`，下单扣减默认仓库存并写 GoodsInventoryLog 挂 sku）；收藏/浏览记录价格改 min_price。**迁移**：`products.0007/0008`（0008 内含 RunPython 按旧 Product.price 为存量商品回补默认 SKU 并取号）+ warehouse/cart/finance/orders 四处 FK 改指 Sku + `batch.0004`（清 §3 登记的 Config.group 字段漂移），四租户库 `migrate_all_tenants` 全量应用、控制库无表；旧 GoodsSpecBase 形状测试资产翻新（tests_sku/tests_category_spec/tests_p1/p2/p4/cart/tests/ 遗留 integration），删除 `Sku.inventory` 相关用例与已移除字段用例。**顺带修复**：`content.ContentBase.save` 中文标题 slugify 为空导致第二条中文商品 slug 唯一键冲突（空值回退随机 slug，与 Category/Tag 同款模式对齐）。**验证**：shell 断言 9 项（旧字段移除/material_type/默认 SKU 自动编码/多规格拦截/幂等/序列化新形状/缺价校验/双 SKU 价格区间/min_price/清理）；HTTP E2E 30 断言全绿（登录→建档→详情与 SKU 新形状→加购→备库存→预览→下单（D20 编号 `SO202610050001`、库存 100→98、流水 −2）→改价与新增 SKU 价格区间→清理）；`manage.py test products cart` 模型级 22 项通过（API 用例受租户路由中间件访问控制库限制 DatabaseOperationForbidden——Phase 0 遗留测试设置问题，转 P1-6 统一处理）；check 0 issues、`makemigrations --check` 干净、pytest 4/4。
 
 ## 3. 当前状态（2026-10-05）
 
 - 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）、权限体系（RBAC 六表、三段式权限键、四档数据范围、版本化缓存即时生效）、菜单后端驱动（完整业务树 26 顶层下发、模块开关∩角色权限、按钮级权限组件）、平台超管后台（`/console/api/` 控制平面 API + admin `/platform/*` 控制台：租户开通/状态机/模块覆盖/域名/订阅，双平面 Token 与会话彻底隔离）、租户 #1 全链路回归（12 组 49 断言 E2E 脚本 `back/docs/test/phase0_e2e.sh`，双跑幂等全绿）、工程化（GitHub Actions CI、pytest 冒烟、.env 模板、`scripts/dev.sh` 一键启动）已落地。
-- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 已完成（10/10）。
+- 架构：基线 v5 生效（D1–D21 + D14 权限定稿），无未拍板阻塞项；Phase 0 已完成（10/10）；Phase 1 进行中（2/6）——统一编号服务（core.NumberRule）、物料主数据 + SKU 粒度（Product.material_type、价格/成本挂 Sku、默认 SKU 机制、商城/订单 SKU 口径计价与扣减）已落地。
 - 已知遗留：
-  - `batch` 存在未生成迁移的模型改动（`fe56a93` 起 `Config.group` 字段变更未 `makemigrations`），所有租户库一致未应用；需确认后生成迁移并 `migrate_all_tenants` 统一应用；
+  - `manage.py test` 的 API 用例在测试环境中被租户路由中间件访问控制库拦截（`DatabaseOperationForbidden: control`），Phase 0 双平面骨架引入的测试设置问题，模型级用例正常；转 P1-6 统一处理（测试 settings 或中间件豁免）；
   - admin/front 的 tsc 历史类型错误（不阻塞 vite build，建议专项清理）；
   - `back/setup-django.sh` 为旧结构遗留脚本（引用 django-env/mysite），待重写或删除；
   - 商城侧 merchants/抽佣代码冻结（D8：自营跑通后重定义为租户内可选入驻模式）。
@@ -87,7 +89,7 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 | Phase | 内容 | 状态 |
 |-------|------|------|
 | 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | ✅ 完成（10/10） |
-| 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | 进行中（1/6，清单见下方） |
+| 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | 进行中（2/6，清单见下方） |
 | 2 | 采购模块：供应商往来单位、采购单、应付；税率商品级覆盖粒度在此定 | 未开始 |
 | 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 未开始 |
 | 4 | 渠道扩展：租户内入驻模式（D8）、自媒体渠道、多渠道库存分配 | 未开始 |
@@ -109,7 +111,7 @@ Phase 0 任务清单（10 项，按依赖推进；开工后逐项在 §2 记录�
 Phase 1 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录）：
 
 1. 统一编号服务（D20）：core app + NumberRule + 事务内取号防重，种子 sale_order/sku 规则 —— ✅ 已完成（§2）
-2. 物料主数据 + SKU 粒度：Product.material_type、SPU 级价格/库存下移 SKU、GoodsSpecBase 演进为 Sku（无规格商品默认 SKU 机制）、products API 与期初库存引用适配
+2. 物料主数据 + SKU 粒度：Product.material_type、SPU 级价格/库存下移 SKU、GoodsSpecBase 演进为 Sku（无规格商品默认 SKU 机制）、products API 与期初库存引用适配 —— ✅ 已完成（§2）
 3. 库存流水账 StockMovement：流水模型 + record/lock/unlock 服务单一写入口、WarehouseGoods 数量转缓存禁直改、调整与流水 API、替换删除 GoodsInventoryLog
 4. 订单核心重建（D17）：Channel 注册表 + Order(channel FK) + MallOrder 渠道扩展表 + OrderItem 挂 SKU + 状态机与服务层；支付/售后/快递/日志等周边适配；旧代码整体替换、旧数据删除
 5. 商城主链路切换：H5 购物车/结算/订单/商品页 + admin 商品/订单/仓库页适配新模型（sku_id 口径、收货人字段、channel 展示）
@@ -142,3 +144,4 @@ Phase 1 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录�
 - 2026-10-05：现有库转为租户 #1（任务 9/10）完成；新增 `back/docs/test/phase0_e2e.sh` 全链路回归（12 组 49 断言，双跑幂等全绿，密码仅走环境变量）；回填任务 8 提交哈希（`bab1cc6`、`129c051`）。
 - 2026-10-05：Phase 0 收官——工程化（任务 10/10）完成：GitHub Actions CI（check+pytest+双前端 vite build）、pytest 冒烟套件、环境变量与 `.env` 模板、`scripts/dev.sh` 一键启动；回填任务 9 提交哈希（`3c2294f`）。Phase 0 十项全部完成。
 - 2026-10-05：Phase 1 立项（6 项清单，§4）并开工——统一编号服务（任务 1/6）完成：core app + NumberRule + 取号服务；TIME_ZONE 调为 Asia/Shanghai；回填任务 10 提交哈希（`d4d1512`）。
+- 2026-10-05：物料主数据 + SKU 粒度（任务 2/6）完成；GoodsSpecBase→Sku（价格/成本下移、D20 自动编码）、无规格默认 SKU 机制、商城/订单/购物车 SKU 口径切换、四租户库迁移与存货商品回补（batch.0004 清历史漂移）；修复中文标题 slug 冲突；回填任务 1 提交哈希（`c92502c`）。

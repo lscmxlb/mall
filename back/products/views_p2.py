@@ -3,7 +3,8 @@ from rest_framework.authentication import TokenAuthentication, SessionAuthentica
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
-from .models import GoodsSpecType, GoodsSpecValue, GoodsSpecBase, Product
+from .models import GoodsSpecType, GoodsSpecValue, Sku, Product
+from warehouse.services import available_stock_map
 
 
 # === Goods Spec Type ===
@@ -90,37 +91,40 @@ def spec_value_delete(request, pk):
     return Response({'message': '规格值已删除'})
 
 
-# === Goods Spec Base (SKU) ===
+# === SKU ===
+
+def _sku_payload(sku, stock_map):
+    return {
+        'id': sku.id,
+        'code': sku.code,
+        'price': str(sku.price),
+        'original_price': str(sku.original_price) if sku.original_price else None,
+        'cost': str(sku.cost),
+        'weight': str(sku.weight) if sku.weight else None,
+        'barcode': sku.barcode,
+        'specs': [{'id': v.id, 'name': v.name} for v in sku.specs.all()],
+        'spec_display': ' / '.join(v.name for v in sku.specs.all()),
+        'stock': stock_map.get(sku.id, 0),
+        'is_active': sku.is_active,
+    }
+
 
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([])
 def sku_list(request, product_id):
-    """商品SKU列表"""
-    qs = GoodsSpecBase.objects.filter(product_id=product_id).prefetch_related('specs')
-    data = []
-    for sku in qs:
-        spec_names = ' / '.join([v.name for v in sku.specs.all()])
-        data.append({
-            'id': sku.id,
-            'coding': sku.coding,
-            'price': str(sku.price),
-            'original_price': str(sku.original_price) if sku.original_price else None,
-            'inventory': sku.inventory,
-            'weight': str(sku.weight) if sku.weight else None,
-            'barcode': sku.barcode,
-            'specs': [{'id': v.id, 'name': v.name} for v in sku.specs.all()],
-            'spec_display': spec_names,
-            'is_active': sku.is_active,
-        })
-    return Response({'results': data})
+    """商品SKU列表（含可用库存）"""
+    qs = Sku.objects.filter(product_id=product_id).prefetch_related('specs')
+    skus = list(qs)
+    stock_map = available_stock_map([s.id for s in skus]) if skus else {}
+    return Response({'results': [_sku_payload(s, stock_map) for s in skus]})
 
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAdminUser])
 def sku_save(request, product_id):
-    """保存/更新SKU"""
+    """保存/更新SKU（编码缺省自动取号，D20）"""
     try:
         product = Product.objects.get(id=product_id)
     except Product.DoesNotExist:
@@ -132,34 +136,35 @@ def sku_save(request, product_id):
     sku_id = data.get('id')
     if sku_id:
         try:
-            sku = GoodsSpecBase.objects.get(id=sku_id, product=product)
-        except GoodsSpecBase.DoesNotExist:
+            sku = Sku.objects.get(id=sku_id, product=product)
+        except Sku.DoesNotExist:
             return Response({'error': 'SKU不存在'}, status=404)
         sku.price = data['price']
         sku.original_price = data.get('original_price')
-        sku.inventory = data.get('inventory', 0)
+        sku.cost = data.get('cost', 0) or 0
         sku.weight = data.get('weight')
         sku.barcode = data.get('barcode', '')
-        sku.coding = data.get('coding', '')
+        if data.get('code'):
+            sku.code = data['code']
         sku.is_active = data.get('is_active', True)
         sku.save()
         if spec_ids:
             sku.specs.set(spec_ids)
-        return Response({'message': 'SKU已更新', 'id': sku.id})
+        return Response({'message': 'SKU已更新', 'id': sku.id, 'code': sku.code})
     else:
-        sku = GoodsSpecBase.objects.create(
+        sku = Sku.objects.create(
             product=product,
-            coding=data.get('coding', ''),
+            code=data.get('code', ''),
             price=data['price'],
             original_price=data.get('original_price'),
-            inventory=data.get('inventory', 0),
+            cost=data.get('cost', 0) or 0,
             weight=data.get('weight'),
             barcode=data.get('barcode', ''),
             is_active=data.get('is_active', True),
         )
         if spec_ids:
             sku.specs.set(spec_ids)
-        return Response({'message': 'SKU已创建', 'id': sku.id}, status=201)
+        return Response({'message': 'SKU已创建', 'id': sku.id, 'code': sku.code}, status=201)
 
 
 @api_view(['DELETE'])
@@ -168,27 +173,8 @@ def sku_save(request, product_id):
 def sku_delete(request, pk):
     """删除SKU"""
     try:
-        sku = GoodsSpecBase.objects.get(id=pk)
-    except GoodsSpecBase.DoesNotExist:
+        sku = Sku.objects.get(id=pk)
+    except Sku.DoesNotExist:
         return Response({'error': 'SKU不存在'}, status=404)
     sku.delete()
     return Response({'message': 'SKU已删除'})
-
-
-@api_view(['POST'])
-@authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
-def sku_inventory_update(request, pk):
-    """更新SKU库存"""
-    try:
-        sku = GoodsSpecBase.objects.get(id=pk)
-    except GoodsSpecBase.DoesNotExist:
-        return Response({'error': 'SKU不存在'}, status=404)
-    delta = request.data.get('delta')  # 正数增加，负数减少
-    if delta is not None:
-        new_inv = sku.inventory + int(delta)
-        sku.inventory = max(0, new_inv)
-    else:
-        sku.inventory = int(request.data.get('inventory', sku.inventory))
-    sku.save()
-    return Response({'message': '库存已更新', 'inventory': sku.inventory})

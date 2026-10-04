@@ -50,7 +50,7 @@ class WarehouseGoods(models.Model):
         verbose_name='商品'
     )
     sku = models.ForeignKey(
-        'products.GoodsSpecBase', on_delete=models.CASCADE, null=True, blank=True,
+        'products.Sku', on_delete=models.CASCADE, null=True, blank=True,
         related_name='warehouse_stocks', verbose_name='SKU'
     )
     quantity = models.PositiveIntegerField(default=0, verbose_name='库存数量')

@@ -44,6 +44,7 @@ class OrderLogSerializer(serializers.ModelSerializer):
 class OrderItemCreateSerializer(serializers.Serializer):
     """订单项创建（仅用于 OrderCreateSerializer，价格由后端自动计算）"""
     product_id = serializers.IntegerField()
+    sku_id = serializers.IntegerField(required=False, allow_null=True)
     quantity = serializers.IntegerField(min_value=1, default=1, required=False)
     # 以下字段后端自动计算，前端传入将被忽略
     unit_price = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
@@ -112,13 +113,15 @@ class OrderCreateSerializer(serializers.ModelSerializer):
         ]
 
     def validate_items(self, items_data):
-        """验证订单项：检查商品存在性、状态、库存"""
-        from products.models import Product, GoodsSpecBase
+        """验证订单项：检查商品/规格存在性、状态、可用库存（SKU 口径）"""
+        from products.models import Product, Sku
+        from warehouse.services import available_stock
         validated_items = []
         errors = []
 
         for idx, item in enumerate(items_data):
             product_id = item.get('product_id')
+            sku_id = item.get('sku_id')
             quantity = item.get('quantity', 1)
 
             if quantity <= 0:
@@ -138,13 +141,31 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 errors.append(f'商品「{product.title}」已下架')
                 continue
 
-            # 检查库存
-            if product.stock < quantity:
-                errors.append(f'商品「{product.title}」库存不足（当前库存: {product.stock}）')
+            # 解析 SKU：显式指定或回退默认 SKU（无规格商品）
+            sku = None
+            if sku_id:
+                sku = Sku.objects.filter(pk=sku_id, product=product).first()
+                if sku is None:
+                    errors.append(f'第{idx+1}项商品规格不存在')
+                    continue
+            elif not product.has_specs:
+                sku = product.skus.filter(is_active=True).order_by('id').first()
+            if sku is None:
+                errors.append(f'商品「{product.title}」请选择规格')
+                continue
+            if not sku.is_active:
+                errors.append(f'商品「{product.title}」规格已停用')
+                continue
+
+            # 检查可用库存（全部仓库汇总）
+            avail = available_stock(sku)
+            if avail < quantity:
+                errors.append(f'商品「{product.title}」库存不足（可用: {avail}）')
                 continue
 
             validated_items.append({
                 'product': product,
+                'sku': sku,
                 'quantity': quantity,
                 'product_id': product_id,
             })
@@ -155,7 +176,9 @@ class OrderCreateSerializer(serializers.ModelSerializer):
         return validated_items
 
     def create(self, validated_data):
-        from products.models import Product, GoodsSpecBase
+        from django.db import transaction
+        from core.services import next_number
+        from warehouse.models import Warehouse, WarehouseGoods
         from orders.models import GoodsInventoryLog
 
         items_data = validated_data.pop('items')
@@ -166,22 +189,21 @@ class OrderCreateSerializer(serializers.ModelSerializer):
         # 使用 validate_items 返回的已验证数据
         validated_items = items_data
 
-        # 生成订单号
-        import time
-        import random
-        order_number = f"ORD{int(time.time())}{random.randint(1000, 9999)}"
+        # 生成订单号（D20 统一编号）
+        order_number = next_number('sale_order')
 
-        # 计算总金额（使用商品实际价格）
+        # 计算总金额（SKU 口径价格）
         total_amount = 0
         item_details = []
         for item in validated_items:
-            product = item['product']
+            sku = item['sku']
             quantity = item['quantity']
-            unit_price = float(product.price)
+            unit_price = float(sku.price)
             item_total = unit_price * quantity
             total_amount += item_total
             item_details.append({
-                'product': product,
+                'product': item['product'],
+                'sku': sku,
                 'quantity': quantity,
                 'unit_price': unit_price,
                 'total_price': item_total,
@@ -216,42 +238,51 @@ class OrderCreateSerializer(serializers.ModelSerializer):
             merchant = item_details[0]['product'].merchant
 
         # 创建订单
-        order = Order.objects.create(
-            user=user,
-            merchant=merchant,
-            order_number=order_number,
-            total_amount=total_amount,
-            discount_amount=discount_amount,
-            final_amount=final_amount,
-            **validated_data
-        )
-
-        # 创建订单项 & 扣减库存
-        for detail in item_details:
-            product = detail['product']
-            OrderItem.objects.create(
-                order=order,
-                product=product,
-                product_name=product.title,
-                sku=product.sku,
-                quantity=detail['quantity'],
-                unit_price=detail['unit_price'],
-                total_price=detail['total_price'],
+        with transaction.atomic():
+            order = Order.objects.create(
+                user=user,
+                merchant=merchant,
+                order_number=order_number,
+                total_amount=total_amount,
+                discount_amount=discount_amount,
+                final_amount=final_amount,
+                **validated_data
             )
-            # 扣减库存
-            product.stock -= detail['quantity']
-            product.save(update_fields=['stock', 'updated_at'])
 
-            # 记录库存日志
-            GoodsInventoryLog.objects.create(
-                product=product,
-                change_type='sale',
-                change_quantity=-detail['quantity'],
-                before_quantity=product.stock + detail['quantity'],
-                after_quantity=product.stock,
-                reason=f'订单 {order_number}',
-                order=order,
-            )
+            # 创建订单项 & 扣减默认仓库存（库存流水在 P1-3 接 StockMovement 后重构）
+            warehouse = Warehouse.objects.filter(is_active=True).order_by('-is_default', 'id').first()
+            for detail in item_details:
+                product = detail['product']
+                sku = detail['sku']
+                OrderItem.objects.create(
+                    order=order,
+                    product=product,
+                    product_name=product.title,
+                    sku=sku.code,
+                    quantity=detail['quantity'],
+                    unit_price=detail['unit_price'],
+                    total_price=detail['total_price'],
+                )
+                if warehouse:
+                    wg, _ = WarehouseGoods.objects.get_or_create(
+                        warehouse=warehouse, product=product, sku=sku,
+                    )
+                    before = wg.quantity
+                    after = max(0, before - detail['quantity'])
+                    wg.quantity = after
+                    wg.save(update_fields=['quantity', 'updated_at'])
+
+                    GoodsInventoryLog.objects.create(
+                        product=product,
+                        sku=sku,
+                        warehouse=warehouse,
+                        change_type='sale',
+                        change_quantity=-detail['quantity'],
+                        before_quantity=before,
+                        after_quantity=after,
+                        reason=f'订单 {order_number}',
+                        order=order,
+                    )
 
         # 更新商户订单数
         if merchant:

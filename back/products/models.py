@@ -6,8 +6,14 @@ from content.models import ContentBase, Category, Tag, MediaFile
 
 class Product(ContentBase):
     """
-    产品/服务模型
+    产品/物料主数据（SPU 层，§7.1）：价格、库存、成本挂 SKU（见 Sku）。
     """
+    MATERIAL_TYPE_CHOICES = [
+        ('raw', '原材料'),
+        ('semi', '半成品'),
+        ('finished', '成品'),
+    ]
+
     merchant = models.ForeignKey(
         'merchants.Merchant', on_delete=models.CASCADE,
         related_name='products', null=True, blank=True,
@@ -15,10 +21,10 @@ class Product(ContentBase):
     )
     categories = models.ManyToManyField(Category, blank=True, verbose_name='分类')
     tags = models.ManyToManyField(Tag, blank=True, verbose_name='标签')
-    price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='价格')
-    original_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name='原价')
-    stock = models.PositiveIntegerField(default=0, verbose_name='库存')
-    sku = models.CharField(max_length=100, verbose_name='SKU')
+    material_type = models.CharField(
+        max_length=20, choices=MATERIAL_TYPE_CHOICES, default='finished',
+        verbose_name='物料类型', help_text='原材料/半成品/成品（§7.1 物料主数据）',
+    )
     weight = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, verbose_name='重量（kg）')
     dimensions = models.CharField(max_length=100, null=True, blank=True, verbose_name='尺寸')
     is_featured = models.BooleanField(default=False, verbose_name='是否推荐')
@@ -44,7 +50,6 @@ class Product(ContentBase):
     manufacturer = models.CharField('生产厂家', max_length=200, blank=True, default='')
     approval_number = models.CharField('批准文号', max_length=100, blank=True, default='')
     batch_number = models.CharField('批号', max_length=100, blank=True, default='')
-    inventory_deduct_at = models.CharField('库存扣减时机', max_length=20, default='create', choices=[('create', '下单扣减'), ('pay', '付款扣减')], help_text='下单时或付款时扣减库存')
 
     # P5 扩展字段
     min_order_quantity = models.PositiveIntegerField('起购数量', default=1, help_text='最少购买数量')
@@ -52,14 +57,23 @@ class Product(ContentBase):
 
     class Meta:
         app_label = 'products'
-        verbose_name = '产品'
-        verbose_name_plural = '产品'
+        verbose_name = '产品/物料'
+        verbose_name_plural = '产品/物料'
         ordering = ['-is_featured', '-created_at']
-        unique_together = ['merchant', 'sku']
 
     def __str__(self):
         merchant_str = f' [{self.merchant.name}]' if self.merchant else ''
-        return f'{self.title}{merchant_str} - ¥{self.price}'
+        return f'{self.title}{merchant_str}'
+
+    @property
+    def min_price(self):
+        """SPU 起价（最低有效 SKU 价格），无 SKU 时为 0。"""
+        from decimal import Decimal
+        from django.db.models import Min
+        price = self.skus.filter(is_active=True).aggregate(m=Min('price'))['m']
+        if price is None:
+            return Decimal('0')
+        return price.quantize(Decimal('0.01'))
 
 class ProductImage(models.Model):
     """
@@ -110,28 +124,34 @@ class GoodsSpecValue(models.Model):
         return f'{self.spec_type.name}: {self.name}'
 
 
-class GoodsSpecBase(models.Model):
-    """SKU规格组合（具体SKU）"""
+class Sku(models.Model):
+    """SKU（档案最小单位，D2/§7.1）：价格、成本挂 SKU；库存见 warehouse.WarehouseGoods/StockMovement。"""
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='skus', verbose_name='商品')
-    coding = models.CharField(max_length=50, blank=True, verbose_name='SKU编码')
+    code = models.CharField(max_length=50, unique=True, blank=True, verbose_name='SKU编码')
     price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='价格')
     original_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name='原价')
-    inventory = models.PositiveIntegerField(default=0, verbose_name='库存')
+    cost = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='成本价')
     weight = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, verbose_name='重量(kg)')
     barcode = models.CharField(max_length=50, blank=True, verbose_name='条形码')
-    specs = models.ManyToManyField(GoodsSpecValue, verbose_name='规格值组合')
+    specs = models.ManyToManyField(GoodsSpecValue, blank=True, verbose_name='规格值组合')
     is_active = models.BooleanField(default=True, verbose_name='是否启用')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = 'SKU规格'
-        verbose_name_plural = 'SKU规格'
+        verbose_name = 'SKU'
+        verbose_name_plural = 'SKU'
         ordering = ['-created_at']
 
     def __str__(self):
         spec_names = ' / '.join([v.name for v in self.specs.all()[:3]])
-        return f'{self.product.title} - {spec_names} - ¥{self.price}'
+        return f'{self.product.title} - {spec_names or "默认"} - ¥{self.price}'
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            from core.services import next_number
+            self.code = next_number('sku')
+        super().save(*args, **kwargs)
 
 
 class SpecTemplate(models.Model):

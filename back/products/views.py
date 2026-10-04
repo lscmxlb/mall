@@ -13,7 +13,7 @@ def product_list(request):
     """
     获取产品列表（支持分页、搜索、筛选）
     """
-    qs = Product.objects.filter(status='published').select_related('featured_image', 'created_by').prefetch_related('categories', 'tags')
+    qs = Product.objects.filter(status='published').select_related('featured_image', 'created_by').prefetch_related('categories', 'tags', 'skus', 'skus__specs')
 
     # 搜索
     title = request.GET.get('title') or request.GET.get('q')
@@ -25,17 +25,24 @@ def product_list(request):
     if category_id:
         qs = qs.filter(categories__id=category_id)
 
-    # 价格筛选
+    # 价格筛选（SKU 口径，§7.1 价格挂 SKU）
     min_price = request.GET.get('min_price')
     max_price = request.GET.get('max_price')
     if min_price:
-        qs = qs.filter(price__gte=min_price)
+        qs = qs.filter(skus__price__gte=min_price, skus__is_active=True)
     if max_price:
-        qs = qs.filter(price__lte=max_price)
+        qs = qs.filter(skus__price__lte=max_price, skus__is_active=True)
+    if min_price or max_price:
+        qs = qs.distinct()
 
-    # 排序
+    # 排序（price/-price 按最低 SKU 价）
     ordering = request.GET.get('ordering', '-created_at')
-    qs = qs.order_by(ordering)
+    if ordering.lstrip('-') == 'price':
+        from django.db.models import Min
+        qs = qs.annotate(sort_price=Min('skus__price', filter=Q(skus__is_active=True)))
+        qs = qs.order_by('-sort_price' if ordering.startswith('-') else 'sort_price')
+    else:
+        qs = qs.order_by(ordering)
 
     # 分页
     page = int(request.GET.get('page', 1))

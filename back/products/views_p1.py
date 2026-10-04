@@ -119,7 +119,7 @@ def favor_list(request):
             'id': f.id,
             'product_id': f.product.id,
             'product_name': f.product.title,
-            'product_price': str(f.product.price),
+            'product_price': str(f.product.min_price),
             'product_image': f.product.featured_image.url if f.product.featured_image else '',
             'created_at': f.created_at.strftime('%Y-%m-%d %H:%M:%S'),
         })
