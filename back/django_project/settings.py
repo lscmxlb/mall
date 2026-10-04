@@ -60,6 +60,8 @@ INSTALLED_APPS = [
     'coupon',
     'link',
     'screening',
+    # Phase 0 apps
+    'finance',
 ]
 
 MIDDLEWARE = [
