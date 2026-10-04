@@ -78,6 +78,8 @@ INSTALLED_APPS = [
     # Phase 0 apps
     'finance',
     'console',
+    # Phase 1 apps
+    'core',
 ]
 
 MIDDLEWARE = [
@@ -157,7 +159,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 LANGUAGE_CODE = 'en-us'
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Shanghai'
 USE_I18N = True
 USE_TZ = True
 
