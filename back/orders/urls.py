@@ -2,6 +2,9 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    # 渠道
+    path('channels/', views.channel_list, name='channel_list'),
+
     # 订单管理
     path('', views.order_list, name='order_list'),
     path('create/', views.order_create, name='order_create'),

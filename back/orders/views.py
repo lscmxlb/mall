@@ -2,35 +2,32 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework import status
-from django.db.models import Q
 
-from .models import Order, OrderItem, OrderLog, Payment, Refund
+from .models import Channel, Order, OrderItem, OrderLog, Payment, Refund
 from .serializers import (
+    ChannelSerializer,
     OrderListSerializer, OrderDetailSerializer, OrderCreateSerializer,
     OrderSerializer, OrderItemSerializer, OrderLogSerializer, OrderItemCreateSerializer,
     PaymentSerializer, PaymentCreateSerializer,
     RefundListSerializer, RefundDetailSerializer, RefundCreateSerializer,
 )
-
-# 合法状态流转
-VALID_TRANSITIONS = {
-    'pending': ['confirmed', 'cancelled'],
-    'confirmed': ['shipped', 'refunded'],
-    'shipped': ['delivered'],
-    'delivered': ['refunded'],
-}
+from .services import (
+    STATUS_TRANSITIONS, cancel_order, complete_order, pay_order, product_image_url,
+    refund_order, transition_order,
+)
 
 
-def _log_transition(order, user, from_status, to_status):
-    """记录订单状态变更日志"""
-    from .models import OrderLog
-    OrderLog.objects.create(
-        order=order,
-        user=user,
-        action=f'{from_status}_to_{to_status}',
-        description=f'订单状态从 {from_status} 变更为 {to_status}',
-    )
+# ========== 渠道 ==========
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def channel_list(request):
+    """销售渠道列表"""
+    qs = Channel.objects.all()
+    is_active = request.GET.get('is_active')
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active.lower() == 'true')
+    return Response({'results': ChannelSerializer(qs, many=True).data, 'count': qs.count()})
 
 
 # ========== 订单管理 ==========
@@ -38,9 +35,9 @@ def _log_transition(order, user, from_status, to_status):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def order_list(request):
-    """订单列表（支持按用户、商户、状态筛选）"""
+    """订单列表（支持按用户、商户、渠道、状态筛选）"""
     user = request.user
-    qs = Order.objects.select_related('merchant').prefetch_related('items').all()
+    qs = Order.objects.select_related('merchant', 'channel').prefetch_related('items').all()
 
     # 非管理员只能看自己的订单
     if not user.is_superuser:
@@ -57,6 +54,9 @@ def order_list(request):
     merchant_id = request.GET.get('merchant')
     if merchant_id:
         qs = qs.filter(merchant_id=merchant_id)
+    channel = request.GET.get('channel')
+    if channel:
+        qs = qs.filter(channel__code=channel)
 
     page = int(request.GET.get('page', 1))
     page_size = int(request.GET.get('page_size', 20))
@@ -78,8 +78,8 @@ def order_list(request):
 def order_detail(request, pk):
     """订单详情"""
     try:
-        order = Order.objects.select_related('merchant').prefetch_related(
-            'items', 'payments', 'refunds'
+        order = Order.objects.select_related('merchant', 'channel', 'mall').prefetch_related(
+            'items__product', 'items__sku', 'payments', 'refunds'
         ).get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
@@ -89,7 +89,7 @@ def order_detail(request, pk):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def order_create(request):
-    """创建订单（C端用户下单）"""
+    """创建订单（渠道下单，库存下单锁定）"""
     serializer = OrderCreateSerializer(data=request.data, context={'request': request})
     if serializer.is_valid():
         order = serializer.save()
@@ -220,18 +220,15 @@ def order_transition(request, pk):
     if not target_status:
         return Response({'error': '请指定目标状态'}, status=400)
 
-    # 验证状态流转合法性
-    valid_next = VALID_TRANSITIONS.get(order.status, [])
-    if target_status not in valid_next:
+    try:
+        transition_order(order, target_status, operator=request.user,
+                         reason=request.data.get('reason', ''))
+    except ValueError as e:
+        valid_next = sorted(STATUS_TRANSITIONS.get(order.status, []))
         return Response({
-            'error': f'不允许从 {order.status} 流转到 {target_status}',
+            'error': str(e),
             'valid_next': valid_next,
         }, status=400)
-
-    from_status = order.status
-    order.status = target_status
-    order.save(update_fields=['status', 'updated_at'])
-    _log_transition(order, request.user, from_status, target_status)
 
     return Response({
         'message': f'订单已变更为 {order.get_status_display()}',
@@ -248,13 +245,10 @@ def order_confirm(request, pk):
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
-    if order.status != 'pending':
-        return Response({'error': '订单状态不是待处理'}, status=400)
-
-    from_status = order.status
-    order.status = 'confirmed'
-    order.save(update_fields=['status', 'updated_at'])
-    _log_transition(order, request.user, from_status, 'confirmed')
+    try:
+        transition_order(order, 'confirmed', operator=request.user, reason='商户确认')
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
 
     return Response({'message': '订单已确认', 'status': 'confirmed'})
 
@@ -268,13 +262,10 @@ def order_complete(request, pk):
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
-    if order.status not in ('confirmed', 'shipped'):
-        return Response({'error': '订单状态不是已确认/已发货'}, status=400)
-
-    from_status = order.status
-    order.status = 'delivered'
-    order.save(update_fields=['status', 'updated_at'])
-    _log_transition(order, request.user, from_status, 'delivered')
+    try:
+        complete_order(order, operator=request.user)
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
 
     return Response({'message': '订单已完成', 'status': 'delivered'})
 
@@ -282,25 +273,16 @@ def order_complete(request, pk):
 @api_view(['PUT'])
 @permission_classes([IsAuthenticated])
 def order_cancel(request, pk):
-    """取消订单"""
+    """取消订单（释放锁定库存）"""
     try:
         order = Order.objects.get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
-    if order.status != 'pending':
-        return Response({'error': '只有待处理订单可以取消'}, status=400)
-
-    from_status = order.status
-    order.status = 'cancelled'
-    order.save(update_fields=['status', 'updated_at'])
-    _log_transition(order, request.user, from_status, 'cancelled')
-
-    if order.merchant_id:
-        from merchants.models import Merchant
-        from django.db.models import F
-        Merchant.objects.filter(id=order.merchant_id).update(order_count=F('order_count') - 1)
-        Merchant.objects.filter(id=order.merchant_id, order_count__lt=0).update(order_count=0)
+    try:
+        cancel_order(order, operator=request.user, reason=request.data.get('reason', '取消订单'))
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
 
     return Response({'message': '订单已取消', 'status': 'cancelled'})
 
@@ -324,8 +306,8 @@ def payment_list(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def payment_create(request):
-    """创建支付记录（确认支付）"""
-    serializer = PaymentCreateSerializer(data=request.data)
+    """创建支付记录（确认支付，触发销售出库）"""
+    serializer = PaymentCreateSerializer(data=request.data, context={'request': request})
     if serializer.is_valid():
         payment = serializer.save()
         return Response(PaymentSerializer(payment).data, status=201)
@@ -354,7 +336,7 @@ def order_pay(request, order_id):
 
     payment_method = request.data.get('payment_method', 'alipay')
 
-    # 微信支付：调用微信支付服务
+    # 微信支付：调用微信支付服务（回调后确认支付）
     if payment_method == 'wechat':
         from .wechat_pay import WechatPayService
         try:
@@ -370,17 +352,11 @@ def order_pay(request, order_id):
         except RuntimeError as e:
             return Response({'message': str(e)}, status=500)
 
-    # 其他支付方式：模拟支付成功
-    order.status = 'confirmed'
-    order.save(update_fields=['status', 'updated_at'])
-
-    Payment.objects.create(
-        order=order,
-        amount=order.total_amount,
-        payment_method=payment_method,
-        status='success',
-        transaction_id=f'TXN{order.order_number}',
-    )
+    # 其他支付方式：直接支付成功（销售出库）
+    try:
+        pay_order(order, payment_method=payment_method, operator=request.user)
+    except ValueError as e:
+        return Response({'message': str(e)}, status=400)
 
     return Response({'message': '支付成功', 'status': order.status})
 
@@ -451,7 +427,7 @@ def refund_create(request):
 def refund_approve(request, pk):
     """批准退款（商户/平台）"""
     try:
-        refund = Refund.objects.get(pk=pk)
+        refund = Refund.objects.select_related('order').get(pk=pk)
     except Refund.DoesNotExist:
         return Response({'error': '退款不存在'}, status=404)
 
@@ -464,8 +440,11 @@ def refund_approve(request, pk):
     refund.save(update_fields=['status', 'handled_at', 'handled_by'])
 
     # 更新订单状态
-    refund.order.status = 'refunded'
-    refund.order.save(update_fields=['status'])
+    try:
+        refund_order(refund.order, operator=request.user, reason=f'退款#{refund.id}批准')
+    except ValueError:
+        refund.order.status = 'refunded'
+        refund.order.save(update_fields=['status'])
 
     return Response({'message': '退款已批准', 'status': 'approved'})
 
@@ -537,7 +516,7 @@ def order_items(request, order_id):
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
-    items = order.items.all()
+    items = order.items.select_related('product', 'sku').all()
     serializer = OrderItemSerializer(items, many=True)
     return Response(serializer.data)
 
@@ -545,15 +524,44 @@ def order_items(request, order_id):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def order_item_create(request, order_id):
+    """旧接口：向订单追加订单项（按 SKU 计价，不触发库存变更）"""
+    from products.models import Product, Sku
+
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
-    serializer = OrderItemSerializer(data=request.data)
-    if serializer.is_valid():
-        item = serializer.save(order=order)
-        return Response(serializer.data, status=201)
-    return Response(serializer.errors, status=400)
+
+    product = Product.objects.filter(id=request.data.get('product_id')).first()
+    sku = Sku.objects.filter(id=request.data.get('sku_id'), product=product).first() if product else None
+    if product is None:
+        return Response({'error': '商品不存在'}, status=400)
+    if sku is None:
+        if product.has_specs:
+            return Response({'error': '请指定商品规格'}, status=400)
+        sku = product.skus.filter(is_active=True).order_by('id').first()
+        if sku is None:
+            return Response({'error': '商品无可用规格'}, status=400)
+
+    try:
+        quantity = int(request.data.get('quantity', 1))
+    except (TypeError, ValueError):
+        return Response({'error': '数量必须为整数'}, status=400)
+    if quantity <= 0:
+        return Response({'error': '数量必须大于0'}, status=400)
+
+    item = OrderItem.objects.create(
+        order=order,
+        product=product,
+        sku=sku,
+        sku_code=sku.code,
+        product_name=product.title,
+        product_image=product_image_url(product),
+        quantity=quantity,
+        unit_price=sku.price,
+        total_price=sku.price * quantity,
+    )
+    return Response(OrderItemSerializer(item).data, status=201)
 
 
 @api_view(['GET'])

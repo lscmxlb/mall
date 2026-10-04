@@ -136,13 +136,15 @@ class P5TestCase(TestCase):
 
     def test_manual_mark_payment_nonexistent_order(self):
         """Manual payment returns 404 for nonexistent order"""
-        from orders.models import Order
+        from orders.models import Channel, Order
         # Create a dummy order for this test to avoid transaction issues
         order = Order.objects.create(
             user=self.admin,
+            channel=Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})[0],
             order_number='TEST_MANUAL',
             total_amount=100,
             final_amount=100,
+            payment_method='bank_transfer',
         )
         res = self.client_admin.post(f'/api/orders/{order.id}/manual-pay/', {'payment_method': 'bank_transfer'})
         self.assertEqual(res.status_code, 200)
@@ -156,12 +158,14 @@ class P5TestCase(TestCase):
     def test_order_repurchase_nonexistent_order(self):
         """Order repurchase returns 404 for nonexistent order for user"""
         # Create an order for the user
-        from orders.models import Order, OrderDetail
+        from orders.models import Channel, Order
         order = Order.objects.create(
             user=self.user,
+            channel=Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})[0],
             order_number='TEST_REPURCHASE',
             total_amount=100,
             final_amount=100,
+            payment_method='alipay',
         )
         res = self.client_user.post(f'/api/orders/{order.id}/repurchase/', {})
         self.assertEqual(res.status_code, 200)

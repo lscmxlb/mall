@@ -157,17 +157,18 @@ class StoreModelTest(TestCase):
 # ============================================================
 class OrderExpressModelTest(TestCase):
     def test_order_express_creation(self):
-        from orders.models import OrderExpress, Order
+        from orders.models import Channel, OrderExpress, Order
         from merchants.models import Merchant, MerchantCategory
         cat = MerchantCategory.objects.create(name='测试类目', slug='test')
         owner = _create_user('owner')
         merchant = Merchant.objects.create(name='商户', slug='merchant', category=cat, status='approved', owner=owner)
         user = _create_user()
+        channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
         order = Order.objects.create(
-            user=user, merchant=merchant,
+            user=user, merchant=merchant, channel=channel,
             order_number='ORD100', status='shipped',
             total_amount='100.00', final_amount='100.00',
-            payment_method='wechat', shipping_address='深圳', billing_address='深圳'
+            payment_method='wechat'
         )
         express = OrderExpress.objects.create(
             order=order, tracking_no='SF1234567890',
@@ -181,17 +182,18 @@ class OrderExpressModelTest(TestCase):
 # ============================================================
 class OrderTraceSourceModelTest(TestCase):
     def test_trace_source_creation(self):
-        from orders.models import OrderTraceSource, Order
+        from orders.models import Channel, OrderTraceSource, Order
         from merchants.models import Merchant, MerchantCategory
         cat = MerchantCategory.objects.create(name='测试类目', slug='test2')
         owner = _create_user('owner2')
         merchant = Merchant.objects.create(name='商户', slug='merchant2', category=cat, status='approved', owner=owner)
         user = _create_user()
+        channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
         order = Order.objects.create(
-            user=user, merchant=merchant,
+            user=user, merchant=merchant, channel=channel,
             order_number='ORD101', status='pending',
             total_amount='100.00', final_amount='100.00',
-            payment_method='wechat', shipping_address='深圳', billing_address='深圳'
+            payment_method='wechat'
         )
         trace = OrderTraceSource.objects.create(
             order=order, source_type='share', source_name='微信分享'

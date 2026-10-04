@@ -2,34 +2,39 @@ from rest_framework import serializers
 from django.contrib.auth.models import User
 from products.serializers import ProductSerializer
 from merchants.serializers import MerchantListSerializer
-from .models import Order, OrderItem, OrderLog, Payment, Refund
+from .models import Channel, Order, OrderItem, OrderLog, Payment, Refund
+
+
+class ChannelSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Channel
+        fields = ['id', 'code', 'name', 'is_active', 'sort_order', 'remark']
 
 
 # 兼容旧接口的 OrderSerializer
 class OrderSerializer(serializers.ModelSerializer):
-    user = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+    user = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), required=False, allow_null=True)
 
     class Meta:
         model = Order
         fields = [
-            'id', 'order_number', 'user', 'status', 'order_type',
+            'id', 'order_number', 'user', 'channel', 'status', 'order_type',
             'total_amount', 'discount_amount', 'final_amount',
-            'payment_method', 'shipping_address', 'billing_address',
-            'notes', 'created_at', 'updated_at'
+            'payment_method', 'notes', 'created_at', 'updated_at'
         ]
         read_only_fields = ['order_number', 'created_at', 'updated_at']
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
     product = ProductSerializer(read_only=True)
+    sku_code = serializers.CharField(read_only=True)
 
     class Meta:
         model = OrderItem
         fields = [
-            'id', 'order', 'product', 'quantity', 'unit_price',
-            'total_price', 'sku', 'product_name'
+            'id', 'order', 'product', 'sku', 'sku_code', 'specs_snapshot',
+            'quantity', 'unit_price', 'total_price', 'product_name', 'product_image'
         ]
-        read_only_fields = ['created_at', 'updated_at']
 
 
 class OrderLogSerializer(serializers.ModelSerializer):
@@ -58,18 +63,25 @@ class OrderItemListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = OrderItem
-        fields = ['id', 'product', 'quantity', 'unit_price', 'total_price', 'sku', 'product_name']
+        fields = [
+            'id', 'product', 'sku', 'sku_code', 'specs_snapshot', 'quantity',
+            'unit_price', 'total_price', 'product_name', 'product_image'
+        ]
 
 
 class OrderListSerializer(serializers.ModelSerializer):
     merchant_name = serializers.CharField(source='merchant.name', read_only=True)
+    channel_code = serializers.CharField(source='channel.code', read_only=True)
+    channel_name = serializers.CharField(source='channel.name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
     items_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = [
-            'id', 'order_number', 'merchant', 'merchant_name', 'status', 'order_type',
-            'total_amount', 'final_amount', 'order_source',
+            'id', 'order_number', 'merchant', 'merchant_name',
+            'channel_code', 'channel_name', 'status', 'status_display', 'order_type',
+            'total_amount', 'final_amount',
             'items_count', 'created_at',
         ]
 
@@ -79,13 +91,27 @@ class OrderListSerializer(serializers.ModelSerializer):
 
 class OrderDetailSerializer(serializers.ModelSerializer):
     merchant = MerchantListSerializer(read_only=True)
+    channel_code = serializers.CharField(source='channel.code', read_only=True)
+    channel_name = serializers.CharField(source='channel.name', read_only=True)
     items = OrderItemListSerializer(many=True, read_only=True)
     payments = serializers.SerializerMethodField()
     refunds = serializers.SerializerMethodField()
+    receiver = serializers.SerializerMethodField()
+    shipping_address = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = '__all__'
+        fields = [
+            'id', 'order_number', 'user', 'merchant',
+            'channel_code', 'channel_name',
+            'status', 'order_type',
+            'total_amount', 'discount_amount', 'final_amount',
+            'payment_method', 'notes', 'merchant_remark',
+            'appointment_time', 'service_address', 'latitude', 'longitude', 'distance',
+            'receiver', 'shipping_address',
+            'items', 'payments', 'refunds',
+            'created_at', 'updated_at',
+        ]
 
     def get_payments(self, obj):
         return [{'id': p.id, 'amount': str(p.amount), 'method': p.get_payment_method_display(),
@@ -97,18 +123,43 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                  'status': r.get_status_display(), 'created_at': r.created_at}
                 for r in obj.refunds.all()]
 
+    def get_receiver(self, obj):
+        mall = getattr(obj, 'mall', None)
+        if mall is None:
+            return None
+        return {
+            'name': mall.receiver_name,
+            'phone': mall.receiver_phone,
+            'province': mall.province,
+            'city': mall.city,
+            'district': mall.district,
+            'detail': mall.detail,
+            'postal_code': mall.postal_code,
+            'full_address': mall.full_address,
+        }
+
+    def get_shipping_address(self, obj):
+        """兼容旧前端：商城渠道返回收货地全串"""
+        mall = getattr(obj, 'mall', None)
+        return mall.full_address if mall else ''
+
 
 class OrderCreateSerializer(serializers.ModelSerializer):
-    """创建订单（C端用户下单）"""
+    """创建订单（渠道下单，默认商城渠道；收货信息经 receiver 传入）"""
     items = OrderItemCreateSerializer(write_only=True, many=True)
     city = serializers.CharField(write_only=True, required=False, default='')
     coupon_user_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    channel_code = serializers.CharField(write_only=True, required=False, default='mall')
+    receiver = serializers.DictField(write_only=True, required=False)
+    shipping_address = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    billing_address = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
     class Meta:
         model = Order
         fields = [
-            'order_type', 'payment_method', 'shipping_address', 'billing_address',
-            'notes', 'items', 'city', 'coupon_user_id',
+            'order_type', 'payment_method', 'notes',
+            'items', 'city', 'coupon_user_id', 'channel_code',
+            'receiver', 'shipping_address', 'billing_address',
             'appointment_time', 'service_address', 'latitude', 'longitude',
         ]
 
@@ -176,116 +227,40 @@ class OrderCreateSerializer(serializers.ModelSerializer):
         return validated_items
 
     def create(self, validated_data):
-        from django.db import transaction
-        from core.services import next_number
-        from warehouse.models import Warehouse
-        from warehouse.services import record_movement
+        from .services import create_order
 
         items_data = validated_data.pop('items')
         coupon_user_id = validated_data.pop('coupon_user_id', None)
         validated_data.pop('city', None)
+        channel_code = validated_data.pop('channel_code', 'mall')
+        receiver = validated_data.pop('receiver', None)
+        shipping_address = validated_data.pop('shipping_address', '')
+        billing_address = validated_data.pop('billing_address', '')
         user = self.context['request'].user
 
-        # 使用 validate_items 返回的已验证数据
-        validated_items = items_data
+        # 兼容旧前端：无结构化 receiver 时用字符串地址兜底
+        if receiver is None and (shipping_address or billing_address):
+            receiver = {'detail': shipping_address or billing_address}
+        if receiver is not None and billing_address:
+            receiver.setdefault('billing_address', billing_address)
 
-        # 生成订单号（D20 统一编号）
-        order_number = next_number('sale_order')
-
-        # 计算总金额（SKU 口径价格）
-        total_amount = 0
-        item_details = []
-        for item in validated_items:
-            sku = item['sku']
-            quantity = item['quantity']
-            unit_price = float(sku.price)
-            item_total = unit_price * quantity
-            total_amount += item_total
-            item_details.append({
-                'product': item['product'],
-                'sku': sku,
-                'quantity': quantity,
-                'unit_price': unit_price,
-                'total_price': item_total,
-            })
-
-        # 计算优惠券折扣
-        discount_amount = 0
-        if coupon_user_id:
-            try:
-                from coupon.models import CouponUser
-                cu = CouponUser.objects.get(id=coupon_user_id, user=user, status='unused')
-                coupon = cu.coupon
-                # 检查优惠券是否可用
-                if coupon.min_order_amount > 0 and total_amount < float(coupon.min_order_amount):
-                    pass  # 不满足使用条件，忽略优惠券
-                else:
-                    if coupon.type == 'discount':
-                        discount_amount = float(coupon.value)
-                    elif coupon.type == 'percentage':
-                        discount_amount = total_amount * float(coupon.value)
-                        if coupon.max_discount and discount_amount > float(coupon.max_discount):
-                            discount_amount = float(coupon.max_discount)
-                    discount_amount = round(discount_amount, 2)
-            except (CouponUser.DoesNotExist, Exception):
-                pass
-
-        final_amount = round(total_amount - discount_amount, 2)
-
-        # 确定商户
-        merchant = None
-        if item_details:
-            merchant = item_details[0]['product'].merchant
-
-        # 创建订单
-        with transaction.atomic():
-            order = Order.objects.create(
+        try:
+            return create_order(
                 user=user,
-                merchant=merchant,
-                order_number=order_number,
-                total_amount=total_amount,
-                discount_amount=discount_amount,
-                final_amount=final_amount,
-                **validated_data
+                validated_items=items_data,
+                channel_code=channel_code,
+                receiver=receiver,
+                coupon_user_id=coupon_user_id,
+                **validated_data,
             )
-
-            # 创建订单项 & 出库扣减（P1-3 起统一走库存流水写入口；锁定/出库语义 P1-4 订单重建时切换）
-            warehouse = Warehouse.objects.filter(is_active=True).order_by('-is_default', 'id').first()
-            for detail in item_details:
-                product = detail['product']
-                sku = detail['sku']
-                OrderItem.objects.create(
-                    order=order,
-                    product=product,
-                    product_name=product.title,
-                    sku=sku.code,
-                    quantity=detail['quantity'],
-                    unit_price=detail['unit_price'],
-                    total_price=detail['total_price'],
-                )
-                if warehouse:
-                    record_movement(
-                        sku=sku, warehouse=warehouse, biz_type='sale_out',
-                        quantity=-detail['quantity'],
-                        biz_ref=order_number,
-                        unit_cost=sku.cost,
-                        operator=user,
-                        remark=f'订单 {order_number}',
-                    )
-
-        # 更新商户订单数
-        if merchant:
-            merchant.order_count = Order.objects.filter(merchant=merchant).count()
-            merchant.save(update_fields=['order_count'])
-
-        return order
+        except ValueError as e:
+            raise serializers.ValidationError(str(e))
 
 
 class PaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
         fields = '__all__'
-        read_only_fields = ['status', 'paid_at', 'transaction_id']
 
 
 class PaymentCreateSerializer(serializers.ModelSerializer):
@@ -294,15 +269,16 @@ class PaymentCreateSerializer(serializers.ModelSerializer):
         fields = ['order', 'amount', 'payment_method']
 
     def create(self, validated_data):
-        validated_data['status'] = 'success'
-        from django.utils import timezone
-        validated_data['paid_at'] = timezone.now()
-        # 更新订单状态
+        from .services import pay_order
         order = validated_data['order']
-        if order.status == 'pending':
-            order.status = 'confirmed'
-            order.save(update_fields=['status'])
-        return super().create(validated_data)
+        try:
+            return pay_order(
+                order,
+                payment_method=validated_data.get('payment_method'),
+                operator=self.context.get('request').user if self.context.get('request') else None,
+            )
+        except ValueError as e:
+            raise serializers.ValidationError(str(e))
 
 
 class RefundListSerializer(serializers.ModelSerializer):

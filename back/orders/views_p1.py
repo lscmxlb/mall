@@ -2,21 +2,21 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.authentication import TokenAuthentication, SessionAuthentication
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from rest_framework.response import Response
-from .models import OrderDetail, OrderAddress, PayRequestLog
+from .models import MallOrder, PayRequestLog
 
 
-# === Order Detail Snapshot ===
+# === Order Detail Snapshot（P1-4 起数据源为 OrderItem 快照） ===
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def order_detail_list(request, order_id):
-    """订单详情快照列表"""
+    """订单详情快照列表（OrderItem：SKU 快照口径）"""
     try:
         order = request.user.orders.get(id=order_id)
     except Exception:
         return Response({'error': '订单不存在'}, status=404)
-    qs = OrderDetail.objects.filter(order=order)
+    qs = order.items.select_related('product', 'sku').all()
     data = []
     for d in qs:
         data.append({
@@ -24,10 +24,12 @@ def order_detail_list(request, order_id):
             'product_id': d.product_id,
             'product_name': d.product_name,
             'product_image': d.product_image,
-            'sku_info': d.sku_info,
+            'sku_id': d.sku_id,
+            'sku_code': d.sku_code,
+            'specs_snapshot': d.specs_snapshot,
             'unit_price': str(d.unit_price),
             'quantity': d.quantity,
-            'subtotal': str(d.subtotal),
+            'subtotal': str(d.total_price),
         })
     return Response({'results': data})
 
@@ -36,18 +38,18 @@ def order_detail_list(request, order_id):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def order_address_detail(request, order_id):
-    """订单地址快照"""
+    """订单收货信息快照（商城渠道扩展表 MallOrder）"""
     try:
         order = request.user.orders.get(id=order_id)
     except Exception:
         return Response({'error': '订单不存在'}, status=404)
     try:
-        addr = OrderAddress.objects.get(order=order)
-    except OrderAddress.DoesNotExist:
+        addr = MallOrder.objects.get(order=order)
+    except MallOrder.DoesNotExist:
         return Response({'error': '地址快照不存在'}, status=404)
     return Response({
-        'name': addr.name,
-        'phone': addr.phone,
+        'name': addr.receiver_name,
+        'phone': addr.receiver_phone,
         'province': addr.province,
         'city': addr.city,
         'district': addr.district,

@@ -7,7 +7,7 @@ from rest_framework import status
 from django.db.models import Q
 import json
 
-from orders.models import Order, OrderAftersale, OrderAftersaleStatusHistory, OrderStatusHistory
+from orders.models import Order, OrderAftersale, OrderAftersaleStatusHistory
 
 
 def _record_aftersale_status(aftersale, from_status, to_status, user, reason=''):
@@ -240,6 +240,14 @@ def admin_aftersale_audit(request):
     aftersale.save(update_fields=['status', 'handled_at', 'handled_by'])
     _record_aftersale_status(aftersale, from_status, to_status, user, reason)
 
+    # 仅退款批准即完成：同步订单退款状态（退货退款在确认收货后处理）
+    if action == 'approve' and to_status == 'completed':
+        from .services import refund_order
+        try:
+            refund_order(aftersale.order, operator=user, reason=f'售后#{aftersale.id}仅退款完成')
+        except ValueError:
+            pass
+
     return Response({
         'message': f'售后申请已{"批准" if action == "approve" else "拒绝"}',
         'status': to_status,
@@ -270,18 +278,14 @@ def admin_aftersale_confirm_return(request):
     aftersale.save(update_fields=['status', 'handled_at', 'handled_by'])
     _record_aftersale_status(aftersale, from_status, 'completed', user, reason)
 
-    # 更新订单状态为已退款
-    aftersale.order.status = 'refunded'
-    aftersale.order.save(update_fields=['status', 'updated_at'])
-
-    # 记录订单状态变更
-    OrderStatusHistory.objects.create(
-        order=aftersale.order,
-        from_status='confirmed',
-        to_status='refunded',
-        operator=user,
-        reason=f'售后#{aftersale.id}完成',
-    )
+    # 退货回库（refund_in 流水）+ 订单退款状态
+    from .services import refund_order, return_order_stock
+    return_order_stock(aftersale.order, operator=user, reason=f'售后#{aftersale.id}退货回库')
+    try:
+        refund_order(aftersale.order, operator=user, reason=f'售后#{aftersale.id}完成')
+    except ValueError:
+        aftersale.order.status = 'refunded'
+        aftersale.order.save(update_fields=['status', 'updated_at'])
 
     return Response({
         'message': '退货已确认，售后完成',

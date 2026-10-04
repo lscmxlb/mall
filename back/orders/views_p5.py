@@ -15,8 +15,9 @@ from django.contrib.auth import get_user_model
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAdminUser])
 def manual_mark_payment(request, order_id):
-    """手动标记支付（线下转账确认）"""
-    from orders.models import Order, Payment
+    """手动标记支付（线下转账确认，触发库存销售出库）"""
+    from orders.models import Order
+    from orders.services import pay_order
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
@@ -25,17 +26,12 @@ def manual_mark_payment(request, order_id):
     payment_method = request.data.get('payment_method', 'bank_transfer')
     transaction_id = request.data.get('transaction_id', '')
 
-    Payment.objects.create(
-        order=order,
-        amount=order.final_amount,
-        payment_method=payment_method,
-        transaction_id=transaction_id,
-        status='success',
-        paid_at=timezone.now(),
-    )
-    order.status = 'confirmed'
-    order.payment_method = payment_method
-    order.save()
+    try:
+        pay_order(order, payment_method=payment_method, transaction_id=transaction_id,
+                  operator=request.user, remark='手动标记支付')
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
+
     return Response({'message': '标记成功', 'order_status': order.status})
 
 
@@ -149,7 +145,7 @@ def integral_calculate_deduction(request):
 @permission_classes([IsAuthenticated])
 def order_repurchase(request, order_id):
     """订单再次购买（将原订单商品加入购物车）"""
-    from orders.models import Order, OrderDetail
+    from orders.models import Order
     from cart.models import CartItem
 
     try:
@@ -157,13 +153,14 @@ def order_repurchase(request, order_id):
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
-    details = OrderDetail.objects.filter(order=order)
+    items = order.items.select_related('sku').all()
     added = 0
-    for detail in details:
+    for item in items:
         CartItem.objects.get_or_create(
             user=request.user,
-            product_id=detail.product_id,
-            defaults={'quantity': detail.quantity},
+            product_id=item.product_id,
+            sku=item.sku,
+            defaults={'quantity': item.quantity},
         )
         added += 1
 
@@ -231,22 +228,27 @@ def admin_adjust_integral(request, user_id):
 @permission_classes([IsAdminUser])
 def stats_top_products(request):
     """热销商品 Top N"""
-    from orders.models import OrderDetail
+    from orders.models import OrderItem
     from django.db.models import Sum
 
     limit = int(request.GET.get('limit', 10))
     days = int(request.GET.get('days', 30))
     since = timezone.now() - timezone.timedelta(days=days)
 
-    qs = OrderDetail.objects.filter(
+    qs = OrderItem.objects.filter(
         order__created_at__gte=since
     ).values('product_id', 'product_name').annotate(
         total_quantity=Sum('quantity'),
         total_orders=Count('order_id', distinct=True),
-        total_revenue=Sum('subtotal'),
+        total_revenue=Sum('total_price'),
     ).order_by('-total_quantity')[:limit]
 
-    return Response({'results': list(qs)})
+    results = []
+    for row in qs:
+        row = dict(row)
+        row['total_revenue'] = float(row['total_revenue']) if row['total_revenue'] is not None else 0
+        results.append(row)
+    return Response({'results': results})
 
 
 @api_view(['GET'])

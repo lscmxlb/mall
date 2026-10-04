@@ -3,7 +3,6 @@
 """
 import json
 import logging
-from django.utils import timezone
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
@@ -11,7 +10,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Order, Payment
+from .models import Order
 from .wechat_pay import WechatPayService
 
 logger = logging.getLogger(__name__)
@@ -51,29 +50,18 @@ def wechat_notify(request):
         logger.error(f'[wechat_notify] 订单不存在: {out_trade_no}')
         return JsonResponse({'code': 'FAIL', 'message': '订单不存在'})
 
-    # 更新订单状态
+    # 支付确认（状态机 + 库存销售出库，幂等）
     if order.status == 'pending':
-        order.status = 'confirmed'
-        order.save(update_fields=['status', 'updated_at'])
+        from .services import pay_order
+        try:
+            payment = pay_order(order, payment_method='wechat', transaction_id=transaction_id)
+            logger.info(f'[wechat_notify] 订单 {out_trade_no} 支付成功, payment_id={payment.id}')
+        except ValueError as e:
+            logger.error(f'[wechat_notify] 订单 {out_trade_no} 确认失败: {e}')
+            return JsonResponse({'code': 'FAIL', 'message': str(e)})
+    else:
+        logger.info(f'[wechat_notify] 订单 {out_trade_no} 已处理（{order.status}），忽略重复通知')
 
-    # 创建或更新支付记录
-    payment, created = Payment.objects.get_or_create(
-        order=order,
-        payment_method='wechat',
-        defaults={
-            'amount': order.final_amount,
-            'status': 'success',
-            'transaction_id': transaction_id,
-            'paid_at': timezone.now(),
-        },
-    )
-    if not created:
-        payment.status = 'success'
-        payment.transaction_id = transaction_id
-        payment.paid_at = timezone.now()
-        payment.save()
-
-    logger.info(f'[wechat_notify] 订单 {out_trade_no} 支付成功, payment_id={payment.id}')
     return JsonResponse({'code': 'SUCCESS', 'message': 'OK'})
 
 
@@ -95,19 +83,16 @@ def order_pay_confirm(request, order_id):
             'status': order.status,
         }, status=400)
 
-    # 更新订单状态
-    order.status = 'confirmed'
-    order.save(update_fields=['status', 'updated_at'])
-
-    # 创建支付记录
-    payment = Payment.objects.create(
-        order=order,
-        amount=order.final_amount,
-        payment_method='wechat',
-        status='success',
-        transaction_id=f'WX{order.order_number}',
-        paid_at=timezone.now(),
-    )
+    # 确认支付（状态机 + 库存销售出库）
+    from .services import pay_order
+    try:
+        payment = pay_order(
+            order, payment_method='wechat',
+            transaction_id=f'WX{order.order_number}',
+            operator=request.user,
+        )
+    except ValueError as e:
+        return Response({'message': str(e)}, status=400)
 
     logger.info(f'[pay_confirm] order={order.order_number}, payment_id={payment.id}')
     return Response({

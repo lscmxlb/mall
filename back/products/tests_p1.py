@@ -272,7 +272,7 @@ class StockMovementModelTest(TestCase):
 # ============================================================
 class PayRequestLogModelTest(TestCase):
     def test_pay_request_log_creation(self):
-        from orders.models import PayRequestLog, Order
+        from orders.models import Channel, PayRequestLog, Order
         from merchants.models import Merchant, MerchantCategory
         cat = MerchantCategory.objects.create(name='测试类目', slug='test')
         owner = _create_user('owner1')
@@ -281,12 +281,12 @@ class PayRequestLogModelTest(TestCase):
             category=cat, status='approved', owner=owner
         )
         user = _create_user()
+        channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
         order = Order.objects.create(
-            user=user, merchant=merchant,
+            user=user, merchant=merchant, channel=channel,
             order_number='ORD001', status='pending',
             total_amount='100.00', final_amount='100.00',
             payment_method='wechat',
-            shipping_address='深圳', billing_address='深圳'
         )
         log = PayRequestLog.objects.create(
             order=order, request_id='REQ001',
@@ -297,51 +297,41 @@ class PayRequestLogModelTest(TestCase):
 
 
 # ============================================================
-# 十四、订单详情/地址快照测试 (orders)
+# 十四、订单渠道扩展/快照测试 (orders)
 # ============================================================
 class OrderSnapshotModelTest(TestCase):
-    def test_order_detail_creation(self):
-        from orders.models import OrderDetail, Order
-        from merchants.models import Merchant, MerchantCategory
-        cat = MerchantCategory.objects.create(name='测试类目', slug='test2')
-        owner = _create_user('owner2')
-        merchant = Merchant.objects.create(
-            name='测试商户', slug='test-merchant2',
-            category=cat, status='approved', owner=owner
-        )
-        user = _create_user()
-        order = Order.objects.create(
-            user=user, merchant=merchant,
-            order_number='ORD002', status='pending',
+    def _make_order(self, number):
+        from orders.models import Channel, Order
+        user = _create_user(f'owner-{number}')
+        channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
+        return Order.objects.create(
+            user=user, channel=channel,
+            order_number=number, status='pending',
             total_amount='100.00', final_amount='100.00',
             payment_method='wechat',
-            shipping_address='深圳', billing_address='深圳'
         )
-        detail = OrderDetail.objects.create(
-            order=order, product_id=1, product_name='测试商品',
-            unit_price='50.00', quantity=2, subtotal='100.00'
-        )
-        self.assertEqual(detail.quantity, 2)
 
-    def test_order_address_creation(self):
-        from orders.models import OrderAddress, Order
-        from merchants.models import Merchant, MerchantCategory
-        cat = MerchantCategory.objects.create(name='测试类目', slug='test3')
-        owner = _create_user('owner3')
-        merchant = Merchant.objects.create(
-            name='测试商户', slug='test-merchant3',
-            category=cat, status='approved', owner=owner
-        )
-        user = _create_user()
-        order = Order.objects.create(
-            user=user, merchant=merchant,
-            order_number='ORD003', status='pending',
-            total_amount='100.00', final_amount='100.00',
-            payment_method='wechat',
-            shipping_address='深圳', billing_address='深圳'
-        )
-        addr = OrderAddress.objects.create(
-            order=order, name='张三', phone='13800000000',
+    def test_mall_order_receiver_creation(self):
+        from orders.models import MallOrder
+        order = self._make_order('ORD002')
+        addr = MallOrder.objects.create(
+            order=order, receiver_name='张三', receiver_phone='13800000000',
             province='广东', city='深圳', district='南山', detail='科技园路1号'
         )
         self.assertEqual(addr.province, '广东')
+        self.assertEqual(addr.full_address, '广东 深圳 南山 科技园路1号')
+
+    def test_order_item_with_sku_snapshot(self):
+        from orders.models import OrderItem
+        from products.models import Product
+        from products.services import ensure_default_sku
+        order = self._make_order('ORD003')
+        p = Product.objects.create(title='快照商品', slug='snap-product')
+        sku = ensure_default_sku(p, price='50.00')
+        item = OrderItem.objects.create(
+            order=order, product=p, sku=sku, sku_code=sku.code,
+            product_name=p.title, quantity=2,
+            unit_price='50.00', total_price='100.00'
+        )
+        self.assertEqual(item.quantity, 2)
+        self.assertEqual(item.sku_code, sku.code)

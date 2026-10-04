@@ -8,7 +8,7 @@ from rest_framework.authtoken.models import Token
 
 User = get_user_model()
 
-from orders.models import Order, OrderAftersale, OrderAftersaleStatusHistory, OrderStatusHistory
+from orders.models import Channel, Order, OrderAftersale, OrderAftersaleStatusHistory, OrderStatusHistory
 from merchants.models import Merchant, MerchantCategory
 
 
@@ -24,13 +24,12 @@ class AftersaleModelTest(TestCase):
         self.order = Order.objects.create(
             user=self.user,
             merchant=self.merchant,
+            channel=Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})[0],
             order_number='ORD-TEST-001',
             status='confirmed',
             total_amount=200,
             final_amount=200,
             payment_method='alipay',
-            shipping_address='测试地址',
-            billing_address='测试地址',
         )
 
     def test_create_aftersale(self):
@@ -67,9 +66,11 @@ class AftersaleAPITest(TestCase):
             name='测试商户', slug='test-merchant', owner=self.user, status='approved'
         )
         self.order = Order.objects.create(
-            user=self.user, merchant=self.merchant, order_number='ORD-TEST-002',
+            user=self.user, merchant=self.merchant,
+            channel=Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})[0],
+            order_number='ORD-TEST-002',
             status='confirmed', total_amount=300, final_amount=300,
-            payment_method='alipay', shipping_address='地址', billing_address='地址',
+            payment_method='alipay',
         )
 
     def _auth_user(self):
@@ -121,9 +122,11 @@ class AftersaleAPITest(TestCase):
             order=self.order, user=self.user, type='only_refund', amount=300, reason='test'
         )
         order2 = Order.objects.create(
-            user=user2, merchant=self.merchant, order_number='ORD-TEST-003',
+            user=user2, merchant=self.merchant,
+            channel=Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})[0],
+            order_number='ORD-TEST-003',
             status='confirmed', total_amount=100, final_amount=100,
-            payment_method='alipay', shipping_address='地址', billing_address='地址',
+            payment_method='alipay',
         )
         OrderAftersale.objects.create(
             order=order2, user=user2, type='only_refund', amount=100, reason='test'
@@ -236,9 +239,11 @@ class OrderStatusHistoryTest(TestCase):
             name='测试商户', slug='test-merchant', owner=self.user, status='approved'
         )
         self.order = Order.objects.create(
-            user=self.user, merchant=self.merchant, order_number='ORD-TEST-004',
+            user=self.user, merchant=self.merchant,
+            channel=Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})[0],
+            order_number='ORD-TEST-004',
             status='confirmed', total_amount=100, final_amount=100,
-            payment_method='alipay', shipping_address='地址', billing_address='地址',
+            payment_method='alipay',
         )
 
     def test_create_status_history(self):

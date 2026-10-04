@@ -1,12 +1,29 @@
 from django.db import models
 from django.conf import settings
-from django.contrib.contenttypes.models import ContentType
-from django.contrib.contenttypes.fields import GenericForeignKey
 from products.models import Product
+
+
+class Channel(models.Model):
+    """销售渠道注册表（D1/D17：订单核心带渠道来源，渠道专属字段放扩展表）"""
+    code = models.CharField(max_length=30, unique=True, verbose_name='渠道编码')
+    name = models.CharField(max_length=50, verbose_name='渠道名称')
+    is_active = models.BooleanField(default=True, verbose_name='是否启用')
+    sort_order = models.IntegerField(default=0, verbose_name='排序')
+    remark = models.CharField(max_length=255, blank=True, default='', verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        verbose_name = '销售渠道'
+        verbose_name_plural = '销售渠道'
+        ordering = ['sort_order', 'id']
+
+    def __str__(self):
+        return f'{self.name}({self.code})'
+
 
 class Order(models.Model):
     """
-    订单模型
+    订单核心（D17：渠道来源 + 渠道扩展表 + 状态机）
     """
     STATUS_CHOICES = [
         ('pending', '待处理'),
@@ -23,7 +40,13 @@ class Order(models.Model):
         ('subscription', '订阅订单'),
     ]
 
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name='用户')
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='orders', verbose_name='用户'
+    )
+    channel = models.ForeignKey(
+        Channel, on_delete=models.PROTECT, related_name='orders', verbose_name='销售渠道'
+    )
     merchant = models.ForeignKey(
         'merchants.Merchant', on_delete=models.CASCADE,
         related_name='orders', null=True, blank=True,
@@ -32,13 +55,10 @@ class Order(models.Model):
     order_number = models.CharField(max_length=50, unique=True, verbose_name='订单号')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
     order_type = models.CharField(max_length=20, choices=ORDER_TYPES, default='product', verbose_name='订单类型')
-    order_source = models.CharField(max_length=20, default='web', verbose_name='订单来源')
     total_amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='总金额')
     discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='折扣金额')
     final_amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='实付金额')
     payment_method = models.CharField(max_length=50, verbose_name='支付方式')
-    shipping_address = models.TextField(verbose_name='收货地址')
-    billing_address = models.TextField(verbose_name='账单地址')
     notes = models.TextField(blank=True, verbose_name='备注')
     merchant_remark = models.TextField(blank=True, default='', verbose_name='商家备注')
 
@@ -58,13 +78,41 @@ class Order(models.Model):
         verbose_name_plural = '订单'
         ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['merchant', 'status', '-created_at']),
+            models.Index(fields=['channel', 'status', '-created_at']),
             models.Index(fields=['user', '-created_at']),
+            models.Index(fields=['merchant', 'status', '-created_at']),
         ]
 
     def __str__(self):
         merchant_str = f' [{self.merchant.name}]' if self.merchant else ''
-        return f'Order #{self.order_number}{merchant_str} - {self.user.username}'
+        user_str = self.user.username if self.user else '未登录用户'
+        return f'Order #{self.order_number}{merchant_str} - {user_str}'
+
+
+class MallOrder(models.Model):
+    """商城渠道订单扩展（D17：渠道专属字段——收货信息快照）"""
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name='mall', verbose_name='订单')
+    receiver_name = models.CharField(max_length=100, blank=True, default='', verbose_name='收货人')
+    receiver_phone = models.CharField(max_length=20, blank=True, default='', verbose_name='联系电话')
+    province = models.CharField(max_length=50, blank=True, default='', verbose_name='省份')
+    city = models.CharField(max_length=50, blank=True, default='', verbose_name='城市')
+    district = models.CharField(max_length=50, blank=True, default='', verbose_name='区县')
+    detail = models.CharField(max_length=300, blank=True, default='', verbose_name='详细地址')
+    postal_code = models.CharField(max_length=10, blank=True, default='', verbose_name='邮编')
+    billing_address = models.TextField(blank=True, default='', verbose_name='账单地址')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        verbose_name = '商城订单扩展'
+        verbose_name_plural = '商城订单扩展'
+
+    @property
+    def full_address(self):
+        parts = [self.province, self.city, self.district, self.detail]
+        return ' '.join(p for p in parts if p)
+
+    def __str__(self):
+        return f'{self.order.order_number} - {self.receiver_name} {self.receiver_phone}'
 
 
 class Payment(models.Model):
@@ -128,20 +176,25 @@ class Refund(models.Model):
 
 class OrderItem(models.Model):
     """
-    订单项模型
+    订单项模型（D17：挂 SKU + 下单时快照）
     """
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items', verbose_name='订单')
     product = models.ForeignKey(Product, on_delete=models.PROTECT, verbose_name='产品')
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT, related_name='order_items', verbose_name='SKU'
+    )
     quantity = models.PositiveIntegerField(default=1, verbose_name='数量')
     unit_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='单价')
     total_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='总价')
-    sku = models.CharField(max_length=100, verbose_name='SKU')
-    product_name = models.CharField(max_length=200, verbose_name='产品名称')
-    
+    sku_code = models.CharField(max_length=100, verbose_name='SKU编码（快照）')
+    specs_snapshot = models.JSONField(default=dict, blank=True, verbose_name='规格信息快照')
+    product_name = models.CharField(max_length=200, verbose_name='产品名称（快照）')
+    product_image = models.CharField(max_length=500, blank=True, default='', verbose_name='商品图片快照')
+
     class Meta:
         verbose_name = '订单项'
         verbose_name_plural = '订单项'
-    
+
     def __str__(self):
         return f'{self.quantity}x {self.product_name}'
 
@@ -244,47 +297,6 @@ class OrderAftersaleStatusHistory(models.Model):
 
     def __str__(self):
         return f'售后#{self.aftersale.id}: {self.from_status} → {self.to_status}'
-
-
-class OrderDetail(models.Model):
-    """订单详情快照（下单时的商品快照）"""
-    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='detail_snapshots', verbose_name='订单')
-    product_id = models.PositiveIntegerField(verbose_name='商品ID')
-    product_name = models.CharField(max_length=200, verbose_name='商品名称')
-    product_image = models.CharField(max_length=500, blank=True, verbose_name='商品图片URL')
-    sku_info = models.JSONField(default=dict, blank=True, verbose_name='SKU信息快照')
-    unit_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='下单时单价')
-    quantity = models.PositiveIntegerField(verbose_name='购买数量')
-    subtotal = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='小计金额')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        verbose_name = '订单详情快照'
-        verbose_name_plural = '订单详情快照'
-        ordering = ['id']
-
-    def __str__(self):
-        return f'{self.order.order_number} - {self.product_name} x {self.quantity}'
-
-
-class OrderAddress(models.Model):
-    """订单收货地址快照"""
-    order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name='address_snapshot', verbose_name='订单')
-    name = models.CharField(max_length=100, verbose_name='收货人')
-    phone = models.CharField(max_length=20, verbose_name='联系电话')
-    province = models.CharField(max_length=50, verbose_name='省份')
-    city = models.CharField(max_length=50, verbose_name='城市')
-    district = models.CharField(max_length=50, verbose_name='区县')
-    detail = models.CharField(max_length=300, verbose_name='详细地址')
-    postal_code = models.CharField(max_length=10, blank=True, verbose_name='邮编')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        verbose_name = '订单地址快照'
-        verbose_name_plural = '订单地址快照'
-
-    def __str__(self):
-        return f'{self.order.order_number} - {self.name} {self.phone}'
 
 
 class OrderExpress(models.Model):
