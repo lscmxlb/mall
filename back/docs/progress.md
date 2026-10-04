@@ -28,8 +28,8 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 
 - 双库：`db.sqlite3`=租户平面（租户 #1）、`db_control.sqlite3`=控制平面；两条 migrate 都要执行（Django 会在各库记录全量迁移历史，实际建表由 `ControlPlaneRouter` 按平面分流）
 - 后端依赖：`back/requirements.txt`（已补全，pip install 后 `manage.py check` 通过）
-- 本地超级管理员：admin / admin123456（仅本地 db.sqlite3，不入库）
-- 平台超管：platform_admin / Platform@2026（仅本地 db_control.sqlite3，控制台入口 http://127.0.0.1:3300/platform/login；重建方式 `manage.py create_platform_admin`）
+- 本地超级管理员：admin（本地约定密码，不入库）
+- 平台超管：platform_admin（本地约定密码；`manage.py create_platform_admin` 重建；控制台入口 http://127.0.0.1:3300/platform/login）
 - 本地测试租户：demo（`db_tenant_demo.sqlite3`/demo.localhost）、acme（`db_tenant_acme.sqlite3`/acme.localhost）、globex（`db_tenant_globex.sqlite3`/globex.localhost，开通向导生成）
 - Redis 可选：不启动仅缓存降级，不影响运行
 - 前端 /api 请求代理到 127.0.0.1:8020（admin 另代理 /console 控制平面 API）
