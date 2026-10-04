@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'rest_framework',
     'rest_framework.authtoken',
+    'tenants',
     'users',
     'roles',
     'audit',
@@ -99,13 +100,23 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'django_project.wsgi.application'
 
-# Database
+# Database（双平面）
+#  default = 租户平面（当前租户库，后续由域名路由中间件按请求切换）
+#  control = 控制平面库（租户/域名/订阅/模块注册表，仅 tenants app 使用）
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    },
+    'control': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db_control.sqlite3',
+    },
 }
+CONTROL_DB_ALIAS = 'control'
+TENANT_DB_ALIAS = 'default'
+
+DATABASE_ROUTERS = ['django_project.db_routers.ControlPlaneRouter']
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
