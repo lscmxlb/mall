@@ -244,21 +244,27 @@ class ConfigModelTest(TestCase):
 
 
 # ============================================================
-# 十二、库存日志测试 (orders - GoodsInventoryLog)
+# 十二、库存流水测试 (warehouse - StockMovement)
 # ============================================================
-class InventoryLogModelTest(TestCase):
-    def test_inventory_log_creation(self):
-        from orders.models import GoodsInventoryLog
+class StockMovementModelTest(TestCase):
+    def test_stock_movement_via_service(self):
         from products.models import Product
+        from products.services import ensure_default_sku
+        from warehouse.models import StockMovement, Warehouse, WarehouseGoods
+        from warehouse.services import record_movement
         p = Product.objects.create(
             title='测试商品', slug='test-product'
         )
-        log = GoodsInventoryLog.objects.create(
-            product=p, change_type='purchase',
-            change_quantity=100, before_quantity=0, after_quantity=100,
-            reason='采购入库'
+        sku = ensure_default_sku(p, price='10.00')
+        wh = Warehouse.objects.create(
+            name='仓库', code='WH-T1', contact='A', phone='1',
+            province='广东', city='深圳', district='南山', address='A'
         )
-        self.assertEqual(log.change_quantity, 100)
+        mv = record_movement(sku=sku, warehouse=wh, biz_type='adjust', quantity=100, remark='采购入库')
+        self.assertEqual(mv.after_quantity, 100)
+        self.assertEqual(StockMovement.objects.filter(sku=sku).count(), 1)
+        wg = WarehouseGoods.objects.get(sku=sku, warehouse=wh)
+        self.assertEqual(wg.quantity, 100)
 
 
 # ============================================================

@@ -178,8 +178,8 @@ class OrderCreateSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         from django.db import transaction
         from core.services import next_number
-        from warehouse.models import Warehouse, WarehouseGoods
-        from orders.models import GoodsInventoryLog
+        from warehouse.models import Warehouse
+        from warehouse.services import record_movement
 
         items_data = validated_data.pop('items')
         coupon_user_id = validated_data.pop('coupon_user_id', None)
@@ -249,7 +249,7 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 **validated_data
             )
 
-            # 创建订单项 & 扣减默认仓库存（库存流水在 P1-3 接 StockMovement 后重构）
+            # 创建订单项 & 出库扣减（P1-3 起统一走库存流水写入口；锁定/出库语义 P1-4 订单重建时切换）
             warehouse = Warehouse.objects.filter(is_active=True).order_by('-is_default', 'id').first()
             for detail in item_details:
                 product = detail['product']
@@ -264,24 +264,13 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                     total_price=detail['total_price'],
                 )
                 if warehouse:
-                    wg, _ = WarehouseGoods.objects.get_or_create(
-                        warehouse=warehouse, product=product, sku=sku,
-                    )
-                    before = wg.quantity
-                    after = max(0, before - detail['quantity'])
-                    wg.quantity = after
-                    wg.save(update_fields=['quantity', 'updated_at'])
-
-                    GoodsInventoryLog.objects.create(
-                        product=product,
-                        sku=sku,
-                        warehouse=warehouse,
-                        change_type='sale',
-                        change_quantity=-detail['quantity'],
-                        before_quantity=before,
-                        after_quantity=after,
-                        reason=f'订单 {order_number}',
-                        order=order,
+                    record_movement(
+                        sku=sku, warehouse=warehouse, biz_type='sale_out',
+                        quantity=-detail['quantity'],
+                        biz_ref=order_number,
+                        unit_cost=sku.cost,
+                        operator=user,
+                        remark=f'订单 {order_number}',
                     )
 
         # 更新商户订单数

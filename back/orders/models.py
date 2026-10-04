@@ -348,52 +348,6 @@ class OrderTraceSource(models.Model):
         return f'{self.order.order_number} - {self.get_source_type_display()}'
 
 
-class GoodsInventoryLog(models.Model):
-    """商品库存变动日志"""
-    CHANGE_TYPE_CHOICES = [
-        ('purchase', '采购入库'),
-        ('sale', '销售出库'),
-        ('return', '退货入库'),
-        ('adjust', '手动调整'),
-        ('aftersale', '售后调整'),
-        ('lock', '订单锁定'),
-        ('unlock', '订单解锁'),
-    ]
-
-    product = models.ForeignKey(
-        'products.Product', on_delete=models.CASCADE, related_name='inventory_logs',
-        verbose_name='商品'
-    )
-    sku = models.ForeignKey(
-        'products.Sku', on_delete=models.CASCADE, null=True, blank=True,
-        related_name='inventory_logs', verbose_name='SKU'
-    )
-    warehouse = models.ForeignKey(
-        'warehouse.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
-        related_name='inventory_logs', verbose_name='仓库'
-    )
-    change_type = models.CharField(max_length=20, choices=CHANGE_TYPE_CHOICES, verbose_name='变动类型')
-    change_quantity = models.IntegerField(verbose_name='变动数量（正=增加，负=减少）')
-    before_quantity = models.PositiveIntegerField(verbose_name='变动前库存')
-    after_quantity = models.PositiveIntegerField(verbose_name='变动后库存')
-    order = models.ForeignKey(Order, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='关联订单')
-    reason = models.TextField(blank=True, verbose_name='备注原因')
-    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, verbose_name='操作人')
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name='变动时间')
-
-    class Meta:
-        verbose_name = '库存日志'
-        verbose_name_plural = '库存日志'
-        ordering = ['-created_at']
-        indexes = [
-            models.Index(fields=['product', '-created_at']),
-            models.Index(fields=['product', 'change_type']),
-        ]
-
-    def __str__(self):
-        return f'{self.product.title} {self.get_change_type_display()} {self.change_quantity:+d}'
-
-
 class PayRequestLog(models.Model):
     """支付请求日志（第三方支付接口请求记录）"""
     STATUS_CHOICES = [

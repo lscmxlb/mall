@@ -9,4 +9,7 @@ urlpatterns = [
     # Warehouse goods (admin only)
     path('goods/', views.warehouse_goods_list, name='warehouse_goods_list'),
     path('goods/<int:pk>/update/', views.warehouse_goods_update, name='warehouse_goods_update'),
+    path('goods/adjust/', views.warehouse_goods_adjust, name='warehouse_goods_adjust'),
+    # Stock movements (admin only)
+    path('movements/', views.stock_movement_list, name='stock_movement_list'),
 ]

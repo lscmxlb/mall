@@ -2,7 +2,7 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.authentication import TokenAuthentication, SessionAuthentication
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from rest_framework.response import Response
-from .models import OrderDetail, OrderAddress, GoodsInventoryLog, PayRequestLog
+from .models import OrderDetail, OrderAddress, PayRequestLog
 
 
 # === Order Detail Snapshot ===
@@ -56,20 +56,21 @@ def order_address_detail(request, order_id):
     })
 
 
-# === Inventory Log ===
+# === Inventory Log（P1-3 起数据源切换为 warehouse.StockMovement 流水账） ===
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAdminUser])
 def inventory_log_list(request):
-    """库存日志列表"""
-    qs = GoodsInventoryLog.objects.select_related('product', 'sku', 'warehouse')
+    """库存流水列表（兼容旧路由，数据源 StockMovement）"""
+    from warehouse.models import StockMovement
+    qs = StockMovement.objects.select_related('sku', 'sku__product', 'warehouse')
     product_id = request.GET.get('product_id')
-    change_type = request.GET.get('change_type')
+    biz_type = request.GET.get('biz_type') or request.GET.get('change_type')
     if product_id:
-        qs = qs.filter(product_id=product_id)
-    if change_type:
-        qs = qs.filter(change_type=change_type)
+        qs = qs.filter(sku__product_id=product_id)
+    if biz_type:
+        qs = qs.filter(biz_type=biz_type)
 
     page = int(request.GET.get('page', 1))
     page_size = int(request.GET.get('page_size', 20))
@@ -78,19 +79,24 @@ def inventory_log_list(request):
 
     total = qs.count()
     data = []
-    for log in qs.order_by('-created_at')[start:end]:
+    for mv in qs[start:end]:
         data.append({
-            'id': log.id,
-            'product_name': log.product.title,
-            'sku_display': str(log.sku) if log.sku else '',
-            'warehouse_name': log.warehouse.name if log.warehouse else '',
-            'change_type': log.change_type,
-            'change_type_display': log.get_change_type_display(),
-            'change_quantity': log.change_quantity,
-            'before_quantity': log.before_quantity,
-            'after_quantity': log.after_quantity,
-            'reason': log.reason,
-            'created_at': log.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+            'id': mv.id,
+            'product_name': mv.sku.product.title,
+            'sku_display': str(mv.sku),
+            'sku_code': mv.sku.code,
+            'warehouse_name': mv.warehouse.name,
+            'biz_type': mv.biz_type,
+            'biz_type_display': mv.get_biz_type_display(),
+            'quantity': mv.quantity,
+            'locked_quantity': mv.locked_quantity,
+            'before_quantity': mv.before_quantity,
+            'after_quantity': mv.after_quantity,
+            'before_locked': mv.before_locked,
+            'after_locked': mv.after_locked,
+            'biz_ref': mv.biz_ref,
+            'remark': mv.remark,
+            'created_at': mv.created_at.strftime('%Y-%m-%d %H:%M:%S'),
         })
     return Response({'count': total, 'page': page, 'page_size': page_size, 'results': data})
 

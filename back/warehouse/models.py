@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -40,7 +41,7 @@ class Warehouse(models.Model):
 
 
 class WarehouseGoods(models.Model):
-    """仓库商品库存"""
+    """仓库商品库存（缓存层）：数量/锁定仅允许经 warehouse.services 流水写入口变更，禁直改。"""
     warehouse = models.ForeignKey(
         Warehouse, on_delete=models.CASCADE, related_name='goods',
         verbose_name='仓库'
@@ -69,3 +70,56 @@ class WarehouseGoods(models.Model):
 
     def __str__(self):
         return f'{self.warehouse.name} - {self.product.title} x {self.quantity}'
+
+
+class StockMovement(models.Model):
+    """库存流水账（单一事实源）：数量/锁定变动全部落流水，WarehouseGoods 为其汇总缓存。"""
+    BIZ_TYPE_CHOICES = [
+        ('opening', '期初建账'),
+        ('purchase_in', '采购入库'),
+        ('sale_lock', '销售锁定'),
+        ('sale_unlock', '取消释放'),
+        ('sale_out', '销售出库'),
+        ('refund_in', '退货入库'),
+        ('adjust', '手动调整'),
+        ('transfer_in', '调拨入'),
+        ('transfer_out', '调拨出'),
+    ]
+
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.CASCADE,
+        related_name='stock_movements', verbose_name='SKU'
+    )
+    warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.CASCADE,
+        related_name='stock_movements', verbose_name='仓库'
+    )
+    biz_type = models.CharField(max_length=20, choices=BIZ_TYPE_CHOICES, verbose_name='业务类型')
+    quantity = models.IntegerField(default=0, verbose_name='数量变动（+入/−出）')
+    locked_quantity = models.IntegerField(default=0, verbose_name='锁定变动（+锁/−放）')
+    before_quantity = models.IntegerField(default=0, verbose_name='变动前数量')
+    after_quantity = models.IntegerField(default=0, verbose_name='变动后数量')
+    before_locked = models.IntegerField(default=0, verbose_name='变动前锁定')
+    after_locked = models.IntegerField(default=0, verbose_name='变动后锁定')
+    biz_ref = models.CharField(max_length=100, blank=True, verbose_name='来源单据号')
+    unit_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True, verbose_name='单位成本'
+    )
+    operator = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        verbose_name='操作人'
+    )
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='发生时间')
+
+    class Meta:
+        verbose_name = '库存流水'
+        verbose_name_plural = '库存流水'
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['sku', '-created_at']),
+            models.Index(fields=['biz_type', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f'{self.sku} {self.get_biz_type_display()} 数量{self.quantity:+d} 锁定{self.locked_quantity:+d}'
