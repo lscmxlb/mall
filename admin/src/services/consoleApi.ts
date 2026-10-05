@@ -82,6 +82,78 @@ export interface SubscriptionInfo {
   status_label: string;
 }
 
+export interface PluginSchemaField {
+  key: string;
+  label: string;
+  secret?: boolean;
+  required?: boolean;
+}
+
+export interface PluginInfo {
+  id: number;
+  code: string;
+  name: string;
+  category: string;
+  category_label: string;
+  description: string;
+  credential_modes: string[];
+  sort: number;
+  is_active: boolean;
+  adapter_registered: boolean;
+  tenant_stats?: {
+    applied: number;
+    approved: number;
+    enabled: number;
+    disabled: number;
+    rejected: number;
+    total: number;
+  };
+}
+
+export interface PluginDetailPayload {
+  plugin: PluginInfo & {
+    config_schema: { fields?: PluginSchemaField[] };
+    platform_config_schema: { fields?: PluginSchemaField[] };
+    secret_keys: string[];
+    platform_secret_keys: string[];
+  };
+  platform_config: Record<string, string>;
+  platform_config_ready: boolean;
+  tenants: {
+    tenant_code: string;
+    tenant_name: string;
+    status: string;
+    status_label: string;
+    credential_mode: string;
+    config_ready: boolean;
+    updated_at: string;
+  }[];
+}
+
+export interface TenantPluginInfo {
+  id: number;
+  code: string;
+  name: string;
+  category: string;
+  category_label: string;
+  description: string;
+  credential_modes: string[];
+  sort: number;
+  is_active: boolean;
+  adapter_registered: boolean;
+  status: string;
+  status_label: string;
+  credential_mode: string;
+  config: Record<string, string>;
+  config_ready: boolean;
+  missing_config_keys: string[];
+  apply_note: string;
+  review_note: string;
+  applied_at: string;
+  approved_at: string;
+  updated_at: string;
+}
+
 interface RequestOptions {
   method?: string;
   body?: unknown;
@@ -254,4 +326,35 @@ export const consoleApi = {
       end_date: string;
       amount: string;
     }>('/subscriptions/create/', { method: 'POST', body: payload }),
+
+  servicePlugins: () => request<{ results: PluginInfo[]; count: number }>('/service-plugins/'),
+
+  servicePluginDetail: (code: string) => request<PluginDetailPayload>(`/service-plugins/${code}/`),
+
+  setPluginPlatformConfig: (code: string, payload: { config: Record<string, string>; clear_secrets?: string[] }) =>
+    request<{ plugin: string; platform_config: Record<string, string>; platform_config_ready: boolean }>(
+      `/service-plugins/${code}/platform-config/`,
+      { method: 'POST', body: payload },
+    ),
+
+  tenantServicePlugins: (code: string) =>
+    request<{ tenant: { code: string; name: string }; results: TenantPluginInfo[] }>(
+      `/tenants/${code}/service-plugins/`,
+    ),
+
+  tenantPluginAction: (
+    code: string,
+    payload: { plugin: string; action: string; credential_mode?: string; note?: string },
+  ) => request<TenantPluginInfo>(`/tenants/${code}/service-plugins/action/`, { method: 'POST', body: payload }),
+
+  setTenantPluginConfig: (
+    code: string,
+    payload: { plugin: string; config: Record<string, string>; clear_secrets?: string[] },
+  ) =>
+    request<{
+      plugin: string;
+      config: Record<string, string>;
+      config_ready: boolean;
+      missing_config_keys: string[];
+    }>(`/tenants/${code}/service-plugins/config/`, { method: 'POST', body: payload }),
 };

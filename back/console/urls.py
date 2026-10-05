@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 
 from . import views
 
@@ -20,4 +20,6 @@ urlpatterns = [
     path('domains/<int:pk>/', views.domain_delete, name='console_domain_delete'),
     path('subscriptions/', views.subscription_list, name='console_subscription_list'),
     path('subscriptions/create/', views.subscription_create, name='console_subscription_create'),
+    # 插件层控制台（D25）
+    path('', include('service_plugins.urls_console')),
 ]

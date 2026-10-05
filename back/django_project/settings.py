@@ -86,6 +86,8 @@ INSTALLED_APPS = [
     'purchase',
     # Phase 3 apps
     'production',
+    # 插件层（控制平面，D25）
+    'service_plugins',
 ]
 
 MIDDLEWARE = [

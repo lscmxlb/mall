@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Avatar, Button, Dropdown, Layout, Menu, message } from 'antd';
 import type { MenuProps } from 'antd';
 import {
+  ApiOutlined,
   AppstoreOutlined,
   CalendarOutlined,
   DashboardOutlined,
@@ -26,6 +27,7 @@ const ICONS: Record<string, React.ReactNode> = {
   GlobalOutlined: <GlobalOutlined />,
   AppstoreOutlined: <AppstoreOutlined />,
   CalendarOutlined: <CalendarOutlined />,
+  ApiOutlined: <ApiOutlined />,
 };
 
 const readCachedTree = (): ConsoleMenuNode[] => {

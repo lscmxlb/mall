@@ -359,3 +359,111 @@ def test_p3_cost_calc_unit_cost():
     assert costing.calc_unit_cost(Decimal('100'), 0) is None
     assert costing.calc_unit_cost(None, 5) is None
     assert costing.calc_unit_cost(Decimal('100'), -1) is None
+
+
+def test_plg_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/console/api/service-plugins/': 'console_service_plugin_list',
+        '/console/api/service-plugins/wechat_pay/': 'console_service_plugin_detail',
+        '/console/api/service-plugins/wechat_pay/platform-config/': 'console_service_plugin_platform_config',
+        '/console/api/tenants/demo/service-plugins/': 'console_tenant_service_plugins',
+        '/console/api/tenants/demo/service-plugins/action/': 'console_tenant_service_plugin_action',
+        '/console/api/tenants/demo/service-plugins/config/': 'console_tenant_service_plugin_config',
+        '/api/service-plugins/callback/wechat_pay/': 'service_plugin_callback',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_plg_domain_contracts():
+    from tenants.modules import module_for_path
+
+    from service_plugins import services
+    from service_plugins.models import CredentialMode, ServicePlugin, TenantPlugin
+    from service_plugins.protocol import PluginAdapter, ServicePluginError, debug_fallback_enabled, get_adapter
+
+    assert set(CredentialMode.values) == {'platform_provider', 'tenant_own'}
+    assert set(TenantPlugin.Status.values) == {'applied', 'approved', 'enabled', 'disabled', 'rejected'}
+    plugin_fields = {f.name for f in ServicePlugin._meta.get_fields()}
+    assert {'code', 'name', 'category', 'credential_modes', 'config_schema',
+            'platform_config_schema', 'platform_config', 'sort', 'is_active'} <= plugin_fields
+    tp_fields = {f.name for f in TenantPlugin._meta.get_fields()}
+    assert {'tenant', 'plugin', 'status', 'credential_mode', 'config',
+            'apply_note', 'review_note', 'applied_at', 'approved_at'} <= tp_fields
+    assert [c.name for c in TenantPlugin._meta.constraints] == ['uniq_tenant_plugin']
+
+    # 插件层为平台基础能力：路径不参与租户模块开关
+    assert module_for_path('/api/service-plugins/callback/wechat_pay/') is None
+
+    # PLG-1 尚无适配器：未注册返回 None；DEBUG/TESTING 允许调试回退
+    assert get_adapter('wechat_pay') is None
+    assert debug_fallback_enabled() is True
+    assert issubclass(ServicePluginError, Exception)
+    for method in ('invoke', 'callback', 'reconcile'):
+        assert callable(getattr(PluginAdapter, method))
+
+    for fn in (services.apply_plugin, services.approve_plugin, services.reject_plugin,
+               services.set_activation_enabled, services.set_tenant_config, services.set_platform_config,
+               services.tenant_config, services.platform_config, services.mask_tenant_config,
+               services.mask_platform_config, services.config_ready, services.missing_config_keys,
+               services.invoke_plugin, services.dispatch_callback):
+        assert callable(fn)
+
+
+def test_plg_router_control_plane():
+    from django_project.db_routers import ControlPlaneRouter
+
+    from service_plugins.models import ServicePlugin, TenantPlugin
+
+    router = ControlPlaneRouter()
+    assert router.db_for_read(ServicePlugin) == 'control'
+    assert router.db_for_write(TenantPlugin) == 'control'
+    assert router.allow_migrate('control', 'service_plugins') is True
+    assert router.allow_migrate('default', 'service_plugins') is False
+
+
+def test_plg_config_mask_and_ready():
+    from tenants.security import encrypt_secret
+
+    from service_plugins import services
+    from service_plugins.models import ServicePlugin, TenantPlugin
+
+    plugin = ServicePlugin(
+        code='demo', name='Demo', credential_modes=['platform_provider', 'tenant_own'],
+        config_schema={'fields': [
+            {'key': 'mch', 'label': '商户号', 'required': True},
+            {'key': 'secret', 'label': '密钥', 'secret': True, 'required': True},
+        ]},
+        platform_config_schema={'fields': [
+            {'key': 'pk', 'label': '平台密钥', 'secret': True, 'required': True},
+        ]},
+    )
+    assert plugin.secret_keys == ['secret']
+    assert plugin.required_keys == ['mch', 'secret']
+    assert plugin.platform_secret_keys == ['pk']
+
+    tp = TenantPlugin(
+        plugin=plugin, status=TenantPlugin.Status.APPROVED,
+        credential_mode='platform_provider',
+        config={'mch': '123', 'secret': encrypt_secret('top-secret')},
+    )
+    assert services.mask_tenant_config(tp) == {'mch': '123', 'secret': '******'}
+    assert services.tenant_config(tp)['secret'] == 'top-secret'
+    assert services.config_ready(tp) is False
+    assert services.missing_config_keys(tp) == ['platform:pk']
+
+    plugin.platform_config = {'pk': encrypt_secret('platform-key')}
+    assert services.platform_config(plugin)['pk'] == 'platform-key'
+    assert services.config_ready(tp) is True
+    assert services.missing_config_keys(tp) == []
+
+    tp.credential_mode = 'tenant_own'
+    assert services.config_ready(tp) is True
+
+    # 密文提交 ****** 保持原值；空串清空
+    kept = services._write_config(plugin, dict(tp.config), {'secret': '******'}, None)
+    assert kept['secret'] == tp.config['secret']
+    cleared = services._write_config(plugin, dict(tp.config), {'secret': ''}, None)
+    assert cleared['secret'] == ''

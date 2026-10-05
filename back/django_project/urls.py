@@ -37,6 +37,7 @@ def index(request):
             "appnav": "/api/appnav/",
             "storage": "/api/storage/",
             "finance": "/api/finance/",
+            "service-plugins": "/api/service-plugins/",
         }
     })
 
@@ -100,6 +101,8 @@ urlpatterns = [
     path('api/purchase/', include('purchase.urls')),
     # Phase 3 URLs
     path('api/production/', include('production.urls')),
+    # 插件层（D25）：外部回调等租户平面入口
+    path('api/service-plugins/', include('service_plugins.urls')),
     # Platform console (control plane)
     path('console/api/', include('console.urls')),
 ]

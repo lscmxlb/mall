@@ -1,7 +1,7 @@
 from django.conf import settings
 
 # 仅控制平面（control 库）
-CONTROL_APP_LABELS = frozenset({'tenants', 'console'})
+CONTROL_APP_LABELS = frozenset({'tenants', 'console', 'service_plugins'})
 
 # 双平面同构 app：两库都建表（D14 平台平面复用 roles 六表；auth/contenttypes/authtoken 为平台账号与 Token 支撑）
 SHARED_APP_LABELS = frozenset({'roles', 'auth', 'contenttypes', 'authtoken'})

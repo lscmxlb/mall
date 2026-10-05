@@ -122,6 +122,7 @@ import PlatformDashboard from '../platform/PlatformDashboard';
 import PlatformTenants from '../platform/PlatformTenants';
 import PlatformDomains from '../platform/PlatformDomains';
 import PlatformModules from '../platform/PlatformModules';
+import PlatformPlugins from '../platform/PlatformPlugins';
 import PlatformSubscriptions from '../platform/PlatformSubscriptions';
 import PrivateConsoleRoute from '../platform/PrivateConsoleRoute';
 
@@ -249,6 +250,7 @@ const router = createBrowserRouter([
       { path: 'tenants', element: <PlatformTenants /> },
       { path: 'domains', element: <PlatformDomains /> },
       { path: 'modules', element: <PlatformModules /> },
+      { path: 'plugins', element: <PlatformPlugins /> },
       { path: 'subscriptions', element: <PlatformSubscriptions /> },
     ],
   },
