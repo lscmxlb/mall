@@ -20,14 +20,22 @@ SMS_CODE_TTL = 300  # 5 分钟
 SMS_CODE_INTERVAL = 60
 
 
-def _send_sms_code(phone: str, code: str) -> bool:
+def _send_sms_code(phone: str, code: str, tenant=None) -> bool:
     """
     发送短信验证码
-    优先使用阿里云短信服务，如果短信配置缺失则降级为开发模式（打印到控制台）
+    优先走租户插件通道（service_plugins 阿里云短信，PLG-3），其次旧阿里云通道（Config 表配置），
+    均不可用时降级为开发模式（打印到控制台）。
+    插件已启用但发送失败时抛 ServicePluginError（不静默回退，避免双发）。
     """
     from django.conf import settings
 
-    # 尝试使用阿里云短信服务
+    # 插件通道：租户已启用 aliyun_sms 时优先
+    from notifications.sms_gateway import send_verify_code
+    if send_verify_code(tenant, phone, code) is not None:
+        logger.info(f'短信验证码经插件通道发送: {phone}')
+        return True
+
+    # 尝试使用阿里云短信服务（旧通道）
     use_aliyun = getattr(settings, 'SMS_USE_ALIYUN', True)
     if use_aliyun:
         try:
@@ -91,7 +99,15 @@ def send_sms_code(request):
     cache.set(f'sms_interval_{phone}', '1', SMS_CODE_INTERVAL)
 
     # 发送验证码
-    _send_sms_code(phone, code)
+    from service_plugins.protocol import ServicePluginError
+
+    try:
+        _send_sms_code(phone, code, tenant=getattr(request, 'tenant', None))
+    except ServicePluginError as exc:
+        # 发送失败：释放验证码与间隔锁允许立即重试（失败原因已由网关留痕 SMSLog）
+        cache.delete(f'sms_code_{phone}')
+        cache.delete(f'sms_interval_{phone}')
+        return JsonResponse({'message': str(exc)}, status=400)
 
     # 开发模式返回验证码
     from django.conf import settings

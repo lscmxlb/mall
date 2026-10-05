@@ -398,10 +398,12 @@ def test_plg_domain_contracts():
     # 插件层为平台基础能力：路径不参与租户模块开关
     assert module_for_path('/api/service-plugins/callback/wechat_pay/') is None
 
-    # PLG-2 起 wechat_pay 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
-    adapter = get_adapter('wechat_pay')
-    assert adapter is not None and adapter.code == 'wechat_pay'
-    assert get_adapter('aliyun_sms') is None
+    # PLG-2/PLG-3 起 wechat_pay/aliyun_sms 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
+    wp_adapter = get_adapter('wechat_pay')
+    assert wp_adapter is not None and wp_adapter.code == 'wechat_pay'
+    sms_adapter = get_adapter('aliyun_sms')
+    assert sms_adapter is not None and sms_adapter.code == 'aliyun_sms'
+    assert get_adapter('aliyun_oss') is None
     assert debug_fallback_enabled() is True
     assert issubclass(ServicePluginError, Exception)
     for method in ('invoke', 'callback', 'reconcile'):
@@ -518,3 +520,66 @@ def test_plg_config_mask_and_ready():
     assert kept['secret'] == tp.config['secret']
     cleared = services._write_config(plugin, dict(tp.config), {'secret': ''}, None)
     assert cleared['secret'] == ''
+
+
+def test_plg3_aliyun_sms_contracts():
+    from types import SimpleNamespace
+
+    from notifications import sms_gateway
+    from service_plugins import aliyunsms, services
+    from service_plugins.adapters import aliyun_sms as adapter_module
+    from service_plugins.models import CredentialMode
+    from service_plugins.protocol import ServicePluginError, get_adapter
+
+    adapter = get_adapter('aliyun_sms')
+    assert adapter is not None and adapter.code == 'aliyun_sms'
+    assert adapter_module.MOCK_MSG_PREFIX == 'mock_sms_'
+    for fn in (sms_gateway.plugin_enabled, sms_gateway.send_sms, sms_gateway.send_verify_code,
+               aliyunsms.send_sms):
+        assert callable(fn)
+
+    # 调试 mock：确定性 message_ids，不发真实网络请求；模板/签名回退租户配置
+    tp = SimpleNamespace(credential_mode=CredentialMode.PLATFORM_PROVIDER)
+    sent = adapter.invoke(tp, 'send', {
+        'phones': '13100130001', 'template_code': '', 'params': {'code': '123456'},
+    }, {'sign_name': '调试签名', 'template_code': 'SMS_MOCK_TPL'})
+    assert sent['debug'] is True
+    assert sent['message_ids'] == ['mock_sms_13100130001']
+
+    batch = adapter.invoke(tp, 'send', {
+        'phones': ['13100130001', '13100130002'], 'sign_name': '调试签名',
+        'template_code': 'SMS_MOCK_TPL', 'params': {'code': '123456'},
+    }, {})
+    assert batch['message_ids'] == ['mock_sms_13100130001', 'mock_sms_13100130002']
+
+    for bad_payload in (
+        {'phones': '', 'sign_name': 'x', 'template_code': 'y'},
+        {'phones': '13100130001', 'sign_name': '', 'template_code': 'y'},
+        {'phones': '13100130001', 'sign_name': 'x', 'template_code': ''},
+    ):
+        try:
+            adapter.invoke(tp, 'send', bad_payload, {})
+        except ServicePluginError:
+            pass
+        else:
+            raise AssertionError('缺参应抛 ServicePluginError')
+    try:
+        adapter.invoke(tp, 'unknown_action', {}, {})
+    except ServicePluginError:
+        pass
+    else:
+        raise AssertionError('未知动作应抛 ServicePluginError')
+
+    # 模式感知必填：modes 字段仅对匹配的凭证模式生效
+    fake_plugin = SimpleNamespace(tenant_schema_fields=[
+        {'key': 'sign_name', 'required': True},
+        {'key': 'template_code', 'required': True},
+        {'key': 'access_key_id', 'required': True, 'modes': ['tenant_own']},
+        {'key': 'access_key_secret', 'required': True, 'modes': ['tenant_own']},
+    ])
+    own = SimpleNamespace(credential_mode=CredentialMode.TENANT_OWN, plugin=fake_plugin)
+    platform = SimpleNamespace(credential_mode=CredentialMode.PLATFORM_PROVIDER, plugin=fake_plugin)
+    assert services._required_tenant_keys(own) == [
+        'sign_name', 'template_code', 'access_key_id', 'access_key_secret',
+    ]
+    assert services._required_tenant_keys(platform) == ['sign_name', 'template_code']

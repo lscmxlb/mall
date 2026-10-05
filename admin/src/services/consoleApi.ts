@@ -87,6 +87,7 @@ export interface PluginSchemaField {
   label: string;
   secret?: boolean;
   required?: boolean;
+  modes?: string[];
 }
 
 export interface PluginInfo {

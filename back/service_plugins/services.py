@@ -104,10 +104,23 @@ def set_platform_config(plugin, data, clear_secrets=None):
     plugin.save(update_fields=['platform_config', 'updated_at'])
 
 
+def _required_tenant_keys(tenant_plugin):
+    """模式感知的租户侧必填键：字段可声明 modes 列表，仅对匹配当前凭证模式的字段生效。"""
+    mode = tenant_plugin.credential_mode
+    keys = []
+    for field in tenant_plugin.plugin.tenant_schema_fields:
+        modes = field.get('modes')
+        if modes and mode not in modes:
+            continue
+        if field.get('required', True):
+            keys.append(field['key'])
+    return keys
+
+
 def missing_config_keys(tenant_plugin):
     """未就绪配置项清单（tenant: 前缀租户侧 / platform: 前缀平台侧）。"""
     plugin = tenant_plugin.plugin
-    missing = [f'tenant:{key}' for key in plugin.required_keys if not (tenant_plugin.config or {}).get(key)]
+    missing = [f'tenant:{key}' for key in _required_tenant_keys(tenant_plugin) if not (tenant_plugin.config or {}).get(key)]
     if tenant_plugin.credential_mode == CredentialMode.PLATFORM_PROVIDER:
         missing += [f'platform:{key}' for key in plugin.platform_required_keys if not (plugin.platform_config or {}).get(key)]
     return missing

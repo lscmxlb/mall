@@ -41,6 +41,9 @@ const STATUS_COLORS: Record<string, string> = {
 
 const schemaFields = (schema?: { fields?: PluginSchemaField[] }): PluginSchemaField[] => schema?.fields || [];
 
+const fieldsForMode = (fields: PluginSchemaField[], mode: string): PluginSchemaField[] =>
+  fields.filter((field) => !field.modes || field.modes.includes(mode));
+
 const buildConfig = (
   fields: PluginSchemaField[],
   values: Record<string, unknown>,
@@ -140,7 +143,7 @@ const PlatformPlugins: React.FC = () => {
       return;
     }
     const init: Record<string, string> = {};
-    tenantSchema.forEach((field) => {
+    fieldsForMode(tenantSchema, tenantEntry.credential_mode).forEach((field) => {
       init[field.key] = field.secret ? '' : tenantEntry.config[field.key] || '';
     });
     tenantForm.setFieldsValue(init);
@@ -207,7 +210,7 @@ const PlatformPlugins: React.FC = () => {
   const saveTenantConfig = async () => {
     if (!tenantPlugin || !tenantEntry) return;
     const values = await tenantForm.validateFields();
-    const config = buildConfig(tenantSchema, values, tenantClear);
+    const config = buildConfig(visibleTenantFields, values, tenantClear);
     try {
       await consoleApi.setTenantPluginConfig(tenantCode, {
         plugin: tenantPlugin.code,
@@ -300,6 +303,7 @@ const PlatformPlugins: React.FC = () => {
   ];
 
   const platformFields = schemaFields(platformDetail?.plugin.platform_config_schema);
+  const visibleTenantFields = tenantEntry ? fieldsForMode(tenantSchema, tenantEntry.credential_mode) : [];
 
   const renderStatusActions = () => {
     if (!tenantEntry) return null;
@@ -466,11 +470,11 @@ const PlatformPlugins: React.FC = () => {
             message={`缺少配置：${tenantEntry.missing_config_keys.join('、')}`}
           />
         )}
-        {tenantEntry && tenantEntry.status !== 'none' && tenantSchema.length > 0 && (
+        {tenantEntry && tenantEntry.status !== 'none' && visibleTenantFields.length > 0 && (
           <>
             <Divider plain>租户配置</Divider>
             <Form form={tenantForm} layout="vertical">
-              {tenantSchema.map((field) => (
+              {visibleTenantFields.map((field) => (
                 <Form.Item
                   key={field.key}
                   name={field.key}
