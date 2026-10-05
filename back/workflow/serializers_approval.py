@@ -32,9 +32,9 @@ def validate_condition_dict(value):
             f'不支持的条件键：{"、".join(sorted(unknown))}（支持：{supported}）'
         )
     for key, val in value.items():
-        if key == 'partner_id':
+        if key in ('partner_id', 'sku_id'):
             if isinstance(val, bool) or not isinstance(val, int):
-                raise serializers.ValidationError('partner_id 必须是整数')
+                raise serializers.ValidationError(f'{key} 必须是整数')
         elif isinstance(val, bool) or not isinstance(val, (int, float)):
             raise serializers.ValidationError(f'{key} 必须是数字')
     return value

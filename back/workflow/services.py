@@ -20,13 +20,26 @@ from .models import (
 
 CONDITION_KEYS = frozenset({
     'amount_gte', 'amount_gt', 'amount_lte', 'amount_lt', 'partner_id',
+    'quantity_gte', 'quantity_gt', 'quantity_lte', 'quantity_lt', 'sku_id',
 })
+
+_ID_KEYS = {
+    'partner_id': 'partner_id',
+    'sku_id': 'sku_id',
+}
 
 _AMOUNT_COMPARATORS = {
     'amount_gte': lambda a, b: a >= b,
     'amount_gt': lambda a, b: a > b,
     'amount_lte': lambda a, b: a <= b,
     'amount_lt': lambda a, b: a < b,
+}
+
+_QUANTITY_COMPARATORS = {
+    'quantity_gte': lambda a, b: a >= b,
+    'quantity_gt': lambda a, b: a > b,
+    'quantity_lte': lambda a, b: a <= b,
+    'quantity_lt': lambda a, b: a < b,
 }
 
 _HANDLERS = {}
@@ -51,8 +64,8 @@ def match_condition(condition, ctx):
     if not isinstance(condition, dict):
         return False
     for key, expected in condition.items():
-        if key == 'partner_id':
-            if ctx.get('partner_id') != expected:
+        if key in _ID_KEYS:
+            if ctx.get(_ID_KEYS[key]) != expected:
                 return False
         elif key in _AMOUNT_COMPARATORS:
             amount = _as_decimal(ctx.get('amount'))
@@ -60,6 +73,13 @@ def match_condition(condition, ctx):
             if amount is None or expected_num is None:
                 return False
             if not _AMOUNT_COMPARATORS[key](amount, expected_num):
+                return False
+        elif key in _QUANTITY_COMPARATORS:
+            quantity = _as_decimal(ctx.get('quantity'))
+            expected_num = _as_decimal(expected)
+            if quantity is None or expected_num is None:
+                return False
+            if not _QUANTITY_COMPARATORS[key](quantity, expected_num):
                 return False
         else:
             return False

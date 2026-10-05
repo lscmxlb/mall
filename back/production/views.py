@@ -289,7 +289,7 @@ def order_detail(request, pk):
     order = _get_order(pk)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
-    return Response(ProductionOrderSerializer(order).data)
+    return Response(ProductionOrderSerializer(order, context={'include_approval': True}).data)
 
 
 @api_view(['PUT'])
@@ -327,7 +327,7 @@ def order_update(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('production:order:confirm')
 def order_confirm(request, pk):
-    """确认生产单：按 BOM 快照生成领料行 + 半成品自动子单。"""
+    """确认生产单：命中审批策略返回 202（待审批，订单保持草稿）；否则落态返回 200。"""
     order = _get_order(pk)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
@@ -335,6 +335,16 @@ def order_confirm(request, pk):
         order = services.confirm_order(order, operator=request.user)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    from workflow.serializers_approval import ApprovalRecordSerializer
+    from workflow.services import pending_approval_for
+    record = pending_approval_for(order)
+    if record is not None:
+        return Response({
+            'approval_required': True,
+            'order': ProductionOrderSerializer(order, context={'include_approval': True}).data,
+            'approval': ApprovalRecordSerializer(record).data,
+        }, status=status.HTTP_202_ACCEPTED)
     return Response(ProductionOrderSerializer(order).data)
 
 

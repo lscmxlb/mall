@@ -285,6 +285,37 @@ def test_p3_order_derived_fields():
     assert line.outstanding_quantity == 15
 
 
+def test_p3_approval_domain_contracts():
+    from production import services
+    from workflow import services as workflow_services
+    from workflow.models import ApprovalPolicy
+
+    assert dict(ApprovalPolicy.DOC_TYPE_CHOICES)['production_order'] == '生产单'
+    assert {'quantity_gte', 'quantity_gt', 'quantity_lte', 'quantity_lt', 'sku_id'} <= \
+        workflow_services.CONDITION_KEYS
+    assert workflow_services._HANDLERS.get('production_order') is not None
+    for fn in (services.confirm_order, services._do_confirm,
+               services._on_production_approval, services.register_approval_handler):
+        assert callable(fn)
+
+
+def test_p3_approval_condition_matching():
+    from workflow.services import match_condition
+
+    assert match_condition(None, {}) is True
+    assert match_condition({}, {'quantity': '20'}) is True
+    assert match_condition({'quantity_gte': 10}, {'quantity': '20'}) is True
+    assert match_condition({'quantity_gt': 20}, {'quantity': '20'}) is False
+    assert match_condition({'quantity_lte': 20}, {'quantity': '20'}) is True
+    assert match_condition({'quantity_lt': 20}, {'quantity': '20'}) is False
+    assert match_condition({'sku_id': 7}, {'sku_id': 7}) is True
+    assert match_condition({'sku_id': 7}, {'sku_id': 8}) is False
+    assert match_condition({'quantity_gte': 10, 'sku_id': 7}, {'quantity': '20', 'sku_id': 7}) is True
+    assert match_condition({'quantity_gte': 10, 'sku_id': 7}, {'quantity': '20', 'sku_id': 8}) is False
+    assert match_condition({'quantity_gte': 10}, {'quantity': None}) is False
+    assert match_condition({'unknown_key': 1}, {'quantity': '20'}) is False
+
+
 def test_p3_cost_urls_resolve():
     from django.urls import resolve
 

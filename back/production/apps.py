@@ -5,3 +5,7 @@ class ProductionConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'production'
     verbose_name = '生产'
+
+    def ready(self):
+        from . import services
+        services.register_approval_handler()

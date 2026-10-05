@@ -94,6 +94,7 @@ class ProductionOrderSerializer(serializers.ModelSerializer):
     remaining_quantity = serializers.IntegerField(read_only=True)
     lines = ProductionOrderLineSerializer(many=True, read_only=True)
     sub_orders = serializers.SerializerMethodField()
+    pending_approval = serializers.SerializerMethodField()
 
     class Meta:
         model = ProductionOrder
@@ -103,11 +104,20 @@ class ProductionOrderSerializer(serializers.ModelSerializer):
             'parent_order', 'parent_order_code', 'order_date', 'expected_date', 'note',
             'produced_quantity', 'waste_quantity', 'remaining_quantity',
             'created_by_name', 'confirmed_at', 'started_at', 'completed_at', 'cancelled_at',
-            'created_at', 'updated_at', 'lines', 'sub_orders',
+            'created_at', 'updated_at', 'lines', 'sub_orders', 'pending_approval',
         ]
 
     def get_created_by_name(self, obj):
         return obj.created_by.username if obj.created_by else ''
+
+    def get_pending_approval(self, obj):
+        """仅详情/确认视图传入 include_approval 时输出（列表视图避免逐行查询）。"""
+        if not self.context.get('include_approval'):
+            return None
+        from workflow.serializers_approval import ApprovalRecordSerializer
+        from workflow.services import pending_approval_for
+        record = pending_approval_for(obj)
+        return ApprovalRecordSerializer(record).data if record else None
 
     def get_sub_orders(self, obj):
         return [

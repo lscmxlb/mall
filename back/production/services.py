@@ -7,7 +7,12 @@ BOM 展开规则：仅启用（active）版本的 BOM 参与展开；未挂启�
 生产单：确认时按 BOM 快照生成领料行（直接子件，应领数=产量×含损耗单耗向上取整），
 半成品子件自动生成子单（draft）；领料 produce_issue、产出 produce_in 均经
 warehouse.services.record_movement 单一写入口；废品仅登记数量不计入完工；
-produced_quantity 达标自动结单。D19 审批接入见 P3-4。
+produced_quantity 达标自动结单。
+
+审批（P3-4，D19）：确认经 workflow 审批策略（doc_type=production_order，ctx 含
+quantity/sku_id）——未命中策略免审直通落态；命中则保持草稿等待审批，审批通过
+回调 _do_confirm 落态、驳回留痕保持草稿；取消/删除时终止或清理审批记录。
+审批结果回调经 register_approval_handler（apps.ready 调用）注册。
 
 成本（P3-3，见 costing.py）：产出 produce_in 先打运行单位成本快照，完工结单时
 finalize_order_cost 按「（材料+工费）/合格数量」统一回填终值并卷积产出 SKU 成本。
@@ -315,10 +320,39 @@ def update_order(order, *, operator=None, quantity=None, warehouse=None,
 def confirm_order(order, operator=None):
     """确认生产单（draft → confirmed）：按 BOM 快照生成领料行 + 半成品自动子单。
 
-    D19 审批策略接入见 P3-4（命中策略保持草稿走审批，免审直通落态）。
+    D19：命中审批策略则发起审批、订单保持草稿（返回时 status 仍为 draft，待审批）；
+    未命中策略（或审批流全自动节点直通）则直接确认落态。
     """
     if order.status != ProductionOrder.Status.DRAFT:
         raise ValueError(f'当前状态（{order.get_status_display()}）不能确认')
+    if not order.bom.items.exists():
+        raise ValueError('BOM 没有子件明细，不能确认')
+
+    from workflow.services import request_approval
+    record = request_approval(
+        'production_order', order, operator=operator,
+        ctx={'quantity': str(order.quantity), 'sku_id': order.sku_id},
+    )
+    if record is not None and record.status == 'pending':
+        _log(order, 'approval_requested',
+             f'触发审批策略「{record.flow.name}」，等待审批', operator)
+        return order
+    if record is not None:
+        _log(order, 'approval_requested',
+             f'审批流「{record.flow.name}」全自动节点直通', operator)
+    return _do_confirm(order, operator)
+
+
+@transaction.atomic
+def _do_confirm(order, operator=None):
+    """执行确认落态（免审直通 / 审批通过回调共用入口，幂等）。
+
+    重新取行锁读取最新状态：全自动审批节点直通时，回调可能已在本事务内先行落态，
+    调用方持有可能过期的内存对象。
+    """
+    order = ProductionOrder.objects.select_for_update().get(pk=order.pk)
+    if order.status != ProductionOrder.Status.DRAFT:
+        return order
 
     items = list(order.bom.items.select_related('sku__product'))
     if not items:
@@ -354,6 +388,24 @@ def confirm_order(order, operator=None):
          + (f'；自动子单：{", ".join(sub_orders)}' if sub_orders else ''),
          operator)
     return order
+
+
+def _on_production_approval(action, record, operator):
+    """审批结果回调（workflow 调用）：通过 → 确认落态；驳回 → 留痕保持草稿（可改后重新提交）。"""
+    order = ProductionOrder.objects.filter(pk=record.object_id).first()
+    if order is None:
+        return
+    if action == 'approved':
+        if order.status == ProductionOrder.Status.DRAFT:
+            _do_confirm(order, operator)
+    elif action == 'rejected':
+        _log(order, 'approval_rejected',
+             f'审批驳回（{record.flow.name}），生产单保持草稿', operator)
+
+
+def register_approval_handler():
+    from workflow.services import register_handler
+    register_handler('production_order', _on_production_approval)
 
 
 @transaction.atomic
@@ -476,6 +528,9 @@ def cancel_order(order, operator=None, reason=''):
          f'取消生产单 {order.code}' + (f'：{reason}' if reason else '')
          + (f'；连带子单：{", ".join(cancelled_subs)}' if cancelled_subs else ''),
          operator)
+
+    from workflow.services import cancel_pending_approvals
+    cancel_pending_approvals(order, operator)
     return order
 
 
@@ -484,4 +539,6 @@ def delete_order(order):
     """删除生产单：仅草稿（领料行与日志级联，无库存影响）。"""
     if order.status != ProductionOrder.Status.DRAFT:
         raise ValueError('仅草稿状态的生产单可以删除')
+    from workflow.services import purge_approvals
+    purge_approvals(order)
     order.delete()
