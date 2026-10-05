@@ -107,7 +107,7 @@ cd uniapp && WX_APPID=wx... VITE_API_BASE_URL=https://<租户域名> npm run bui
 ## 3. 当前状态（2026-10-05）
 
 - 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）、权限体系（RBAC 六表、三段式权限键、四档数据范围、版本化缓存即时生效）、菜单后端驱动（完整业务树 26 顶层下发、模块开关∩角色权限、按钮级权限组件）、平台超管后台（`/console/api/` 控制平面 API + admin `/platform/*` 控制台：租户开通/状态机/模块覆盖/域名/订阅，双平面 Token 与会话彻底隔离）、租户 #1 全链路回归（12 组 49 断言 E2E 脚本 `back/docs/test/phase0_e2e.sh`，双跑幂等全绿）、工程化（GitHub Actions CI、pytest 冒烟、.env 模板、`scripts/dev.sh` 一键启动）已落地。
-- 架构：基线 v8 生效（D1–D23 + D14 权限定稿；D23 一期细化已拍板：支付主链路先行、凭证存控制平面 Tenant 表加密、页面范围对齐 H5 主链路）；Phase 2 已完成（6/6：往来单位主数据、采购单核心、应付与付款、审批策略、采购前端（admin）、回归与收口完成，见 §2）；**商城小程序（uni-app，D23）已完成 4/4**——M1 工程骨架与双通道登录（微信 mock/真实双通道 + Token 链路 + 控制台凭证配置 + uniapp 工程与构建注入 + E2E 41 断言）、M2 商品浏览主链路（首页轮播/推荐流、分类/搜索列表、详情 SKU 选择、加购 + 角标、`-sales` 排序修复 + E2E 42 断言）、M3 交易主链路（购物车/结算含地址簿/订单列表详情/确认式支付、地区选择双端适配、角标全 tab 自愈 + E2E 76 断言）、M4 收口回归（CI 加 uniapp 构建 job、租户构建注入定型、E2E 全链回归、权限缓存跨平面污染修复）；无未拍板阻塞项；Phase 0 已完成（10/10）；Phase 1 已完成（6/6）——统一编号服务（core.NumberRule）、物料主数据 + SKU 粒度（Product.material_type、价格/成本挂 Sku、默认 SKU 机制、商城/订单 SKU 口径计价与扣减）、库存流水账（StockMovement 单一写入口、WarehouseGoods 数量/锁定转缓存禁直改、GoodsInventoryLog 退役）、订单核心重建（Channel 注册表、Order.channel + MallOrder 收货快照、OrderItem 挂 SKU、状态机服务层、库存四段语义 锁定→出库→释放→回库）、商城主链路切换（H5 加购/结算/订单切 sku_id 与 receiver 契约、admin 商品/订单/仓库/流水页新模型适配，配套修复商品状态可见性/编辑免价/删除保护/slug 唯一化四处后端缺陷）、回归与工程收口（测试环境租户路由豁免根治 DatabaseOperationForbidden、pytest 冒烟 11 项、phase1 E2E 脚本 87 断言双跑幂等、22 标签 144 项测试与双前端 build 全绿、CI 增加标签回归）已落地。
+- 架构：基线 v8 生效（D1–D23 + D14 权限定稿；D23 一期细化已拍板：支付主链路先行、凭证存控制平面 Tenant 表加密、页面范围对齐 H5 主链路）；Phase 2 已完成（6/6：往来单位主数据、采购单核心、应付与付款、审批策略、采购前端（admin）、回归与收口完成，见 §2）；**商城小程序（uni-app，D23）已完成 4/4**——M1 工程骨架与双通道登录（微信 mock/真实双通道 + Token 链路 + 控制台凭证配置 + uniapp 工程与构建注入 + E2E 41 断言）、M2 商品浏览主链路（首页轮播/推荐流、分类/搜索列表、详情 SKU 选择、加购 + 角标、`-sales` 排序修复 + E2E 42 断言）、M3 交易主链路（购物车/结算含地址簿/订单列表详情/确认式支付、地区选择双端适配、角标全 tab 自愈 + E2E 76 断言）、M4 收口回归（CI 加 uniapp 构建 job、租户构建注入定型、E2E 全链回归、权限缓存跨平面污染修复）；**Phase 3 生产模块已立项开工**（D24 一期细化：多层 BOM 含半成品自动子单与分层成本卷积 / 产出成本=材料+工费 / 分批领料与分批产出；6 项清单见 §4）；无未拍板阻塞项；Phase 0 已完成（10/10）；Phase 1 已完成（6/6）——统一编号服务（core.NumberRule）、物料主数据 + SKU 粒度（Product.material_type、价格/成本挂 Sku、默认 SKU 机制、商城/订单 SKU 口径计价与扣减）、库存流水账（StockMovement 单一写入口、WarehouseGoods 数量/锁定转缓存禁直改、GoodsInventoryLog 退役）、订单核心重建（Channel 注册表、Order.channel + MallOrder 收货快照、OrderItem 挂 SKU、状态机服务层、库存四段语义 锁定→出库→释放→回库）、商城主链路切换（H5 加购/结算/订单切 sku_id 与 receiver 契约、admin 商品/订单/仓库/流水页新模型适配，配套修复商品状态可见性/编辑免价/删除保护/slug 唯一化四处后端缺陷）、回归与工程收口（测试环境租户路由豁免根治 DatabaseOperationForbidden、pytest 冒烟 11 项、phase1 E2E 脚本 87 断言双跑幂等、22 标签 144 项测试与双前端 build 全绿、CI 增加标签回归）已落地。
 - 已知遗留：
   - workflow 遗留审批测试 76 项中 32 项为陈旧断言（旧 401/403 语义与 HTML 响应），未纳入 CI 回归范围，待专项清理；
   - `manage.py test` 裸跑（不带标签）会遍历仓库根目录历史独立脚本，存在导入副作用（建议一律用显式标签集，CI 已按此约定）；
@@ -126,7 +126,7 @@ cd uniapp && WX_APPID=wx... VITE_API_BASE_URL=https://<租户域名> npm run bui
 | 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | ✅ 完成（6/6，清单见下方） |
 | 2 | 采购模块：供应商往来单位、采购单、应付；税率商品级覆盖粒度在此定 | ✅ 完成（6/6，清单见下方） |
 | 小程序 | 商城小程序（uni-app，D23）：`uniapp/` 独立工程、微信小程序主链路、双通道登录、每租户独立小程序 | ✅ 完成（4/4，清单见下方） |
-| 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 未开始 |
+| 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 🔄 进行中（P3 立项，清单见下方） |
 | 4 | 渠道扩展：租户内入驻模式（D8）、自媒体渠道、多渠道库存分配 | 未开始 |
 | 并行 | 外部服务插件层：阿里云短信/OSS、微信支付（服务商子商户）、银盛支付、大鸿签电子签 | 未开始 |
 
@@ -167,6 +167,15 @@ Phase 2 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录�
 2. M2 商品浏览主链路：首页（轮播/推荐）、分类/搜索列表、商品详情（SKU 选择）、加购 —— ✅ 已完成（§2；E2E 42 断言双跑幂等 + 双端构建/type-check + 浏览器冒烟全绿；附带修复 `-sales` 排序 500）
 3. M3 交易主链路：购物车、结算（含收货地址）、订单列表/详情（含确认式支付，真实微信支付后接）—— ✅ 已完成（§2；E2E 76 断言双跑幂等 + 双端构建/type-check + 浏览器冒烟全链路「下单→支付→已确认→取消」；地区选择双端适配、角标全 tab 自愈、三处 UI 缺陷修复）
 4. M4 收口回归：租户构建注入定型、E2E 落库 `back/docs/test/`、CI 加 uniapp 构建、全量回归与文档 —— ✅ 已完成（§2；CI 四 job（back/admin/uniapp/front）；E2E 全链 phase0 49 + phase1 87 + phase2 294 + m1 41 + m2 42 + m3 76 全绿；修复权限缓存跨平面污染）
+
+Phase 3 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录）：
+
+1. BOM 多层模型与展开服务：`production` app——`Bom`（目标 SKU/版本/状态）+ `BomItem`（子件 SKU/用量/损耗率、唯一约束）、防环校验、多层展开与需求计算服务、D20 `bom` 取号规则 —— 未开始
+2. 生产单核心：`ProductionOrder` 状态机（draft→confirmed→in_progress→completed/cancelled）+ 分批领料（`produce_issue` 流水）/ 分批产出（`produce_in`，含废品登记）+ 半成品自动子单、D20 `production_order` 取号、库存流水两类 biz_type 扩展 —— 未开始
+3. 成本归集（材料 + 工费）：实际领料成本累计（D10 计价方法留痕）+ 工费费用行（人工/制造费用）录入 + 按合格产出分摊 + 产出 unit_cost 归集 + 成本汇总 API —— 未开始
+4. 审批与权限接入：D19 审批策略 `production_order` 全链（出厂免审直通）+ 三段式权限键（`production:bom:*` / `production:order:*`）+ 模块路径映射 `/api/production/`→production —— 未开始
+5. 生产前端（admin）：BOM 管理（多层树/版本）+ 生产单页面（分层展开/领料/产出/废品/成本）+ 菜单种子 —— 未开始
+6. 回归与收口：冒烟扩展、phase3 E2E 脚本、migrate_all_tenants、双前端 build、progress 同步 —— 未开始
 
 范围说明：MallListing（基线 §7.2）不随本阶段落地，随 Phase 4 渠道扩展迁移；库存语义统一下单锁定 → 支付出库（sale_out）→ 取消释放 → 售后退货回库（refund_in）；Phase 1 内 API 路径保持 `/api/...` 稳定不迁移（`/api/v1/` 前缀上线前统一切换，D21）。
 
@@ -211,3 +220,4 @@ Phase 2 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录�
 - 2026-10-05：M2 商品浏览主链路（任务 2/4）完成：后端 `product_list` 修复 `-sales` 排序（404/500 → Sum 注解，H5 销量 tab 同步受益）；`uniapp/` 落地 `api/product.ts` + `api/cart.ts` + `store/cart.ts` + `ProductCard.vue`，首页（轮播/宫格/推荐分页流）与分类页重写，新增商品列表（搜索/排序/分页）与详情（图片轮播/SKU 选择/数量/加购）页并注册路由，首页/购物车 onShow 兜底刷新 tabBar 角标（H5 非 tab 页角标丢失问题）；pytest 冒烟 18→19、M2 E2E 42 断言双跑幂等、双端构建与 type-check 全绿、uni H5 浏览器冒烟全链路（加购→角标→清空消失）通过；回填 M1 提交哈希（`df17745`）。
 - 2026-10-05：M3 交易主链路（任务 3/4）完成：`uniapp/` 全量购物车 CRUD 与结算（地址簿选择/编辑、跨端地区输入：MP 原生 region picker + H5 三文本降级）、订单列表五 tab 与订单详情操作、确认式支付（pay debug mock → pay/confirm；真实微信支付 `requestPayment` 已以 `#ifdef MP-WEIXIN` 预置后接）；修复三处 UI 缺陷（改数量合计陈旧小计、结算返回地址不刷新、非 tab 页残留角标——分类/我的页 onShow 补角标刷新）；pytest 冒烟 19→20、M3 E2E 76 断言双跑幂等、双端构建与 type-check 全绿、uni H5 浏览器冒烟全链路（下单→支付→已确认→订单列表→取消）通过且冒烟数据全量复原；回填 M2 提交哈希（`f358a80`）。
 - 2026-10-05：M4 收口回归（任务 4/4）完成，小程序阶段 4/4 收官。修复权限缓存跨平面污染（回归实证：phase0→phase2 连跑时控制台请求把控制库 `platform:*` 权限键污染进同进程租户缓存——缓存键补「当前连接库」维度为 `rbac:{kind}:{库}:{参数}:{版本}`，版本号保持全局过失效不脏读）；CI 新增 uniapp job（type-check + build:h5 + build:mp-weixin），实时四 job；租户构建注入定型验证（appid 注入产物 project.config.json、API 基址进产物、manifest 自动还原）；pytest 冒烟 20→21；E2E 全链 phase0 49 + phase1 87 + phase2 294（修复前 293/1）+ m1 41 + m2 42 + m3 76 全绿，27 标签 144 项测试、check 0 issues、makemigrations 干净、migrate_all_tenants 四租户、admin/front vite build 与 uniapp 双构建全绿；回填 M3 提交哈希（`1969faa`）。
+- 2026-10-05：Phase 3 开工拍板并立项（6 项清单，§4）：**多层 BOM 一步到位**（半成品子件下钻自身 BOM、生产单分层展开与半成品自动子单、分层成本经入库 unit_cost 卷积）；**产出成本 = 材料 + 工费**（材料按 D10 计价方法留痕，工费为生产单费用行人工/制造费用按合格产出分摊）；**生产单支持分批领料与分批产出**（含废品登记，产量达标自动结单）。基线升 v9（新增 D24、§7.4 细化定稿）。
