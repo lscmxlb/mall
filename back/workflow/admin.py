@@ -1,5 +1,12 @@
 from django.contrib import admin
-from .models import ApprovalFlow, ApprovalNode, ApprovalRecord, ApprovalLog, ApprovalAssignment
+from .models import (
+    ApprovalFlow,
+    ApprovalNode,
+    ApprovalPolicy,
+    ApprovalRecord,
+    ApprovalLog,
+    ApprovalAssignment,
+)
 from django import forms
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
@@ -39,7 +46,14 @@ class ApprovalAssignmentAdmin(admin.ModelAdmin):
     list_filter = ['status', 'assigned_at']
     search_fields = ['record__content_object__title', 'assigned_to__username']
 
+class ApprovalPolicyAdmin(admin.ModelAdmin):
+    list_display = ['name', 'doc_type', 'condition', 'flow', 'priority', 'is_active']
+    list_filter = ['doc_type', 'is_active']
+    search_fields = ['name']
+
+
 admin.site.register(ApprovalFlow, ApprovalFlowAdmin)
+admin.site.register(ApprovalPolicy, ApprovalPolicyAdmin)
 admin.site.register(ApprovalRecord, ApprovalRecordAdmin)
 admin.site.register(ApprovalLog, ApprovalLogAdmin)
 admin.site.register(ApprovalAssignment, ApprovalAssignmentAdmin)

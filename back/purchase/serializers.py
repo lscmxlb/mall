@@ -24,6 +24,7 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     created_by_name = serializers.SerializerMethodField()
     items = PurchaseOrderItemSerializer(many=True, read_only=True)
+    pending_approval = serializers.SerializerMethodField()
 
     class Meta:
         model = PurchaseOrder
@@ -32,11 +33,20 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             'status', 'status_display', 'order_date', 'expected_date',
             'total_amount', 'note', 'created_by_name',
             'confirmed_at', 'received_at', 'cancelled_at',
-            'created_at', 'updated_at', 'items',
+            'created_at', 'updated_at', 'items', 'pending_approval',
         ]
 
     def get_created_by_name(self, obj):
         return obj.created_by.username if obj.created_by else ''
+
+    def get_pending_approval(self, obj):
+        """仅详情视图传入 include_approval 时输出（列表视图避免逐行查询）。"""
+        if not self.context.get('include_approval'):
+            return None
+        from workflow.serializers_approval import ApprovalRecordSerializer
+        from workflow.services import pending_approval_for
+        record = pending_approval_for(obj)
+        return ApprovalRecordSerializer(record).data if record else None
 
 
 class PurchaseOrderListSerializer(PurchaseOrderSerializer):

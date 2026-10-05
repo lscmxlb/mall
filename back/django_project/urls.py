@@ -79,6 +79,7 @@ urlpatterns = [
     path('api/notifications/', include('notifications.urls')),
     path('workflow/', include('workflow.urls')),
     path('api/workflow/', include('workflow.urls_api')),
+    path('api/workflow/', include('workflow.urls_approval')),
     path('tools/', include('tools.urls')),
     path('api/tools/', include('tools.urls_api')),
     path('api/api-management/', include('api_management.urls')),

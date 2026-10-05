@@ -1,7 +1,8 @@
 """采购单服务层：状态机 + 收货入库（purchase_in 流水）。
 
 状态机：draft → confirmed →（多次收货）partial_received → received；draft/confirmed 未收货可 cancelled。
-D19 出厂默认免审：confirm 即确认；审批策略接入（ApprovalPolicy）在 P2-4 挂到 confirm 入口。
+D19 审批策略：confirm 入口查 ApprovalPolicy，命中则发起审批（订单保持草稿），审批通过回调
+兜底确认；未命中 = 免审直通（出厂默认）。审批结果回调注册见 register_approval_handler（apps.ready 调用）。
 库存变更统一经 warehouse.services.record_movement 落流水，本层不直改 WarehouseGoods。
 """
 from django.db import transaction
@@ -127,14 +128,56 @@ def update_order(order, *, operator=None, partner=None, items=None, warehouse=No
 
 @transaction.atomic
 def confirm_order(order, operator=None):
-    """确认采购单（draft → confirmed）。P2-4 在此挂审批策略。"""
+    """确认采购单（draft → confirmed）。
+
+    D19：命中审批策略则发起审批、订单保持草稿（返回时 status 仍为 draft，待审批）；
+    未命中策略（或审批流全自动节点直通）则直接确认落态。
+    """
     if 'confirmed' not in STATUS_TRANSITIONS.get(order.status, set()):
         raise ValueError(f'当前状态（{order.get_status_display()}）不能确认')
+
+    from workflow.services import request_approval
+    record = request_approval(
+        'purchase_order', order, operator=operator,
+        ctx={'amount': str(order.total_amount), 'partner_id': order.partner_id},
+    )
+    if record is not None and record.status == 'pending':
+        _log(order, 'approval_requested',
+             f'触发审批策略「{record.flow.name}」，等待审批', operator)
+        return order
+    if record is not None:
+        _log(order, 'approval_requested',
+             f'审批流「{record.flow.name}」全自动节点直通', operator)
+    return _do_confirm(order, operator)
+
+
+def _do_confirm(order, operator=None):
+    """执行确认落态（免审直通 / 审批通过回调共用入口，幂等）。"""
+    if order.status != PurchaseOrder.Status.DRAFT:
+        return order
     order.status = PurchaseOrder.Status.CONFIRMED
     order.confirmed_at = timezone.now()
     order.save(update_fields=['status', 'confirmed_at', 'updated_at'])
     _log(order, 'confirmed', f'采购单 {order.code} 已确认', operator)
     return order
+
+
+def _on_purchase_approval(action, record, operator):
+    """审批结果回调（workflow 调用）：通过 → 确认落态；驳回 → 留痕保持草稿（可改后重新提交）。"""
+    order = PurchaseOrder.objects.filter(pk=record.object_id).first()
+    if order is None:
+        return
+    if action == 'approved':
+        if order.status == PurchaseOrder.Status.DRAFT:
+            _do_confirm(order, operator)
+    elif action == 'rejected':
+        _log(order, 'approval_rejected',
+             f'审批驳回（{record.flow.name}），采购单保持草稿', operator)
+
+
+def register_approval_handler():
+    from workflow.services import register_handler
+    register_handler('purchase_order', _on_purchase_approval)
 
 
 @transaction.atomic
@@ -192,11 +235,15 @@ def receive_order(order, receive_items, operator=None):
 
 @transaction.atomic
 def cancel_order(order, operator=None, reason=''):
-    """取消采购单：draft/confirmed 且无任何收货记录。"""
+    """取消采购单：draft/confirmed 且无任何收货记录；连带终止待审批任务。"""
     if order.status not in (PurchaseOrder.Status.DRAFT, PurchaseOrder.Status.CONFIRMED):
         raise ValueError(f'当前状态（{order.get_status_display()}）不能取消')
     if order.items.filter(received_quantity__gt=0).exists():
         raise ValueError('已有收货记录的采购单不能取消')
+
+    from workflow.services import cancel_pending_approvals
+    cancel_pending_approvals(order, operator)
+
     order.status = PurchaseOrder.Status.CANCELLED
     order.cancelled_at = timezone.now()
     order.save(update_fields=['status', 'cancelled_at', 'updated_at'])
@@ -206,7 +253,9 @@ def cancel_order(order, operator=None, reason=''):
 
 @transaction.atomic
 def delete_order(order):
-    """删除采购单：仅草稿且无收货记录（日志随单级联删除）。"""
+    """删除采购单：仅草稿且无收货记录（日志与审批记录随单清理）。"""
     if order.status != PurchaseOrder.Status.DRAFT:
         raise ValueError('仅草稿状态的采购单可以删除')
+    from workflow.services import purge_approvals
+    purge_approvals(order)
     order.delete()

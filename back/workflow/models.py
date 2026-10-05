@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -109,7 +110,14 @@ class ApprovalRecord(models.Model):
     )
     object_id = models.PositiveIntegerField(verbose_name='对象ID')
     content_object = GenericForeignKey('content_type', 'object_id')
-    
+
+    doc_type = models.CharField(
+        max_length=50, blank=True, default='', verbose_name='单据类型'
+    )
+    context = models.JSONField(
+        null=True, blank=True, verbose_name='提交上下文快照',
+        help_text='发起审批时的业务上下文（如金额/供应商），用于条件节点判定与流转重放',
+    )
     status = models.CharField(
         max_length=20, 
         choices=STATUS_CHOICES, 
@@ -154,6 +162,7 @@ class ApprovalLog(models.Model):
         ('assign', '分配'),
         ('reassign', '重新分配'),
         ('timeout', '超时'),
+        ('cancel', '取消'),
     ]
     
     record = models.ForeignKey(
@@ -227,3 +236,46 @@ class ApprovalAssignment(models.Model):
     
     def __str__(self):
         return f'{self.record} - {self.assigned_to.username}'
+
+
+class ApprovalPolicy(models.Model):
+    """审批策略（D19）：单据类型 + 命中条件 → 审批流。
+
+    未命中任何启用策略 = 免审直通（出厂默认，采购单等业务单据不自带硬编码审批）。
+    条件为空即全部命中；多条命中按 priority 升序取首条。
+    """
+    DOC_TYPE_CHOICES = [
+        ('purchase_order', '采购单'),
+    ]
+
+    name = models.CharField(max_length=100, verbose_name='策略名称')
+    doc_type = models.CharField(
+        max_length=50, choices=DOC_TYPE_CHOICES, verbose_name='单据类型'
+    )
+    condition = models.JSONField(
+        null=True, blank=True, verbose_name='命中条件',
+        help_text='空=全部命中；支持 amount_gte/amount_gt/amount_lte/amount_lt/partner_id，多键为与逻辑',
+    )
+    flow = models.ForeignKey(
+        ApprovalFlow, on_delete=models.PROTECT,
+        related_name='policies', verbose_name='审批流'
+    )
+    priority = models.PositiveIntegerField(
+        default=100, verbose_name='优先级', help_text='数值小者优先，首条命中生效'
+    )
+    is_active = models.BooleanField(default=True, verbose_name='是否启用')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='approval_policies_created',
+        verbose_name='创建人'
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        verbose_name = '审批策略'
+        verbose_name_plural = '审批策略'
+        ordering = ['doc_type', 'priority', 'id']
+
+    def __str__(self):
+        return f'{self.get_doc_type_display()} - {self.name}'

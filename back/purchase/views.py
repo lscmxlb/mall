@@ -105,7 +105,7 @@ def order_detail(request, pk):
     order = _get_order(pk)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
-    return Response(PurchaseOrderSerializer(order).data)
+    return Response(PurchaseOrderSerializer(order, context={'include_approval': True}).data)
 
 
 @api_view(['PUT'])
@@ -167,6 +167,7 @@ def order_delete(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('purchase:order:confirm')
 def order_confirm(request, pk):
+    """确认采购单：命中审批策略返回 202（待审批，订单保持草稿）；否则直接确认返回 200。"""
     order = _get_order(pk)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
@@ -174,6 +175,16 @@ def order_confirm(request, pk):
         order = services.confirm_order(order, operator=request.user)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    from workflow.serializers_approval import ApprovalRecordSerializer
+    from workflow.services import pending_approval_for
+    record = pending_approval_for(order)
+    if record is not None:
+        return Response({
+            'approval_required': True,
+            'order': PurchaseOrderSerializer(order, context={'include_approval': True}).data,
+            'approval': ApprovalRecordSerializer(record).data,
+        }, status=status.HTTP_202_ACCEPTED)
     return Response(PurchaseOrderSerializer(order).data)
 
 
