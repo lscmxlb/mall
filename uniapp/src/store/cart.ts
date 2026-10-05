@@ -12,12 +12,18 @@ export async function refreshCartBadge() {
   }
   try {
     const { count } = await cartApi.getCount();
-    if (count > 0) {
-      uni.setTabBarBadge({ index: CART_TAB_INDEX, text: count > 99 ? '99+' : String(count) });
-    } else {
-      uni.removeTabBarBadge({ index: CART_TAB_INDEX });
-    }
+    applyBadge(count);
+    // H5 首屏直达 tab 页时 tabbar 尚未注册（setTabBarBadge 报 not TabBar page），延时重试一次兜底
+    setTimeout(() => applyBadge(count), 600);
   } catch {
     // 网络异常时保持现状，不阻塞页面
+  }
+}
+
+function applyBadge(count: number) {
+  if (count > 0) {
+    uni.setTabBarBadge({ index: CART_TAB_INDEX, text: count > 99 ? '99+' : String(count) });
+  } else {
+    uni.removeTabBarBadge({ index: CART_TAB_INDEX });
   }
 }

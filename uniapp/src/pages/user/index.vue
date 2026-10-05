@@ -16,11 +16,11 @@
     </view>
 
     <view class="menu">
-      <view class="menu-item" @click="todo('订单列表')">
+      <view class="menu-item" @click="goOrders">
         <text>我的订单</text>
         <text class="arrow">›</text>
       </view>
-      <view class="menu-item" @click="todo('收货地址')">
+      <view class="menu-item" @click="goAddresses">
         <text>收货地址</text>
         <text class="arrow">›</text>
       </view>
@@ -36,7 +36,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { authState, clearAuth } from '@/store/auth';
+import { onShow } from '@dcloudio/uni-app';
+import { authState, clearAuth, requireLogin } from '@/store/auth';
+import { refreshCartBadge } from '@/store/cart';
 
 const loggedIn = computed(() => !!authState.token);
 const displayName = computed(
@@ -44,8 +46,22 @@ const displayName = computed(
 );
 const avatarText = computed(() => (loggedIn.value ? displayName.value.slice(0, 1).toUpperCase() : '未'));
 
+onShow(() => {
+  refreshCartBadge();
+});
+
 function goLogin() {
   uni.navigateTo({ url: '/pages/auth/login' });
+}
+
+function goOrders() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/order/list' });
+}
+
+function goAddresses() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/address/list' });
 }
 
 function todo(name: string) {

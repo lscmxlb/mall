@@ -1,0 +1,366 @@
+<template>
+  <view class="page" v-if="order">
+    <!-- 状态头 -->
+    <view class="status-banner" :class="'bg-' + order.status">
+      <text class="status-title">{{ statusLabel(order.status) }}</text>
+      <text class="status-desc">{{ statusDesc(order.status) }}</text>
+    </view>
+
+    <!-- 商品信息 -->
+    <view class="section">
+      <view class="section-title">商品信息</view>
+      <view v-for="item in order.items || []" :key="item.id" class="goods">
+        <image
+          v-if="item.product_image"
+          class="goods-img"
+          :src="mediaUrl(item.product_image)"
+          mode="aspectFill"
+        />
+        <view v-else class="goods-img goods-img-empty"><text>🛒</text></view>
+        <view class="goods-info">
+          <text class="goods-name">{{ item.product_name }}</text>
+          <text v-if="specText(item)" class="goods-spec">{{ specText(item) }}</text>
+          <view class="goods-row">
+            <text class="goods-price">¥{{ Number(item.unit_price).toFixed(2) }}</text>
+            <text class="goods-qty">×{{ item.quantity }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 订单信息 -->
+    <view class="section">
+      <view class="section-title">订单信息</view>
+      <view class="info-row">
+        <text class="info-label">订单编号</text>
+        <text class="info-value">{{ order.order_number }}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">下单时间</text>
+        <text class="info-value">{{ formatTime(order.created_at) }}</text>
+      </view>
+      <view v-if="order.receiver" class="info-row">
+        <text class="info-label">收货信息</text>
+        <view class="info-value receiver">
+          <text>{{ order.receiver.name }} {{ order.receiver.phone }}</text>
+          <text class="receiver-addr">{{ order.receiver.full_address || order.shipping_address }}</text>
+        </view>
+      </view>
+      <view class="info-row">
+        <text class="info-label">商品总额</text>
+        <text class="info-value">¥{{ Number(order.total_amount).toFixed(2) }}</text>
+      </view>
+      <view v-if="Number(order.discount_amount) > 0" class="info-row">
+        <text class="info-label">优惠金额</text>
+        <text class="info-value discount">-¥{{ Number(order.discount_amount).toFixed(2) }}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">实付金额</text>
+        <text class="info-value amount">¥{{ Number(order.final_amount).toFixed(2) }}</text>
+      </view>
+      <view v-if="order.notes" class="info-row">
+        <text class="info-label">买家留言</text>
+        <text class="info-value">{{ order.notes }}</text>
+      </view>
+    </view>
+
+    <!-- 操作栏 -->
+    <view v-if="order.status === 'pending' || order.status === 'shipped'" class="bottom-bar">
+      <template v-if="order.status === 'pending'">
+        <view class="bottom-btn outline" @click="handleCancel">取消订单</view>
+        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handlePay">去支付</view>
+      </template>
+      <template v-else>
+        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">确认收货</view>
+      </template>
+    </view>
+  </view>
+
+  <view v-else-if="!loading" class="placeholder">
+    <text class="ph-title">订单不存在</text>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue';
+import { onLoad, onShow } from '@dcloudio/uni-app';
+import { orderApi, payOrderConfirm, statusLabel, type Order, type OrderItem } from '@/api/order';
+import { mediaUrl } from '@/api/product';
+
+const order = ref<Order | null>(null);
+const loading = ref(false);
+const acting = ref(false);
+let orderId = 0;
+
+const STATUS_DESCS: Record<string, string> = {
+  pending: '请尽快完成支付',
+  confirmed: '商家正在备货',
+  shipped: '商品正在配送中',
+  delivered: '交易完成，感谢您的购买',
+  cancelled: '订单已取消',
+  refunded: '退款已完成',
+};
+
+onLoad((options?: Record<string, string>) => {
+  orderId = Number(options?.id || 0);
+});
+
+onShow(() => {
+  if (orderId) load();
+});
+
+async function load() {
+  loading.value = true;
+  try {
+    order.value = await orderApi.getDetail(orderId);
+  } catch (e) {
+    uni.showToast({ title: (e as Error).message, icon: 'none' });
+  } finally {
+    loading.value = false;
+  }
+}
+
+function statusDesc(status: string): string {
+  return STATUS_DESCS[status] || '';
+}
+
+function specText(item: OrderItem): string {
+  return (item.specs_snapshot || [])
+    .map((s) => s.value)
+    .filter(Boolean)
+    .join(' / ');
+}
+
+function formatTime(value: string): string {
+  return (value || '').replace('T', ' ').slice(0, 16);
+}
+
+async function handlePay() {
+  if (acting.value) return;
+  acting.value = true;
+  try {
+    const message = await payOrderConfirm(orderId);
+    uni.showToast({ title: message, icon: 'success' });
+    await load();
+  } catch (e) {
+    uni.showToast({ title: (e as Error).message || '支付失败', icon: 'none' });
+  } finally {
+    acting.value = false;
+  }
+}
+
+function handleCancel() {
+  uni.showModal({
+    title: '取消订单',
+    content: '确定取消该订单吗？',
+    success: async (res) => {
+      if (!res.confirm) return;
+      acting.value = true;
+      try {
+        await orderApi.cancel(orderId);
+        uni.showToast({ title: '订单已取消', icon: 'success' });
+        await load();
+      } catch (e) {
+        uni.showToast({ title: (e as Error).message, icon: 'none' });
+      } finally {
+        acting.value = false;
+      }
+    },
+  });
+}
+
+function handleConfirm() {
+  uni.showModal({
+    title: '确认收货',
+    content: '确认已收到商品吗？',
+    success: async (res) => {
+      if (!res.confirm) return;
+      acting.value = true;
+      try {
+        await orderApi.complete(orderId);
+        uni.showToast({ title: '已确认收货', icon: 'success' });
+        await load();
+      } catch (e) {
+        uni.showToast({ title: (e as Error).message, icon: 'none' });
+      } finally {
+        acting.value = false;
+      }
+    },
+  });
+}
+</script>
+
+<style scoped>
+.page {
+  padding: 20rpx 20rpx 200rpx;
+}
+.status-banner {
+  padding: 40rpx 32rpx;
+  border-radius: 16rpx;
+  background: #ff5000;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 20rpx;
+}
+.status-banner.bg-delivered,
+.status-banner.bg-cancelled,
+.status-banner.bg-refunded {
+  background: #999;
+}
+.status-banner.bg-confirmed {
+  background: #1677ff;
+}
+.status-banner.bg-shipped {
+  background: #07c160;
+}
+.status-title {
+  font-size: 36rpx;
+  font-weight: 600;
+}
+.status-desc {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  opacity: 0.85;
+}
+.section {
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  margin-bottom: 20rpx;
+}
+.section-title {
+  font-size: 26rpx;
+  color: #666;
+  margin-bottom: 16rpx;
+}
+.goods {
+  display: flex;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f5f5f5;
+}
+.goods:last-child {
+  border-bottom: none;
+}
+.goods-img {
+  width: 140rpx;
+  height: 140rpx;
+  border-radius: 12rpx;
+  background: #f5f5f5;
+  flex-shrink: 0;
+}
+.goods-img-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44rpx;
+}
+.goods-info {
+  flex: 1;
+  margin-left: 20rpx;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.goods-name {
+  font-size: 28rpx;
+  color: #333;
+  line-height: 1.4;
+}
+.goods-spec {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #999;
+}
+.goods-row {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.goods-price {
+  color: #ff5000;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+.goods-qty {
+  font-size: 26rpx;
+  color: #999;
+}
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 12rpx 0;
+  font-size: 26rpx;
+}
+.info-label {
+  color: #999;
+  flex-shrink: 0;
+  margin-right: 24rpx;
+}
+.info-value {
+  color: #333;
+  text-align: right;
+  word-break: break-all;
+}
+.info-value.receiver {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.receiver-addr {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #666;
+}
+.discount {
+  color: #ff5000;
+}
+.amount {
+  color: #ff5000;
+  font-size: 30rpx;
+  font-weight: 600;
+}
+.bottom-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--window-bottom, 0);
+  height: 104rpx;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 24rpx;
+  box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.05);
+  z-index: 10;
+}
+.bottom-btn {
+  margin-left: 20rpx;
+  padding: 0 44rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  border-radius: 36rpx;
+  font-size: 28rpx;
+}
+.bottom-btn.primary {
+  background: #ff5000;
+  color: #fff;
+}
+.bottom-btn.outline {
+  border: 2rpx solid #ccc;
+  color: #666;
+}
+.bottom-btn.disabled {
+  opacity: 0.5;
+}
+.placeholder {
+  display: flex;
+  justify-content: center;
+  padding-top: 200rpx;
+}
+.ph-title {
+  font-size: 30rpx;
+  color: #999;
+}
+</style>

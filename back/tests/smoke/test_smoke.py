@@ -123,3 +123,25 @@ def test_m2_urls_resolve():
     assert resolve('/api/products/categories/').view_name == 'product_categories'
     assert resolve('/api/cart/add/').view_name == 'cart_add'
     assert resolve('/api/cart/count/').view_name == 'cart_count'
+
+
+def test_m3_urls_resolve():
+    from django.urls import resolve
+
+    assert resolve('/api/cart/items/').view_name == 'cart_list'
+    assert resolve('/api/cart/update/').view_name == 'cart_update'
+    assert resolve('/api/cart/remove/').view_name == 'cart_remove'
+    assert resolve('/api/cart/remove_batch/').view_name == 'cart_remove_batch'
+    assert resolve('/api/cart/clear/').view_name == 'cart_clear'
+    assert resolve('/api/orders/').view_name == 'order_list'
+    assert resolve('/api/orders/create/').view_name == 'order_create'
+    assert resolve('/api/orders/preview/').view_name == 'order_preview'
+    assert resolve('/api/orders/1/').view_name == 'order_detail'
+    assert resolve('/api/orders/1/cancel/').view_name == 'order_cancel'
+    assert resolve('/api/orders/1/complete/').view_name == 'order_complete'
+    assert resolve('/api/orders/1/pay/').view_name == 'order_pay'
+    assert resolve('/api/orders/1/pay/confirm/').view_name == 'order_pay_confirm'
+    assert resolve('/api/users/addresses/').view_name == 'address_list'
+    assert resolve('/api/users/address/create/').view_name == 'address_create'
+    assert resolve('/api/users/address/1/update/').view_name == 'address_update'
+    assert resolve('/api/users/address/1/delete/').view_name == 'address_delete'

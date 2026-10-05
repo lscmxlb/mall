@@ -53,9 +53,10 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { onLoad, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app';
+import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app';
 import ProductCard from '@/components/ProductCard.vue';
 import { productApi, type Category, type Product, type ProductListParams } from '@/api/product';
+import { refreshCartBadge } from '@/store/cart';
 
 const PAGE_SIZE = 20;
 
@@ -69,6 +70,10 @@ const loading = ref(false);
 onLoad(() => {
   loadCategories();
   loadProducts(1);
+});
+
+onShow(() => {
+  refreshCartBadge();
 });
 
 onPullDownRefresh(async () => {

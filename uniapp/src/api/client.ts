@@ -59,7 +59,19 @@ export interface RequestOptions {
 
 export function extractErrorMessage(data: any, statusCode: number): string {
   if (data && typeof data === 'object') {
-    return data.message || data.detail || data.error || `请求失败（${statusCode}）`;
+    if (data.message || data.detail || data.error) {
+      return data.message || data.detail || data.error;
+    }
+    if (Array.isArray(data.errors) && data.errors.length) {
+      return data.errors.join('；');
+    }
+    // DRF 序列化器字段错误（如 {'items': ['库存不足...']}）取第一条
+    for (const value of Object.values(data)) {
+      if (Array.isArray(value) && value.length && typeof value[0] === 'string') {
+        return value[0];
+      }
+    }
+    return `请求失败（${statusCode}）`;
   }
   return `请求失败（${statusCode}）`;
 }
