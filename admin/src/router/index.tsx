@@ -111,6 +111,10 @@ import PurchaseOrderManagement from '../views/purchase/PurchaseOrderManagement';
 import PayableManagement from '../views/finance/PayableManagement';
 import PolicyManagement from '../views/workflow/PolicyManagement';
 
+// Phase 3 生产 P3-5 - 新增
+import BomManagement from '../views/production/BomManagement';
+import ProductionOrderManagement from '../views/production/ProductionOrderManagement';
+
 // 平台控制台（D12，独立于租户后台 /platform/*）
 import PlatformLogin from '../platform/PlatformLogin';
 import PlatformLayout from '../platform/PlatformLayout';
@@ -222,6 +226,9 @@ const router = createBrowserRouter([
       { path: 'purchase/orders', element: <PurchaseOrderManagement /> },
       { path: 'payables', element: <PayableManagement /> },
       { path: 'workflow/policies', element: <PolicyManagement /> },
+      // Phase 3 生产 P3-5 - 新增路由
+      { path: 'production/boms', element: <BomManagement /> },
+      { path: 'production/orders', element: <ProductionOrderManagement /> },
     ],
   },
   { path: '/login', element: <Login /> },

@@ -497,3 +497,38 @@ export const approvalApi = {
   approve: (id: number, comment?: string) => apiClient.post(`/workflow/approvals/${id}/approve/`, { comment }),
   reject: (id: number, comment?: string) => apiClient.post(`/workflow/approvals/${id}/reject/`, { comment }),
 };
+
+// --- Phase 3 生产（P3-5）---
+
+// BOM API（多层 BOM：版本管理 + 需求展开）
+export const bomApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/production/boms/', params),
+  detail: (id: number) => apiClient.get(`/production/boms/${id}/`),
+  create: (data: any) => apiClient.post('/production/boms/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/production/boms/${id}/update/`, data),
+  activate: (id: number) => apiClient.post(`/production/boms/${id}/activate/`),
+  delete: (id: number) => apiClient.post(`/production/boms/${id}/delete/`),
+  requirements: (params: { sku_id: number; quantity: number | string }) =>
+    apiClient.get('/production/boms/requirements/', params),
+};
+
+// 生产单 API（状态机 draft→confirmed→in_progress→completed/cancelled）
+export const productionOrderApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/production/orders/', params),
+  detail: (id: number) => apiClient.get(`/production/orders/${id}/`),
+  create: (data: any) => apiClient.post('/production/orders/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/production/orders/${id}/update/`, data),
+  confirm: (id: number) => apiClient.post(`/production/orders/${id}/confirm/`),
+  issue: (id: number, items: { line_id: number; quantity: number }[]) =>
+    apiClient.post(`/production/orders/${id}/issue/`, { items }),
+  produce: (id: number, data: { quantity?: number; waste_quantity?: number; remark?: string }) =>
+    apiClient.post(`/production/orders/${id}/produce/`, data),
+  cancel: (id: number, reason?: string) => apiClient.post(`/production/orders/${id}/cancel/`, { reason }),
+  delete: (id: number) => apiClient.post(`/production/orders/${id}/delete/`),
+  logs: (id: number) => apiClient.get(`/production/orders/${id}/logs/`),
+  costs: (id: number) => apiClient.get(`/production/orders/${id}/costs/`),
+  costAdd: (id: number, data: { cost_type: string; amount: string | number; remark?: string }) =>
+    apiClient.post(`/production/orders/${id}/costs/add/`, data),
+  costDelete: (id: number, costId: number) =>
+    apiClient.post(`/production/orders/${id}/costs/${costId}/delete/`),
+};
