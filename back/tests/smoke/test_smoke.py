@@ -112,3 +112,14 @@ def test_m1_wechat_config_contract():
     assert tenant_wechat_config(SimpleNamespace(wx_appid='', wx_secret='')) is None
     assert tenant_wechat_config(SimpleNamespace(wx_appid='wx1', wx_secret='s1')) == {
         'appid': 'wx1', 'secret': 's1'}
+
+
+def test_m2_urls_resolve():
+    from django.urls import resolve
+
+    assert resolve('/api/products/').view_name == 'product_list'
+    assert resolve('/api/products/1/').view_name == 'product_detail'
+    assert resolve('/api/products/1/images/').view_name == 'product_images'
+    assert resolve('/api/products/categories/').view_name == 'product_categories'
+    assert resolve('/api/cart/add/').view_name == 'cart_add'
+    assert resolve('/api/cart/count/').view_name == 'cart_count'

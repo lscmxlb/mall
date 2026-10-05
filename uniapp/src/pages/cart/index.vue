@@ -17,9 +17,15 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { onShow } from '@dcloudio/uni-app';
 import { authState } from '@/store/auth';
+import { refreshCartBadge } from '@/store/cart';
 
 const loggedIn = computed(() => !!authState.token);
+
+onShow(() => {
+  refreshCartBadge();
+});
 
 function goLogin() {
   uni.navigateTo({ url: '/pages/auth/login' });

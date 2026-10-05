@@ -1,121 +1,310 @@
 <template>
   <view class="page">
-    <view class="hero">
-      <text class="hero-title">mall商城</text>
-      <text class="hero-sub">好物精选 · 即将全面上线</text>
+    <!-- 搜索入口 -->
+    <view class="search-bar">
+      <view class="search-input" @click="goSearch">
+        <text class="search-icon">🔍</text>
+        <text class="search-placeholder">搜索商品</text>
+      </view>
     </view>
 
-    <view class="card welcome">
-      <template v-if="loggedIn">
-        <text class="welcome-title">欢迎回来，{{ username }}</text>
-        <text class="welcome-sub">商品与订单功能即将开放</text>
-      </template>
-      <template v-else>
-        <text class="welcome-title">登录后体验完整功能</text>
-        <text class="welcome-sub">购物车与订单数据将随账号同步</text>
-        <button class="btn-primary" size="mini" @click="goLogin">立即登录</button>
-      </template>
+    <!-- 轮播图 -->
+    <view v-if="slides.length" class="banner">
+      <swiper
+        class="banner-swiper"
+        circular
+        autoplay
+        :interval="4000"
+        indicator-dots
+        indicator-active-color="#ff5000"
+      >
+        <swiper-item v-for="slide in slides" :key="slide.id" @click="goSlide(slide)">
+          <image class="banner-img" :src="mediaUrl(slide.image_url)" mode="aspectFill" />
+        </swiper-item>
+      </swiper>
     </view>
 
-    <view class="grid">
-      <view class="grid-item" @click="switchTab('/pages/category/index')">
-        <text class="grid-icon">☰</text>
-        <text class="grid-label">商品分类</text>
+    <!-- 快捷入口 -->
+    <view class="nav-grid">
+      <view
+        v-for="(item, index) in navItems"
+        :key="index"
+        class="nav-item"
+        @click="goNav(item)"
+      >
+        <view class="nav-icon">
+          <image v-if="item.icon_url" class="nav-icon-img" :src="mediaUrl(item.icon_url)" mode="aspectFit" />
+          <text v-else>{{ item.icon }}</text>
+        </view>
+        <text class="nav-label">{{ item.title }}</text>
       </view>
-      <view class="grid-item" @click="switchTab('/pages/cart/index')">
-        <text class="grid-icon">🛒</text>
-        <text class="grid-label">购物车</text>
+    </view>
+
+    <!-- 推荐商品 -->
+    <view class="section-header">
+      <text class="section-title">推荐商品</text>
+      <text class="section-more" @click="goMore">查看更多 ›</text>
+    </view>
+
+    <view v-if="loading && !products.length" class="state-tip">
+      <text>加载中...</text>
+    </view>
+    <view v-else-if="!products.length" class="state-tip">
+      <text>暂无推荐商品</text>
+    </view>
+    <view v-else class="product-grid">
+      <view v-for="product in products" :key="product.id" class="product-grid-item">
+        <ProductCard :product="product" />
       </view>
-      <view class="grid-item" @click="switchTab('/pages/user/index')">
-        <text class="grid-icon">👤</text>
-        <text class="grid-label">我的</text>
-      </view>
+    </view>
+    <view v-if="products.length && !hasMore" class="state-tip">
+      <text>没有更多了</text>
+    </view>
+    <view v-if="products.length && loading" class="state-tip">
+      <text>加载中...</text>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
-import { authState } from '@/store/auth';
+import { ref } from 'vue';
+import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app';
+import ProductCard from '@/components/ProductCard.vue';
+import { mediaUrl, productApi, type Product } from '@/api/product';
+import { http } from '@/api/client';
+import { refreshCartBadge } from '@/store/cart';
 
-const loggedIn = computed(() => !!authState.token);
-const username = computed(() => authState.user?.username || '');
-
-function goLogin() {
-  uni.navigateTo({ url: '/pages/auth/login' });
+interface Slide {
+  id: number;
+  title: string;
+  image_url: string;
+  link_url?: string;
 }
 
-function switchTab(url: string) {
-  uni.switchTab({ url });
+interface QuickNavItem {
+  id: number;
+  title: string;
+  icon_url?: string;
+  link_url?: string;
+}
+
+interface NavEntry {
+  title: string;
+  icon: string;
+  icon_url?: string;
+  link?: string;
+}
+
+const PAGE_SIZE = 10;
+
+const staticNavs: NavEntry[] = [
+  { title: '全部商品', icon: '📦', link: '/pages/product/list' },
+  { title: '热门推荐', icon: '🔥', link: '/pages/product/list' },
+  { title: '新品上架', icon: '🆕', link: '/pages/product/list' },
+  { title: '购物车', icon: '🛒', link: '/pages/cart/index' },
+];
+
+const slides = ref<Slide[]>([]);
+const navItems = ref<NavEntry[]>([...staticNavs]);
+const products = ref<Product[]>([]);
+const page = ref(1);
+const hasMore = ref(true);
+const loading = ref(false);
+
+onLoad(() => {
+  loadSlides();
+  loadQuickNav();
+  loadProducts(1);
+});
+
+onShow(() => {
+  refreshCartBadge();
+});
+
+onPullDownRefresh(async () => {
+  await Promise.all([loadSlides(), loadQuickNav(), loadProducts(1)]);
+  uni.stopPullDownRefresh();
+});
+
+onReachBottom(() => {
+  if (hasMore.value && !loading.value) {
+    loadProducts(page.value + 1);
+  }
+});
+
+async function loadSlides() {
+  try {
+    const data = await http.get<Slide[] | { results: Slide[] }>('/api/display/slides/', { auth: false });
+    slides.value = Array.isArray(data) ? data : data.results || [];
+  } catch {
+    // 轮播加载失败不阻塞首页
+  }
+}
+
+async function loadQuickNav() {
+  try {
+    const data = await http.get<QuickNavItem[] | { results: QuickNavItem[] }>('/api/display/quick-nav/', {
+      auth: false,
+    });
+    const list = Array.isArray(data) ? data : data.results || [];
+    navItems.value = [
+      ...staticNavs,
+      ...list.slice(0, 4).map((item) => ({
+        title: item.title,
+        icon: '📌',
+        icon_url: item.icon_url,
+        link: item.link_url || '/pages/product/list',
+      })),
+    ];
+  } catch {
+    navItems.value = [...staticNavs];
+  }
+}
+
+async function loadProducts(p: number) {
+  loading.value = true;
+  try {
+    const res = await productApi.getList({ page: p, page_size: PAGE_SIZE });
+    const list = res.results || [];
+    products.value = p === 1 ? list : [...products.value, ...list];
+    page.value = p;
+    hasMore.value = list.length > 0 && p * PAGE_SIZE < res.count;
+  } catch {
+    if (p === 1) products.value = [];
+    hasMore.value = false;
+  }
+  loading.value = false;
+}
+
+function goSearch() {
+  uni.navigateTo({ url: '/pages/product/list' });
+}
+
+function goSlide(slide: Slide) {
+  if (slide.link_url) {
+    navigateToLink(slide.link_url);
+  }
+}
+
+function goNav(item: NavEntry) {
+  if (item.link) {
+    navigateToLink(item.link);
+  }
+}
+
+function goMore() {
+  uni.navigateTo({ url: '/pages/product/list' });
+}
+
+function navigateToLink(link: string) {
+  const tabPages = ['/pages/index/index', '/pages/category/index', '/pages/cart/index', '/pages/user/index'];
+  if (tabPages.includes(link.split('?')[0])) {
+    uni.switchTab({ url: link.split('?')[0] });
+  } else {
+    uni.navigateTo({ url: link });
+  }
 }
 </script>
 
 <style scoped>
 .page {
-  padding: 32rpx;
+  padding-bottom: 24rpx;
 }
-.hero {
+.search-bar {
+  padding: 16rpx 24rpx;
+  background: #fff;
+}
+.search-input {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 72rpx 0 48rpx;
+  height: 68rpx;
+  padding: 0 24rpx;
+  border-radius: 34rpx;
+  background: #f5f5f5;
 }
-.hero-title {
-  font-size: 56rpx;
-  font-weight: 700;
-  color: #ff5000;
+.search-icon {
+  font-size: 26rpx;
+  margin-right: 12rpx;
 }
-.hero-sub {
-  margin-top: 16rpx;
+.search-placeholder {
   font-size: 26rpx;
   color: #999;
 }
-.card {
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 32rpx;
+.banner {
+  padding: 16rpx 24rpx 0;
 }
-.welcome {
+.banner-swiper {
+  height: 300rpx;
+  border-radius: 16rpx;
+  overflow: hidden;
+}
+.banner-img {
+  width: 100%;
+  height: 100%;
+}
+.nav-grid {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 16rpx 16rpx 0;
+  padding: 24rpx 0 8rpx;
+  background: #fff;
+  border-radius: 16rpx;
+}
+.nav-item {
+  width: 25%;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  margin-bottom: 32rpx;
+  align-items: center;
+  margin-bottom: 24rpx;
 }
-.welcome-title {
+.nav-icon {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 50%;
+  background: #f0f5ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+}
+.nav-icon-img {
+  width: 44rpx;
+  height: 44rpx;
+}
+.nav-label {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #666;
+}
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 24rpx 8rpx;
+}
+.section-title {
   font-size: 32rpx;
   font-weight: 600;
+  color: #333;
 }
-.welcome-sub {
-  margin-top: 12rpx;
+.section-more {
   font-size: 24rpx;
   color: #999;
 }
-.btn-primary {
-  margin-top: 24rpx;
-  background: #ff5000;
-  color: #fff;
-  font-size: 26rpx;
-}
-.grid {
+.product-grid {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8rpx 16rpx 0;
 }
-.grid-item {
-  flex: 1;
-  background: #fff;
-  border-radius: 20rpx;
-  margin: 0 8rpx;
-  padding: 32rpx 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.product-grid-item {
+  width: 50%;
+  box-sizing: border-box;
+  padding: 8rpx;
 }
-.grid-icon {
-  font-size: 44rpx;
-}
-.grid-label {
-  margin-top: 12rpx;
+.state-tip {
+  padding: 40rpx 0;
+  text-align: center;
   font-size: 24rpx;
-  color: #666;
+  color: #999;
 }
 </style>

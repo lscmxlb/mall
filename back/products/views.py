@@ -44,12 +44,21 @@ def product_list(request):
     if min_price or max_price:
         qs = qs.distinct()
 
-    # 排序（price/-price 按最低 SKU 价）
+    # 排序（price/-price 按最低 SKU 价；sales/-sales 按有效订单销量）
     ordering = request.GET.get('ordering', '-created_at')
-    if ordering.lstrip('-') == 'price':
+    ordering_key = ordering.lstrip('-')
+    descending = ordering.startswith('-')
+    if ordering_key == 'price':
         from django.db.models import Min
         qs = qs.annotate(sort_price=Min('skus__price', filter=Q(skus__is_active=True)))
-        qs = qs.order_by('-sort_price' if ordering.startswith('-') else 'sort_price')
+        qs = qs.order_by('-sort_price' if descending else 'sort_price')
+    elif ordering_key == 'sales':
+        from django.db.models import Sum
+        qs = qs.annotate(sales=Sum(
+            'orderitem__quantity',
+            filter=Q(orderitem__order__status__in=['pending', 'confirmed', 'shipped', 'delivered']),
+        ))
+        qs = qs.order_by('-sales' if descending else 'sales')
     else:
         qs = qs.order_by(ordering)
 

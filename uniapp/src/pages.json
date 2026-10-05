@@ -3,13 +3,17 @@
 		{
 			"path": "pages/index/index",
 			"style": {
-				"navigationBarTitleText": "mall商城"
+				"navigationBarTitleText": "mall商城",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
 			}
 		},
 		{
 			"path": "pages/category/index",
 			"style": {
-				"navigationBarTitleText": "分类"
+				"navigationBarTitleText": "分类",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
 			}
 		},
 		{
@@ -28,6 +32,20 @@
 			"path": "pages/auth/login",
 			"style": {
 				"navigationBarTitleText": "登录"
+			}
+		},
+		{
+			"path": "pages/product/list",
+			"style": {
+				"navigationBarTitleText": "商品列表",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/product/detail",
+			"style": {
+				"navigationBarTitleText": "商品详情"
 			}
 		}
 	],
