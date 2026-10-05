@@ -82,7 +82,7 @@ class OpeningInventoryItem(models.Model):
 
 
 class OpeningReceivablePayable(models.Model):
-    """期初应收/应付：往来单位模型 Phase 2 落地后由名称改为 FK。"""
+    """期初应收/应付：挂往来单位（D18），开账前录入。"""
 
     DIRECTION_CHOICES = [
         ('receivable', '应收'),
@@ -90,7 +90,10 @@ class OpeningReceivablePayable(models.Model):
     ]
 
     direction = models.CharField(max_length=20, choices=DIRECTION_CHOICES, verbose_name='方向')
-    partner_name = models.CharField(max_length=100, verbose_name='往来单位名称')
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='opening_receivable_payables', verbose_name='往来单位',
+    )
     amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name='金额')
     note = models.CharField(max_length=200, blank=True, verbose_name='备注')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -100,7 +103,7 @@ class OpeningReceivablePayable(models.Model):
         verbose_name_plural = '期初应收应付'
 
     def __str__(self):
-        return f'{self.get_direction_display()} {self.partner_name} {self.amount}'
+        return f'{self.get_direction_display()} {self.partner.name} {self.amount}'
 
 
 class OpeningFundItem(models.Model):

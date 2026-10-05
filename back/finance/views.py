@@ -126,7 +126,7 @@ def opening_inventory_delete(request, pk):
 def opening_receivable_payable(request):
     """期初应收/应付：列表 / 新增（开账前）。"""
     if request.method == 'GET':
-        qs = OpeningReceivablePayable.objects.all()
+        qs = OpeningReceivablePayable.objects.select_related('partner')
         serializer = OpeningReceivablePayableSerializer(qs, many=True)
         return Response({'results': serializer.data, 'count': qs.count()})
     locked = _opening_locked(_get_profile())

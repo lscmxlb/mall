@@ -32,9 +32,11 @@ class OpeningInventoryItemSerializer(serializers.ModelSerializer):
 
 
 class OpeningReceivablePayableSerializer(serializers.ModelSerializer):
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+
     class Meta:
         model = OpeningReceivablePayable
-        fields = ['id', 'direction', 'partner_name', 'amount', 'note', 'created_at']
+        fields = ['id', 'direction', 'partner', 'partner_name', 'amount', 'note', 'created_at']
 
 
 class OpeningFundItemSerializer(serializers.ModelSerializer):

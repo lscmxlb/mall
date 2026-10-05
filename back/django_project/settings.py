@@ -81,6 +81,8 @@ INSTALLED_APPS = [
     'console',
     # Phase 1 apps
     'core',
+    # Phase 2 apps
+    'partners',
 ]
 
 MIDDLEWARE = [

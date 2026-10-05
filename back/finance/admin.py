@@ -27,7 +27,8 @@ class OpeningInventoryItemAdmin(admin.ModelAdmin):
 
 @admin.register(OpeningReceivablePayable)
 class OpeningReceivablePayableAdmin(admin.ModelAdmin):
-    list_display = ['direction', 'partner_name', 'amount']
+    list_display = ['direction', 'partner', 'amount']
+    list_select_related = ['partner']
 
 
 @admin.register(OpeningFundItem)
