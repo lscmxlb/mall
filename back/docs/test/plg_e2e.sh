@@ -1,10 +1,10 @@
 #!/bin/bash
-# 插件层 PLG-1~PLG-5 合并回归 E2E（骨架 / 微信支付 / 阿里云短信 / 阿里云 OSS / 银盛支付+大鸿签）
+# 插件层 PLG-1~PLG-5 合并回归 E2E（骨架 / 微信支付 / 阿里云短信 / 阿里云 OSS / 银盛支付+大鸿签；注册表与终态口径含 P4-6 抖音渠道插件）
 #
 # 覆盖 31 组场景（合并自 PLG-1~PLG-5 各阶段脚本，控制台与租户超管登录仅计一次，458 断言）：
-#   0  预清理（五插件开通记录/平台凭证/回调留痕 + 各前缀业务数据全域复位，可重复执行）
+#   0  预清理（六插件开通记录/平台凭证/回调留痕 + 各前缀业务数据全域复位，可重复执行）
 #   1-6  [PLG-1 插件层骨架]：控制台登录与权限键（platform:plugin:view/update）→ 平台菜单 /platform/plugins
-#        → 注册表（5 插件/三类适配器已接入/无租户开通）→ 详情与目录基线 → 状态机门禁（404/400）
+#        → 注册表（6 插件/六适配器已接入/无租户开通）→ 详情与目录基线 → 状态机门禁（404/400）
 #        → 申请/重复申请/审核 → 配置加密（Fernet 落库可解回、掩码回显、****** 保持、clear_secrets）
 #        → 启用统计 → 适配器 mock 调用 → 回调路由（非 dev 400/未注册 404/停用 404/未绑定域名 404）
 #        → 回调留痕（3+1 条判定）→ 匿名 401 → 终清理
@@ -21,7 +21,7 @@
 #  24-30 [PLG-5 银盛支付+大鸿签]：双插件开通 → pay-channels 通道目录 → 银盛下单/落账/幂等/H5
 #        → 回调与负例 → 退款 → 电子合同全链（发起/幂等/同步/回调/用户可见/撤销/重建/负例）
 #        → 停用回退（pay/sync 400、存量合同可查、微信不受影响）→ 终清理
-#   31  终清理与基线还原（五插件未开通 + 平台凭证未就绪 + 全域残留为 0）
+#   31  终清理与基线还原（六插件未开通 + 平台凭证未就绪 + 全域残留为 0）
 #
 # 用法（密码只从环境变量读取，不写入仓库）：
 #   export PLATFORM_PWD=...   # 平台超管 platform_admin
@@ -81,7 +81,7 @@ from products.models import Product, Sku
 from service_plugins.models import PluginCallbackLog, ServicePlugin, TenantPlugin
 from warehouse.models import StockMovement, WarehouseGoods
 
-CODES = ['wechat_pay', 'aliyun_sms', 'aliyun_oss', 'yspay', 'ehq_sign']
+CODES = ['wechat_pay', 'aliyun_sms', 'aliyun_oss', 'yspay', 'ehq_sign', 'douyin']
 U = get_user_model()
 
 no, _ = Order.objects.filter(Q(user__username='plg2e2e_user') | Q(user__username='plg5e2e_user')).delete()
@@ -144,7 +144,7 @@ print('YES' if pairs and all(v == '0' for v in pairs.values()) else 'NO:' + str(
   ast_eq "$label 残留为 0" "YES" "$ZERO_OK"
 }
 
-echo "== 0. 预清理（五插件全域复位） =="
+echo "== 0. 预清理（六插件全域复位） =="
 assert_clean "预清理"
 
 echo "== 1. [PLG-1] 控制台登录与权限键 =="
@@ -186,8 +186,9 @@ codes=[p['code'] for p in d['results']]
 wp=[p for p in d['results'] if p['code']=='wechat_pay'][0]
 sms=[p for p in d['results'] if p['code']=='aliyun_sms'][0]
 oss=[p for p in d['results'] if p['code']=='aliyun_oss'][0]
-print('%s|%s|%s|%s|%s|%s|%s' % (d['count'], len(codes), all(c in codes for c in ['wechat_pay','aliyun_sms','aliyun_oss','yspay','ehq_sign']), wp['adapter_registered'], sms['adapter_registered'], oss['adapter_registered'], wp['tenant_stats']['total']))")
-ast_eq "注册表（5 插件/wechat_pay+aliyun_sms+aliyun_oss 已接入/无租户开通）" "5|5|True|True|True|True|0" "$LIST_CHECK"
+douyin=[p for p in d['results'] if p['code']=='douyin'][0]
+print('%s|%s|%s|%s|%s|%s|%s|%s' % (d['count'], len(codes), all(c in codes for c in ['wechat_pay','aliyun_sms','aliyun_oss','yspay','ehq_sign','douyin']), wp['adapter_registered'], sms['adapter_registered'], oss['adapter_registered'], douyin['adapter_registered'], wp['tenant_stats']['total']))")
+ast_eq "注册表（6 插件/wechat_pay+aliyun_sms+aliyun_oss+douyin 已接入/无租户开通）" "6|6|True|True|True|True|True|0" "$LIST_CHECK"
 
 echo "== 3. [PLG-1] 详情/目录基线与状态机门禁 =="
 req "插件详情" 200 "$OUT/detail0.json" "${PAUTH[@]}" "$BASE/console/api/service-plugins/wechat_pay/"
@@ -204,7 +205,7 @@ import json
 d=json.load(open('$OUT/tp0.json'))
 wp=[r for r in d['results'] if r['code']=='wechat_pay'][0]
 print('%s|%s|%s|%s' % (len(d['results']), wp['status'], wp['status_label'], wp['config_ready']))")
-ast_eq "租户目录（5 项/wechat_pay 未开通）" "5|none|未开通|False" "$T0"
+ast_eq "租户目录（6 项/wechat_pay 未开通）" "6|none|未开通|False" "$T0"
 
 req "未申请直接审核通过 → 404" 404 "$OUT/e1.json" -X POST "${PAUTH[@]}" -d '{"plugin":"wechat_pay","action":"approve"}' "$BASE/console/api/tenants/$TENANT/service-plugins/action/"
 req "未申请直接启用 → 404" 404 "$OUT/e2.json" -X POST "${PAUTH[@]}" -d '{"plugin":"wechat_pay","action":"enable"}' "$BASE/console/api/tenants/$TENANT/service-plugins/action/"
@@ -1349,7 +1350,7 @@ print('%s|%s' % (by.get('yspay'), by.get('ehq_sign')))
 ast_eq "双插件回到未开通" "none|none" "$REST"
 # 银盛/大鸿签为纯 tenant_own（Schema 无平台字段，platform_config_ready 恒 True），复位以目录 none 为准
 
-echo "== 31. 终清理与基线还原（五插件复位） =="
+echo "== 31. 终清理与基线还原（六插件复位） =="
 OUT="$OUTROOT/s6"; mkdir -p "$OUT"
 assert_clean "终清理"
 req "租户插件目录还原" 200 "$OUT/tp.json" "${PAUTH[@]}" "$BASE/console/api/tenants/$TENANT/service-plugins/"
@@ -1357,8 +1358,8 @@ REST_5=$("$PY" -c "
 import json
 d=json.load(open('$OUT/tp.json'))['results']
 by={r['code']: r['status'] for r in d}
-print('|'.join(by.get(c, 'MISSING') for c in ['wechat_pay','aliyun_sms','aliyun_oss','yspay','ehq_sign']))")
-ast_eq "五插件回到未开通" "none|none|none|none|none" "$REST_5"
+print('|'.join(by.get(c, 'MISSING') for c in ['wechat_pay','aliyun_sms','aliyun_oss','yspay','ehq_sign','douyin']))")
+ast_eq "六插件回到未开通" "none|none|none|none|none|none" "$REST_5"
 # yspay/ehq_sign 无平台字段（tenant_own 单模式），平台凭证复位仅校验其余三插件
 for CODE in wechat_pay aliyun_sms aliyun_oss; do
   req "插件详情（$CODE 平台凭证复位）" 200 "$OUT/det_$CODE.json" "${PAUTH[@]}" "$BASE/console/api/service-plugins/$CODE/"

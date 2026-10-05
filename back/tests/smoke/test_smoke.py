@@ -1130,3 +1130,65 @@ def test_p4_merchant_console_menu_seed():
 
     mig = Path(__file__).resolve().parents[2] / 'roles' / 'migrations' / '0009_p4_merchant_console_menu_seed.py'
     assert mig.exists()
+
+
+def test_p4_douyin_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/media/douyin/listings/': 'media_douyin_listings',
+        '/api/media/douyin/listings/1/sync/': 'media_douyin_sync',
+        '/api/media/douyin/listings/1/on-sale/': 'media_douyin_on_sale',
+        '/api/media/douyin/listings/1/off-sale/': 'media_douyin_off_sale',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p4_douyin_domain_contracts():
+    from tenants.modules import module_for_path
+
+    from listings import douyin
+    from listings.models import DouyinListing
+    from service_plugins.models import ServicePlugin
+    from service_plugins.protocol import get_adapter
+
+    fields = {f.name for f in DouyinListing._meta.get_fields()}
+    assert {'product', 'status', 'external_id', 'external_status',
+            'last_synced_at', 'sync_message', 'created_at', 'updated_at'} <= fields
+    assert DouyinListing._meta.ordering == ['-created_at']
+
+    adapter = get_adapter('douyin')
+    assert adapter is not None and adapter.code == 'douyin'
+    assert 'channel' in dict(ServicePlugin.Category.choices)
+
+    # 渠道类插件路径参与 media 模块开关
+    assert module_for_path('/api/media/douyin/listings/') == 'media'
+
+    assert callable(douyin.plugin_enabled)
+    assert callable(douyin.build_push_payload)
+    assert callable(douyin.sync_douyin_listing)
+    assert callable(douyin.set_douyin_shelf)
+    assert issubclass(douyin.DouyinError, Exception)
+
+
+def test_p4_douyin_serializer_keys():
+    from listings.serializers import DouyinListingSerializer
+
+    assert set(DouyinListingSerializer().fields) == {
+        'id', 'product_id', 'product_title', 'price_min', 'image_url',
+        'status', 'external_id', 'external_status',
+        'last_synced_at', 'sync_message', 'created_at', 'updated_at',
+    }
+
+
+def test_p4_douyin_migration_and_seed_exist():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for rel in (
+        'listings/migrations/0004_douyin_listing.py',
+        'service_plugins/migrations/0005_douyin_plugin.py',
+        'roles/migrations/0010_p4_media_douyin_menu_seed.py',
+    ):
+        assert (root / rel).exists(), rel

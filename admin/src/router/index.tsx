@@ -54,6 +54,9 @@ import SettlementDetail from '../views/settlement/SettlementDetail';
 import TransactionList from '../views/settlement/TransactionList';
 import CommissionRuleList from '../views/settlement/CommissionRuleList';
 
+// 自媒体渠道（P4-6/D15）
+import DouyinProducts from '../views/channels/DouyinProducts';
+
 // 评价管理
 import ReviewList from '../views/reviews/ReviewList';
 import ReviewDetail from '../views/reviews/ReviewDetail';
@@ -181,6 +184,8 @@ const router = createBrowserRouter([
       { path: 'settlement/:id', element: <SettlementDetail /> },
       { path: 'settlement/transactions', element: <TransactionList /> },
       { path: 'settlement/commission-rules', element: <CommissionRuleList /> },
+      // 自媒体渠道路由（P4-6/D15）
+      { path: 'channels/douyin', element: <DouyinProducts /> },
       // 评价管理路由
       { path: 'reviews', element: <ReviewList /> },
       { path: 'reviews/:id', element: <ReviewDetail /> },

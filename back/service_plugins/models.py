@@ -29,6 +29,7 @@ class ServicePlugin(models.Model):
         SMS = 'sms', '短信'
         STORAGE = 'storage', '存储'
         SIGN = 'sign', '电子签'
+        CHANNEL = 'channel', '渠道'
         OTHER = 'other', '其他'
 
     code = models.SlugField(max_length=64, unique=True, verbose_name='插件编码')

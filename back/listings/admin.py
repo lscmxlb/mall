@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import MallListing
+from .models import DouyinListing, MallListing
 
 
 @admin.register(MallListing)
@@ -9,3 +9,11 @@ class MallListingAdmin(admin.ModelAdmin):
     list_filter = ['status', 'is_featured']
     search_fields = ['product__title']
     raw_id_fields = ['product', 'merchant']
+
+
+@admin.register(DouyinListing)
+class DouyinListingAdmin(admin.ModelAdmin):
+    list_display = ['id', 'product', 'status', 'external_id', 'external_status', 'last_synced_at', 'created_at']
+    list_filter = ['status']
+    search_fields = ['product__title', 'external_id']
+    raw_id_fields = ['product']

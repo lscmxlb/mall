@@ -1,7 +1,7 @@
 """商城 listing 服务（D11）：listing 生命周期唯一入口。"""
 from django.utils import timezone
 
-from .models import MallListing
+from .models import DouyinListing, MallListing
 
 
 def ensure_mall_listing(product):
@@ -42,4 +42,14 @@ def set_shelf_status(product, status):
             listing.status = 'off_sale'
             listing.off_sale_at = timezone.now()
             listing.save(update_fields=['status', 'off_sale_at', 'updated_at'])
+    return listing
+
+
+def ensure_douyin_listing(product):
+    """返回商品的抖音 listing；不存在则创建（幂等，默认已下架、待同步）。"""
+    try:
+        return product.douyin_listing
+    except DouyinListing.DoesNotExist:
+        pass
+    listing, _ = DouyinListing.objects.get_or_create(product=product)
     return listing
