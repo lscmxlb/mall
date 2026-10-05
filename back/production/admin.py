@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import Bom, BomItem, ProductionOrder, ProductionOrderLine, ProductionOrderLog
+from .models import (
+    Bom,
+    BomItem,
+    ProductionOrder,
+    ProductionOrderCost,
+    ProductionOrderLine,
+    ProductionOrderLog,
+)
 
 
 class BomItemInline(admin.TabularInline):
@@ -22,6 +29,11 @@ class ProductionOrderLineInline(admin.TabularInline):
     extra = 0
 
 
+class ProductionOrderCostInline(admin.TabularInline):
+    model = ProductionOrderCost
+    extra = 0
+
+
 @admin.register(ProductionOrder)
 class ProductionOrderAdmin(admin.ModelAdmin):
     list_display = ['code', 'sku', 'quantity', 'produced_quantity', 'waste_quantity',
@@ -29,7 +41,7 @@ class ProductionOrderAdmin(admin.ModelAdmin):
     list_filter = ['status']
     search_fields = ['code', 'sku__code', 'sku__product__title']
     list_select_related = ['sku', 'warehouse']
-    inlines = [ProductionOrderLineInline]
+    inlines = [ProductionOrderLineInline, ProductionOrderCostInline]
 
 
 @admin.register(ProductionOrderLog)

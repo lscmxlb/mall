@@ -8,6 +8,9 @@ BOM 展开规则：仅启用（active）版本的 BOM 参与展开；未挂启�
 半成品子件自动生成子单（draft）；领料 produce_issue、产出 produce_in 均经
 warehouse.services.record_movement 单一写入口；废品仅登记数量不计入完工；
 produced_quantity 达标自动结单。D19 审批接入见 P3-4。
+
+成本（P3-3，见 costing.py）：产出 produce_in 先打运行单位成本快照，完工结单时
+finalize_order_cost 按「（材料+工费）/合格数量」统一回填终值并卷积产出 SKU 成本。
 """
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
@@ -19,6 +22,7 @@ from core.services import next_number
 from warehouse.models import Warehouse
 from warehouse.services import record_movement
 
+from . import costing
 from .models import (
     Bom,
     BomItem,
@@ -415,9 +419,11 @@ def produce_output(order, quantity=0, waste_quantity=0, operator=None, remark=''
         )
 
     if quantity > 0:
+        running_unit = costing.calc_unit_cost(
+            costing.total_cost(order), order.produced_quantity + quantity)
         record_movement(
             sku=order.sku, warehouse=order.warehouse, biz_type='produce_in',
-            quantity=quantity, biz_ref=order.code,
+            quantity=quantity, unit_cost=running_unit, biz_ref=order.code,
             operator=operator, remark=f'生产入库 {order.code}',
         )
     order.produced_quantity += quantity
@@ -436,6 +442,7 @@ def produce_output(order, quantity=0, waste_quantity=0, operator=None, remark=''
         order.save(update_fields=[
             'produced_quantity', 'waste_quantity', 'status', 'completed_at', 'updated_at'])
         _log(order, 'completed', description + '，产量达标自动结单', operator)
+        costing.finalize_order_cost(order, operator=operator)
     else:
         if order.status == ProductionOrder.Status.CONFIRMED:
             order.status = ProductionOrder.Status.IN_PROGRESS

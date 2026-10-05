@@ -173,6 +173,38 @@ class ProductionOrderLine(models.Model):
         return self.required_quantity - self.issued_quantity
 
 
+class ProductionOrderCost(models.Model):
+    """生产费用行（D24）：人工/制造费用等工费录入，完工时按合格产出分摊。"""
+
+    class CostType(models.TextChoices):
+        LABOR = 'labor', '人工费用'
+        MANUFACTURING = 'manufacturing', '制造费用'
+        OTHER = 'other', '其他费用'
+
+    order = models.ForeignKey(
+        ProductionOrder, on_delete=models.CASCADE,
+        related_name='cost_lines', verbose_name='生产单',
+    )
+    cost_type = models.CharField(
+        max_length=20, choices=CostType.choices, default=CostType.LABOR, verbose_name='费用类型',
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name='金额')
+    remark = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='production_costs_created', verbose_name='录入人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '生产费用行'
+        verbose_name_plural = '生产费用行'
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.order.code} - {self.get_cost_type_display()} ¥{self.amount}'
+
+
 class ProductionOrderLog(models.Model):
     """生产单操作日志：状态流转、领料与产出留痕。"""
 

@@ -2,7 +2,14 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from .models import Bom, BomItem, ProductionOrder, ProductionOrderLine, ProductionOrderLog
+from .models import (
+    Bom,
+    BomItem,
+    ProductionOrder,
+    ProductionOrderCost,
+    ProductionOrderLine,
+    ProductionOrderLog,
+)
 
 
 class BomItemSerializer(serializers.ModelSerializer):
@@ -161,6 +168,29 @@ class ProduceSerializer(serializers.Serializer):
         if not attrs.get('quantity') and not attrs.get('waste_quantity'):
             raise serializers.ValidationError('合格品与废品数量不能同时为 0')
         return attrs
+
+
+class ProductionCostSerializer(serializers.ModelSerializer):
+    cost_type_display = serializers.CharField(source='get_cost_type_display', read_only=True)
+    username = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductionOrderCost
+        fields = ['id', 'cost_type', 'cost_type_display', 'amount', 'remark', 'username', 'created_at']
+
+    def get_username(self, obj):
+        return obj.created_by.username if obj.created_by else ''
+
+
+class ProductionCostWriteSerializer(serializers.Serializer):
+    """费用行入参：类型/金额/备注。"""
+
+    cost_type = serializers.ChoiceField(
+        choices=ProductionOrderCost.CostType.choices, required=False,
+        default=ProductionOrderCost.CostType.LABOR,
+    )
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    remark = serializers.CharField(required=False, allow_blank=True, max_length=300)
 
 
 class ProductionOrderLogSerializer(serializers.ModelSerializer):

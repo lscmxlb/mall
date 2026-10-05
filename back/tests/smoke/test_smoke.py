@@ -283,3 +283,48 @@ def test_p3_order_derived_fields():
     assert order.is_sub_order is True
     line = ProductionOrderLine(required_quantity=20, issued_quantity=5)
     assert line.outstanding_quantity == 15
+
+
+def test_p3_cost_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/production/orders/1/costs/': 'production_order_costs',
+        '/api/production/orders/1/costs/add/': 'production_order_cost_add',
+        '/api/production/orders/1/costs/3/delete/': 'production_order_cost_delete',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p3_cost_domain_contracts():
+    from tenants.modules import module_for_path
+
+    from production import costing
+    from production.models import ProductionOrderCost
+
+    assert set(ProductionOrderCost.CostType.values) == {'labor', 'manufacturing', 'other'}
+    cost_fields = {f.name for f in ProductionOrderCost._meta.get_fields()}
+    assert {'order', 'cost_type', 'amount', 'remark', 'created_by', 'created_at'} <= cost_fields
+    assert ProductionOrderCost._meta.get_field('order').remote_field.related_name == 'cost_lines'
+    assert ProductionOrderCost._meta.ordering == ['id']
+
+    assert module_for_path('/api/production/orders/1/costs/') == 'production'
+
+    for fn in (costing.calc_unit_cost, costing.material_cost, costing.labor_cost,
+               costing.total_cost, costing.material_breakdown, costing.cost_summary,
+               costing.add_cost_line, costing.delete_cost_line, costing.finalize_order_cost):
+        assert callable(fn)
+
+
+def test_p3_cost_calc_unit_cost():
+    from decimal import Decimal
+
+    from production import costing
+
+    assert costing.calc_unit_cost(Decimal('300'), 2) == Decimal('150.00')
+    assert costing.calc_unit_cost(Decimal('100'), 3) == Decimal('33.33')
+    assert costing.calc_unit_cost(Decimal('0'), 5) is None
+    assert costing.calc_unit_cost(Decimal('100'), 0) is None
+    assert costing.calc_unit_cost(None, 5) is None
+    assert costing.calc_unit_cost(Decimal('100'), -1) is None

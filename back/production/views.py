@@ -10,7 +10,7 @@ from products.models import Sku
 from roles.permissions import require_permission
 from warehouse.models import Warehouse
 
-from . import services
+from . import costing, services
 from .models import Bom, ProductionOrder
 from .serializers import (
     BomListSerializer,
@@ -18,6 +18,8 @@ from .serializers import (
     BomWriteSerializer,
     IssueSerializer,
     ProduceSerializer,
+    ProductionCostSerializer,
+    ProductionCostWriteSerializer,
     ProductionOrderListSerializer,
     ProductionOrderLogSerializer,
     ProductionOrderSerializer,
@@ -418,3 +420,54 @@ def order_logs(request, pk):
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = ProductionOrderLogSerializer(order.logs.select_related('user'), many=True)
     return Response({'results': serializer.data})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:cost:view')
+def order_costs(request, pk):
+    """成本汇总：材料明细 + 工费合计 + 总成本 + 单位成本 + 产出/废品。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(_jsonable(costing.cost_summary(order)))
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:cost:create')
+def order_cost_add(request, pk):
+    """录入工费费用行（人工/制造费用；完工后成本封账）。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ProductionCostWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        cost = costing.add_cost_line(
+            order, cost_type=data['cost_type'], amount=data['amount'],
+            remark=data.get('remark', ''), operator=request.user,
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionCostSerializer(cost).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:cost:delete')
+def order_cost_delete(request, pk, cost_id):
+    """删除工费费用行（完工后成本封账）。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    cost = order.cost_lines.filter(pk=cost_id).first()
+    if cost is None:
+        return Response({'error': '费用行不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        costing.delete_cost_line(order, cost)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'success': True})

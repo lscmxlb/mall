@@ -21,4 +21,9 @@ urlpatterns = [
     path('orders/<int:pk>/cancel/', views.order_cancel, name='production_order_cancel'),
     path('orders/<int:pk>/delete/', views.order_delete, name='production_order_delete'),
     path('orders/<int:pk>/logs/', views.order_logs, name='production_order_logs'),
+
+    path('orders/<int:pk>/costs/', views.order_costs, name='production_order_costs'),
+    path('orders/<int:pk>/costs/add/', views.order_cost_add, name='production_order_cost_add'),
+    path('orders/<int:pk>/costs/<int:cost_id>/delete/', views.order_cost_delete,
+         name='production_order_cost_delete'),
 ]
