@@ -30,7 +30,7 @@ jobs:
           products cart orders tools settlement express brand articles content
           roles api_management data_visualization merchants social batch users
           marketing reviews authentication audit warehouse core finance
-          console tenants
+          console tenants partners purchase
 
   admin:
     runs-on: ubuntu-latest
