@@ -44,6 +44,8 @@ class ProductSerializer(serializers.ModelSerializer):
     tax_rate_name = serializers.CharField(source='tax_rate.name', read_only=True, default='')
     is_featured = serializers.SerializerMethodField()
     listing_status = serializers.SerializerMethodField()
+    merchant_id = serializers.SerializerMethodField()
+    merchant_name = serializers.SerializerMethodField()
     skus = serializers.SerializerMethodField()
     price_min = serializers.SerializerMethodField()
     price_max = serializers.SerializerMethodField()
@@ -56,7 +58,8 @@ class ProductSerializer(serializers.ModelSerializer):
             'status', 'published_at', 'created_by', 'updated_by',
             'created_at', 'updated_at', 'categories', 'tags',
             'featured_image', 'material_type', 'material_type_display', 'has_specs',
-            'weight', 'dimensions', 'is_featured', 'listing_status', 'tax_rate', 'tax_rate_name',
+            'weight', 'dimensions', 'is_featured', 'listing_status',
+            'merchant_id', 'merchant_name', 'tax_rate', 'tax_rate_name',
             'min_order_quantity', 'max_purchase_quantity',
             'skus', 'price_min', 'price_max', 'stock',
         ]
@@ -69,6 +72,14 @@ class ProductSerializer(serializers.ModelSerializer):
     def get_listing_status(self, obj):
         listing = getattr(obj, 'mall_listing', None)
         return listing.status if listing else None
+
+    def get_merchant_id(self, obj):
+        listing = getattr(obj, 'mall_listing', None)
+        return listing.merchant_id if listing else None
+
+    def get_merchant_name(self, obj):
+        listing = getattr(obj, 'mall_listing', None)
+        return listing.merchant.name if listing and listing.merchant else None
 
     def _stock_info(self, obj):
         # 暂存于实例，避免同一商品多次查询 SKU 与库存

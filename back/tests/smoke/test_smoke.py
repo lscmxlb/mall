@@ -852,3 +852,86 @@ def test_p4_product_is_featured_removed_from_model():
     from products.models import Product
 
     assert 'is_featured' not in {f.name for f in Product._meta.get_fields()}
+
+
+# ============================================================
+# Phase 4 渠道扩展（P4-2 入驻商档案与商品归属，D8）
+# ============================================================
+
+def test_p4_merchant_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/merchants/': 'merchant_list',
+        '/api/merchants/create/': 'merchant_create',
+        '/api/merchants/assign-products/': 'merchant_assign_products',
+        '/api/merchants/1/': 'merchant_detail',
+        '/api/merchants/1/update/': 'merchant_update',
+        '/api/merchants/1/delete/': 'merchant_delete',
+        '/api/merchants/1/approve/': 'merchant_approve',
+        '/api/merchants/1/reject/': 'merchant_reject',
+        '/api/merchants/1/suspend/': 'merchant_suspend',
+        '/api/merchants/1/resume/': 'merchant_resume',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p4_merchant_domain_contracts():
+    from merchants.models import Merchant
+
+    assert {c for c, _ in Merchant.STATUS_CHOICES} == {'pending', 'approved', 'suspended', 'rejected'}
+    fields = {f.name for f in Merchant._meta.get_fields()}
+    assert {'code', 'name', 'logo', 'description', 'contact_name', 'phone',
+            'business_license', 'license_number', 'status', 'commission_rate',
+            'owner', 'approved_at', 'approved_by', 'review_comment'} <= fields
+    assert Merchant._meta.get_field('code').unique is True
+    assert Merchant._meta.get_field('logo').remote_field.on_delete.__name__ == 'SET_NULL'
+
+
+def test_p4_merchant_services_contract():
+    from merchants.services import (
+        MerchantError,
+        approve_merchant,
+        assign_listing_merchant,
+        create_merchant,
+        reject_merchant,
+        resume_merchant,
+        suspend_merchant,
+        update_merchant,
+    )
+
+    for func in (create_merchant, update_merchant, approve_merchant, reject_merchant,
+                 suspend_merchant, resume_merchant, assign_listing_merchant):
+        assert callable(func)
+    assert issubclass(MerchantError, Exception)
+
+
+def test_p4_merchant_serializer_keys():
+    from merchants.serializers import MerchantDetailSerializer, MerchantListSerializer
+
+    detail_fields = MerchantDetailSerializer().fields
+    assert {'code', 'name', 'logo_id', 'business_license_id', 'status',
+            'status_display', 'commission_rate', 'review_comment'} <= set(detail_fields)
+    assert MerchantDetailSerializer().fields['code'].read_only is True
+    list_fields = MerchantListSerializer().fields
+    assert {'id', 'code', 'name', 'status', 'contact_name', 'phone',
+            'commission_rate', 'logo_url'} <= set(list_fields)
+
+
+def test_p4_product_merchant_field_removed_from_model():
+    from listings.models import MallListing
+    from products.models import Product
+
+    assert 'merchant' not in {f.name for f in Product._meta.get_fields()}
+    listing_merchant = MallListing._meta.get_field('merchant')
+    assert listing_merchant.remote_field.model.__name__ == 'Merchant'
+    assert listing_merchant.remote_field.on_delete.__name__ == 'SET_NULL'
+
+
+def test_p4_merchant_category_legacy_removed():
+    import merchants.models as merchants_models
+
+    assert not hasattr(merchants_models, 'MerchantCategory')
+    assert not hasattr(merchants_models, 'MerchantApplication')
+    assert not hasattr(merchants_models, 'MerchantEmployee')

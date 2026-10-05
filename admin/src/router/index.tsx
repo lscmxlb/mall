@@ -37,11 +37,10 @@ import TaskDashboard from '../views/tools/TaskDashboard';
 // API管理相关导入
 import APIManagementView from '../views/APIManagementView';
 
-// 商户管理
+// 入驻商管理
 import MerchantList from '../views/merchants/MerchantList';
 import MerchantDetail from '../views/merchants/MerchantDetail';
 import MerchantForm from '../views/merchants/MerchantForm';
-import ApplicationList from '../views/merchants/ApplicationList';
 
 // 结算与财务
 import SettlementList from '../views/settlement/SettlementList';
@@ -52,9 +51,6 @@ import CommissionRuleList from '../views/settlement/CommissionRuleList';
 // 评价管理
 import ReviewList from '../views/reviews/ReviewList';
 import ReviewDetail from '../views/reviews/ReviewDetail';
-
-// 商户看板
-import MerchantOverview from '../views/merchant-dashboard/MerchantOverview';
 
 // Phase 1 P0 - 新增
 import Cart from '../views/Cart';
@@ -164,12 +160,11 @@ const router = createBrowserRouter([
       { path: 'workflow/assignments/:recordId', element: <ApprovalAssignmentManagement /> },
       // 工具路由
       { path: 'tools/tasks', element: <ScheduledTaskManagement /> },
-      // 商户管理路由
+      // 入驻商管理路由
       { path: 'merchants', element: <MerchantList /> },
       { path: 'merchants/create', element: <MerchantForm /> },
       { path: 'merchants/:id', element: <MerchantDetail /> },
       { path: 'merchants/:id/edit', element: <MerchantForm /> },
-      { path: 'merchants/applications', element: <ApplicationList /> },
       // 结算与财务路由
       { path: 'settlement', element: <SettlementList /> },
       { path: 'settlement/:id', element: <SettlementDetail /> },
@@ -178,8 +173,6 @@ const router = createBrowserRouter([
       // 评价管理路由
       { path: 'reviews', element: <ReviewList /> },
       { path: 'reviews/:id', element: <ReviewDetail /> },
-      // 商户看板路由
-      { path: 'merchant-dashboard/:merchantId', element: <MerchantOverview /> },
       // Phase 1 P0 - 新增路由
       { path: 'cart', element: <Cart /> },
       { path: 'aftersales', element: <AftersaleList /> },

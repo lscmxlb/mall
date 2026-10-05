@@ -3,7 +3,6 @@ from .models import CommissionRule, Settlement, Transaction
 
 
 class CommissionRuleSerializer(serializers.ModelSerializer):
-    category_name = serializers.CharField(source='category.name', read_only=True)
 
     class Meta:
         model = CommissionRule

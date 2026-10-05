@@ -9,7 +9,7 @@ from rest_framework.authtoken.models import Token
 User = get_user_model()
 
 from orders.models import Channel, Order, OrderAftersale, OrderAftersaleStatusHistory, OrderStatusHistory
-from merchants.models import Merchant, MerchantCategory
+from merchants.models import Merchant
 
 
 class AftersaleModelTest(TestCase):
@@ -19,7 +19,7 @@ class AftersaleModelTest(TestCase):
         self.user = User.objects.create_user(username='buyer', password='pass123')
         self.admin = User.objects.create_superuser(username='admin', password='admin123', email='admin@test.com')
         self.merchant = Merchant.objects.create(
-            name='测试商户', slug='test-merchant', owner=self.user, status='approved'
+            code='MT-TEST-AFTERSALE', name='测试入驻商', owner=self.user, status='approved'
         )
         self.order = Order.objects.create(
             user=self.user,
@@ -63,7 +63,7 @@ class AftersaleAPITest(TestCase):
         self.user_token = Token.objects.create(user=self.user)
         self.client = Client()
         self.merchant = Merchant.objects.create(
-            name='测试商户', slug='test-merchant', owner=self.user, status='approved'
+            code='MT-TEST-AFTERSALE', name='测试入驻商', owner=self.user, status='approved'
         )
         self.order = Order.objects.create(
             user=self.user, merchant=self.merchant,
@@ -236,7 +236,7 @@ class OrderStatusHistoryTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='buyer', password='pass123')
         self.merchant = Merchant.objects.create(
-            name='测试商户', slug='test-merchant', owner=self.user, status='approved'
+            code='MT-TEST-AFTERSALE', name='测试入驻商', owner=self.user, status='approved'
         )
         self.order = Order.objects.create(
             user=self.user, merchant=self.merchant,

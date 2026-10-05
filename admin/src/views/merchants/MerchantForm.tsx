@@ -1,10 +1,58 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Space, Select, Switch, InputNumber, message, Card, Divider } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import { Form, Input, Button, Space, message, Card, Divider, InputNumber, Upload, Tag } from 'antd';
+import { ArrowLeftOutlined, UploadOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { merchantApi } from '../../services/merchantApi';
 
 const { TextArea } = Input;
+
+interface MediaValue {
+  id?: number;
+  url?: string;
+}
+
+const MediaUpload: React.FC<{ value?: MediaValue; onChange?: (v?: MediaValue) => void }> = ({ value, onChange }) => {
+  const [uploading, setUploading] = useState(false);
+
+  const handleUpload = async (file: File) => {
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('title', file.name);
+      fd.append('file_type', 'image');
+      const res = await merchantApi.uploadMedia(fd);
+      const media = res?.data ?? res;
+      onChange?.({ id: media.id, url: media.url });
+      message.success('上传成功');
+    } catch (e: any) {
+      message.error(e?.message || '上传失败');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  if (value?.url) {
+    return (
+      <Space>
+        <img src={value.url} alt="素材" style={{ maxWidth: 160, maxHeight: 120, objectFit: 'contain', border: '1px solid #f0f0f0', borderRadius: 4 }} />
+        <Button size="small" danger onClick={() => onChange?.(undefined)}>移除</Button>
+      </Space>
+    );
+  }
+  return (
+    <Upload
+      showUploadList={false}
+      accept="image/*"
+      beforeUpload={(file) => { handleUpload(file as unknown as File); return false; }}
+    >
+      <Button icon={<UploadOutlined />} loading={uploading}>上传图片</Button>
+    </Upload>
+  );
+};
+
+const statusColors: Record<string, string> = { pending: 'orange', approved: 'green', suspended: 'red', rejected: 'default' };
+const statusLabels: Record<string, string> = { pending: '待审核', approved: '已通过', suspended: '已停用', rejected: '已驳回' };
 
 const MerchantForm: React.FC = () => {
   const [form] = Form.useForm();
@@ -12,55 +60,57 @@ const MerchantForm: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [loading, setLoading] = useState(false);
   const [isEditing] = useState(!!id);
-  const [categories, setCategories] = useState<any[]>([]);
+  const [merchant, setMerchant] = useState<any>(null);
 
   useEffect(() => {
-    fetchCategories();
     if (id) loadMerchant(Number(id));
   }, [id]);
-
-  const fetchCategories = async () => {
-    try {
-      const res = await merchantApi.categories();
-      const list = Array.isArray(res.data?.results) ? res.data.results
-        : Array.isArray(res.data) ? res.data
-        : Array.isArray(res.results) ? res.results
-        : [];
-      setCategories(list);
-    } catch { /* ignore */ }
-  };
 
   const loadMerchant = async (merchantId: number) => {
     try {
       const res = await merchantApi.detail(merchantId);
       const data = res?.data ?? res;
+      setMerchant(data);
       form.setFieldsValue({
-        name: data.name, slug: data.slug, phone: data.phone, description: data.description,
-        category: data.category, address: data.address, city: data.city, district: data.district,
-        latitude: data.latitude, longitude: data.longitude, service_radius: data.service_radius,
+        name: data.name,
+        contact_name: data.contact_name,
+        phone: data.phone,
+        description: data.description,
+        license_number: data.license_number,
         commission_rate: data.commission_rate ? Number(data.commission_rate) * 100 : undefined,
-        is_delivery: data.is_delivery, delivery_fee: data.delivery_fee,
-        min_order_amount: data.min_order_amount, status: data.status,
+        logo: data.logo ? { id: data.logo.id, url: data.logo.url } : undefined,
+        business_license: data.business_license ? { id: data.business_license.id, url: data.business_license.url } : undefined,
       });
     } catch {
-      message.error('加载商户信息失败');
+      message.error('加载入驻商信息失败');
     }
   };
 
   const onFinish = async (values: any) => {
     setLoading(true);
     try {
-      const data = { ...values, commission_rate: values.commission_rate ? values.commission_rate / 100 : undefined };
+      const data = {
+        name: values.name,
+        contact_name: values.contact_name || '',
+        phone: values.phone || '',
+        description: values.description || '',
+        license_number: values.license_number || '',
+        commission_rate: values.commission_rate !== undefined && values.commission_rate !== null
+          ? values.commission_rate / 100
+          : null,
+        logo_id: values.logo?.id ?? null,
+        business_license_id: values.business_license?.id ?? null,
+      };
       if (id) {
         await merchantApi.update(Number(id), data);
-        message.success('商户更新成功');
+        message.success('入驻商更新成功');
       } else {
         await merchantApi.create(data);
-        message.success('商户创建成功');
+        message.success('入驻商创建成功');
       }
       navigate('/merchants');
-    } catch {
-      message.error('提交失败');
+    } catch (e: any) {
+      message.error(e?.message || '提交失败');
     } finally {
       setLoading(false);
     }
@@ -69,58 +119,42 @@ const MerchantForm: React.FC = () => {
   return (
     <div>
       <Button icon={<ArrowLeftOutlined />} style={{ marginBottom: 16 }} onClick={() => navigate('/merchants')}>返回</Button>
-      <Card title={isEditing ? '编辑商户' : '新增商户'}>
-        <Form form={form} layout="vertical" onFinish={onFinish} initialValues={{ status: 'pending', is_delivery: false }}>
+      <Card title={isEditing ? `编辑入驻商${merchant?.code ? `（${merchant.code}）` : ''}` : '新增入驻商'}>
+        <Form form={form} layout="vertical" onFinish={onFinish}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
-            <Form.Item name="name" label="商户名称" rules={[{ required: true, message: '请输入商户名称' }]}>
+            <Form.Item name="name" label="入驻商名称" rules={[{ required: true, message: '请输入入驻商名称' }]}>
               <Input />
             </Form.Item>
-            <Form.Item name="slug" label="URL标识" rules={[{ required: true, message: '请输入URL标识' }]}>
+            <Form.Item label="状态">
+              {isEditing && merchant ? (
+                <Tag color={statusColors[merchant.status]}>{statusLabels[merchant.status]}</Tag>
+              ) : (
+                <Tag color="orange">待审核（创建后生效）</Tag>
+              )}
+            </Form.Item>
+            <Form.Item name="contact_name" label="联系人">
               <Input />
             </Form.Item>
             <Form.Item name="phone" label="联系电话">
               <Input />
             </Form.Item>
-            <Form.Item name="category" label="商户类目">
-              <Select>
-                {categories.map(c => <Select.Option key={c.id} value={c.id}>{c.name}</Select.Option>)}
-              </Select>
-            </Form.Item>
-            <Form.Item name="city" label="城市">
+            <Form.Item name="license_number" label="营业执照号">
               <Input />
             </Form.Item>
-            <Form.Item name="district" label="区县">
-              <Input />
-            </Form.Item>
-            <Form.Item name="address" label="详细地址">
-              <Input />
-            </Form.Item>
-            <Form.Item name="status" label="状态">
-              <Select>
-                <Select.Option value="pending">待审核</Select.Option>
-                <Select.Option value="approved">已通过</Select.Option>
-                <Select.Option value="suspended">已暂停</Select.Option>
-                <Select.Option value="rejected">已拒绝</Select.Option>
-              </Select>
-            </Form.Item>
-            <Form.Item name="commission_rate" label="抽佣比例(%)">
-              <InputNumber min={0} max={100} step={0.5} style={{ width: '100%' }} addonAfter="%" />
-            </Form.Item>
-            <Form.Item name="service_radius" label="服务半径(km)">
-              <InputNumber min={0} step={0.5} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="is_delivery" label="支持配送" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            <Form.Item name="delivery_fee" label="配送费" dependencies={['is_delivery']}>
-              <InputNumber min={0} step={0.5} style={{ width: '100%' }} prefix="¥" />
-            </Form.Item>
-            <Form.Item name="min_order_amount" label="起送金额">
-              <InputNumber min={0} step={1} style={{ width: '100%' }} prefix="¥" />
+            <Form.Item name="commission_rate" label="佣金率覆盖（空=按类目）">
+              <InputNumber min={0} max={100} step={0.5} style={{ width: '100%' }} addonAfter="%" placeholder="留空按类目抽佣" />
             </Form.Item>
           </div>
-          <Divider />
-          <Form.Item name="description" label="商户简介">
+          <Divider orientation="left">资质素材</Divider>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <Form.Item name="logo" label="Logo">
+              <MediaUpload />
+            </Form.Item>
+            <Form.Item name="business_license" label="营业执照">
+              <MediaUpload />
+            </Form.Item>
+          </div>
+          <Form.Item name="description" label="简介">
             <TextArea rows={3} />
           </Form.Item>
           <Form.Item>

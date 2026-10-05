@@ -273,12 +273,10 @@ class StockMovementModelTest(TestCase):
 class PayRequestLogModelTest(TestCase):
     def test_pay_request_log_creation(self):
         from orders.models import Channel, PayRequestLog, Order
-        from merchants.models import Merchant, MerchantCategory
-        cat = MerchantCategory.objects.create(name='测试类目', slug='test')
+        from merchants.models import Merchant
         owner = _create_user('owner1')
         merchant = Merchant.objects.create(
-            name='测试商户', slug='test-merchant',
-            category=cat, status='approved', owner=owner
+            code='MT-TEST-0001', name='测试入驻商', status='approved', owner=owner,
         )
         user = _create_user()
         channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})

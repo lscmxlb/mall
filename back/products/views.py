@@ -36,6 +36,14 @@ def product_list(request):
     if category_id:
         qs = qs.filter(categories__id=category_id)
 
+    # 入驻商归属筛选（D8：归属单一来源=listing.merchant；merchant_id=self 查自营）
+    merchant_id = request.GET.get('merchant_id')
+    if merchant_id:
+        if merchant_id == 'self':
+            qs = qs.filter(Q(mall_listing__isnull=True) | Q(mall_listing__merchant__isnull=True))
+        else:
+            qs = qs.filter(mall_listing__merchant_id=merchant_id)
+
     # 价格筛选（SKU 口径，§7.1 价格挂 SKU）
     min_price = request.GET.get('min_price')
     max_price = request.GET.get('max_price')

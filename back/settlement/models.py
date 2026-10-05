@@ -3,12 +3,8 @@ from django.conf import settings
 
 
 class CommissionRule(models.Model):
-    """抽佣规则"""
+    """抽佣规则（P4-4 重建为商品分类维度）"""
     name = models.CharField(max_length=100, verbose_name='规则名称')
-    category = models.ForeignKey(
-        'merchants.MerchantCategory', on_delete=models.SET_NULL, null=True, blank=True,
-        related_name='commission_rules', verbose_name='适用类目'
-    )
     rate = models.DecimalField(
         max_digits=5, decimal_places=4,
         verbose_name='抽佣比例（如0.05=5%）'
@@ -29,8 +25,7 @@ class CommissionRule(models.Model):
         ordering = ['-is_active', 'effective_from']
 
     def __str__(self):
-        cat_name = self.category.name if self.category else '全局'
-        return f'{self.name} - {cat_name} ({self.rate*100}%)'
+        return f'{self.name} ({self.rate*100}%)'
 
 
 class Settlement(models.Model):

@@ -4,6 +4,7 @@ import { SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined } from '@ant
 import { useNavigate } from 'react-router-dom';
 import { productApi } from '../../services/api';
 import { apiClient } from '../../services/apiClient';
+import { merchantApi } from '../../services/merchantApi';
 
 const { RangePicker } = DatePicker;
 const { TextArea } = Input;
@@ -19,6 +20,8 @@ interface Product {
   has_specs: boolean;
   is_featured: boolean;
   listing_status?: 'on_sale' | 'off_sale' | null;
+  merchant_id?: number | null;
+  merchant_name?: string | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -36,6 +39,7 @@ const ProductList: React.FC = () => {
   const [filters, setFilters] = useState({
     title: '',
     status: '',
+    merchantId: '',
     minPrice: '',
     maxPrice: '',
     startDate: '',
@@ -51,6 +55,22 @@ const ProductList: React.FC = () => {
     description: '',
   });
 
+  // 入驻商归属（D8）
+  const [merchants, setMerchants] = useState<{ id: number; name: string }[]>([]);
+  const [assignModalVisible, setAssignModalVisible] = useState(false);
+  const [assignMerchantId, setAssignMerchantId] = useState<number | null>(null);
+  const [assigning, setAssigning] = useState(false);
+
+  useEffect(() => {
+    const loadMerchants = async () => {
+      try {
+        const res = await merchantApi.list({ status: 'approved', page_size: 100 });
+        setMerchants(res?.data?.results ?? []);
+      } catch { /* 无入驻商时下拉为空 */ }
+    };
+    loadMerchants();
+  }, []);
+
   // 获取产品列表
   const fetchProducts = async (page = 1, pageSize = 10) => {
     setLoading(true);
@@ -62,6 +82,7 @@ const ProductList: React.FC = () => {
       
       if (filters.title) params.title = filters.title;
       if (filters.status) params.status = filters.status;
+      if (filters.merchantId) params.merchant_id = filters.merchantId;
       if (filters.minPrice) params.min_price = filters.minPrice;
       if (filters.maxPrice) params.max_price = filters.maxPrice;
       if (filters.startDate) params.start_date = filters.startDate;
@@ -120,6 +141,7 @@ const ProductList: React.FC = () => {
     setFilters({
       title: '',
       status: '',
+      merchantId: '',
       minPrice: '',
       maxPrice: '',
       startDate: '',
@@ -166,6 +188,34 @@ const ProductList: React.FC = () => {
   // 分页变化
   const handleTableChange = (pagination: any) => {
     fetchProducts(pagination.current, pagination.pageSize);
+  };
+
+  // 批量分配入驻商归属（merchant_id=null → 自营）
+  const openAssignModal = () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning('请选择要操作的商品');
+      return;
+    }
+    setAssignMerchantId(null);
+    setAssignModalVisible(true);
+  };
+
+  const executeAssign = async () => {
+    setAssigning(true);
+    try {
+      const res = await merchantApi.assignProducts({
+        product_ids: selectedRowKeys.map(Number),
+        merchant_id: assignMerchantId,
+      });
+      message.success(res?.data?.message || `已更新 ${selectedRowKeys.length} 个商品的归属`);
+      setSelectedRowKeys([]);
+      setAssignModalVisible(false);
+      fetchProducts(pagination.current, pagination.pageSize);
+    } catch (e: any) {
+      message.error(e?.message || '分配失败');
+    } finally {
+      setAssigning(false);
+    }
   };
 
   // 状态标签
@@ -250,6 +300,12 @@ const ProductList: React.FC = () => {
           {isFeatured ? '是' : '否'}
         </Tag>
       ),
+    },
+    {
+      title: '入驻商',
+      dataIndex: 'merchant_name',
+      key: 'merchant_name',
+      render: (name: string | null) => (name ? <Tag color="blue">{name}</Tag> : <Tag>自营</Tag>),
     },
     {
       title: '创建时间',
@@ -337,6 +393,20 @@ const ProductList: React.FC = () => {
             </select>
           </div>
           <div style={{ display: 'flex', alignItems: 'center' }}>
+            <span style={{ marginRight: 8 }}>入驻商:</span>
+            <Select
+              value={filters.merchantId || undefined}
+              onChange={(v) => setFilters({ ...filters, merchantId: v || '' })}
+              style={{ width: 160 }}
+              placeholder="全部"
+              allowClear
+              options={[
+                { value: 'self', label: '自营' },
+                ...merchants.map(m => ({ value: String(m.id), label: m.name })),
+              ]}
+            />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center' }}>
             <span style={{ marginRight: 8 }}>价格范围:</span>
             <Space.Compact>
               <Input
@@ -380,6 +450,9 @@ const ProductList: React.FC = () => {
       {selectedRowKeys.length > 0 && (
         <div style={{ marginBottom: 16, padding: '12px 16px', backgroundColor: '#e6f7ff', borderRadius: 4, display: 'flex', alignItems: 'center', gap: 12 }}>
           <span>已选择 <strong>{selectedRowKeys.length}</strong> 项</span>
+          <Button type="primary" size="small" onClick={openAssignModal}>
+            分配入驻商
+          </Button>
           <Button type="primary" danger size="small" onClick={handleBatchAction}>
             批量操作
           </Button>
@@ -404,6 +477,33 @@ const ProductList: React.FC = () => {
           onChange: (keys: React.Key[]) => setSelectedRowKeys(keys),
         }}
       />
+
+      {/* 分配入驻商 Modal */}
+      <Modal
+        title="分配入驻商归属"
+        open={assignModalVisible}
+        onOk={executeAssign}
+        onCancel={() => setAssignModalVisible(false)}
+        confirmLoading={assigning}
+        okText="确定"
+        cancelText="取消"
+      >
+        <div style={{ marginTop: 16 }}>
+          <p>将对 <strong>{selectedRowKeys.length}</strong> 个商品设置归属（归属唯一来源为商城 listing）</p>
+          <div>
+            <label style={{ display: 'block', marginBottom: 8 }}>入驻商：</label>
+            <Select
+              value={assignMerchantId ?? 'self'}
+              onChange={(v) => setAssignMerchantId(v === 'self' ? null : Number(v))}
+              style={{ width: '100%' }}
+              options={[
+                { value: 'self', label: '自营（不归属入驻商）' },
+                ...merchants.map(m => ({ value: String(m.id), label: m.name })),
+              ]}
+            />
+          </div>
+        </div>
+      </Modal>
 
       {/* Batch Operation Modal */}
       <Modal

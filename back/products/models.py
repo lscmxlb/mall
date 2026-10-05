@@ -14,11 +14,6 @@ class Product(ContentBase):
         ('finished', '成品'),
     ]
 
-    merchant = models.ForeignKey(
-        'merchants.Merchant', on_delete=models.CASCADE,
-        related_name='products', null=True, blank=True,
-        verbose_name='所属商户'
-    )
     categories = models.ManyToManyField(Category, blank=True, verbose_name='分类')
     tags = models.ManyToManyField(Tag, blank=True, verbose_name='标签')
     material_type = models.CharField(
@@ -66,7 +61,8 @@ class Product(ContentBase):
         ordering = ['-created_at']
 
     def __str__(self):
-        merchant_str = f' [{self.merchant.name}]' if self.merchant else ''
+        listing = getattr(self, 'mall_listing', None)
+        merchant_str = f' [{listing.merchant.name}]' if listing and listing.merchant else ''
         return f'{self.title}{merchant_str}'
 
     @property

@@ -15,16 +15,10 @@ from .serializers import (
 CACHE_TIMEOUT = 300
 
 
-def _update_merchant_counters(merchant):
-    """Recompute merchant rating and review count from published reviews."""
-    from merchants.models import Merchant
-    result = Review.objects.filter(
-        merchant=merchant, status='published'
-    ).aggregate(avg_rating=Avg('rating'), review_count=Count('id'))
-    merchant.rating = round(result['avg_rating'], 2) if result['avg_rating'] else 0
-    merchant.review_count = result['review_count'] or 0
-    merchant.save(update_fields=['rating', 'review_count'])
-    cache.delete(f'merchant_review_stats:{merchant.id}')
+def _invalidate_merchant_stats(merchant):
+    """评价变动后失效商户评价统计缓存（统计随查随算）。"""
+    if merchant is not None:
+        cache.delete(f'merchant_review_stats:{merchant.id}')
 
 
 # ========== 评价管理 ==========
@@ -110,7 +104,7 @@ def review_update(request, pk):
     serializer = ReviewCreateSerializer(review, data=request.data, partial=True, context={'request': request})
     if serializer.is_valid():
         review = serializer.save()
-        _update_merchant_counters(review.merchant)
+        _invalidate_merchant_stats(review.merchant)
         return Response(ReviewDetailSerializer(review, context={'request': request}).data)
     return Response(serializer.errors, status=400)
 
@@ -129,7 +123,7 @@ def review_delete(request, pk):
 
     merchant = review.merchant
     review.delete()
-    _update_merchant_counters(merchant)
+    _invalidate_merchant_stats(merchant)
     return Response({'message': '评价已删除'})
 
 
@@ -147,10 +141,7 @@ def review_reply(request, pk):
     # Verify user is merchant owner
     merchant = review.merchant
     if merchant.owner != request.user and not request.user.is_superuser:
-        # Check if user is merchant staff
-        is_staff = merchant.staff.filter(user=request.user).exists()
-        if not is_staff:
-            return Response({'error': '无权回复'}, status=403)
+        return Response({'error': '无权回复'}, status=403)
 
     serializer = ReviewReplySerializer(review, data=request.data, partial=True)
     if serializer.is_valid():

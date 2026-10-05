@@ -21,7 +21,7 @@ from .serializers import (
 def commission_rule_list(request):
     """抽佣规则列表 / 创建"""
     if request.method == 'GET':
-        qs = CommissionRule.objects.select_related('category').all()
+        qs = CommissionRule.objects.all()
         is_active = request.GET.get('is_active')
         if is_active is not None:
             qs = qs.filter(is_active=is_active.lower() == 'true')
@@ -193,17 +193,8 @@ def _generate_settlement(merchant_id, period_start, period_end, user):
             total_sales += order.final_amount
         order_ids.append(order.id)
 
-    # 计算抽佣
-    commission_rate = merchant.commission_rate
-    # 查找是否有特定类目的抽佣规则
-    if merchant.category:
-        rule = CommissionRule.objects.filter(
-            category=merchant.category,
-            is_active=True,
-            effective_from__lte=period_end,
-        ).filter(effective_to__isnull=True).filter(effective_to__gte=period_start).first()
-        if rule:
-            commission_rate = rule.rate
+    # 计算抽佣（P4-4 重建按类目抽佣规则；当前取入驻商佣金率覆盖，未设置按 0 计）
+    commission_rate = merchant.commission_rate if merchant.commission_rate is not None else Decimal('0')
 
     platform_commission = total_sales * commission_rate
     if hasattr(CommissionRule, 'min_amount'):

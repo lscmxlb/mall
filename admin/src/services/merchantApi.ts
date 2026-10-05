@@ -6,26 +6,17 @@ export const merchantApi = {
   create: (data: any) => apiClient.post('/merchants/create/', data),
   update: (id: number, data: any) => apiClient.put(`/merchants/${id}/update/`, data),
   delete: (id: number) => apiClient.delete(`/merchants/${id}/delete/`),
-  suspend: (id: number) => apiClient.put(`/merchants/${id}/suspend/`),
-  resume: (id: number) => apiClient.put(`/merchants/${id}/resume/`),
 
-  // Applications
-  applications: (params?: Record<string, any>) => apiClient.get('/merchants/applications/', params),
-  applicationDetail: (id: number) => apiClient.get(`/merchants/applications/${id}/`),
-  approveApplication: (id: number, data?: any) => apiClient.put(`/merchants/applications/${id}/approve/`, data),
-  rejectApplication: (id: number, data?: any) => apiClient.put(`/merchants/applications/${id}/reject/`, data),
+  // 状态机（D8）：待审核 → 已通过/已驳回；已通过 ↔ 已停用
+  approve: (id: number, data?: any) => apiClient.post(`/merchants/${id}/approve/`, data),
+  reject: (id: number, data?: any) => apiClient.post(`/merchants/${id}/reject/`, data),
+  suspend: (id: number, data?: any) => apiClient.post(`/merchants/${id}/suspend/`, data),
+  resume: (id: number, data?: any) => apiClient.post(`/merchants/${id}/resume/`, data),
 
-  // Staff
-  staff: (merchantId: number, params?: Record<string, any>) => {
-    const qs = params ? `?${new URLSearchParams(params).toString()}` : '';
-    return apiClient.get(`/merchants/${merchantId}/staff/${qs}`);
-  },
-  addStaff: (merchantId: number, data: any) => apiClient.post(`/merchants/${merchantId}/staff/add/`, data),
-  removeStaff: (merchantId: number, userId: number) => apiClient.delete(`/merchants/${merchantId}/staff/${userId}/remove/`),
+  // 商品归属批量分配（merchant_id=null 表示改回自营）
+  assignProducts: (data: { product_ids: number[]; merchant_id: number | null }) =>
+    apiClient.post('/merchants/assign-products/', data),
 
-  // Categories
-  categories: (params?: Record<string, any>) => apiClient.get('/merchants/categories/', params),
-  createCategory: (data: any) => apiClient.post('/merchants/categories/create/', data),
-  updateCategory: (id: number, data: any) => apiClient.put(`/merchants/categories/${id}/update/`, data),
-  deleteCategory: (id: number) => apiClient.delete(`/merchants/categories/${id}/delete/`),
+  // 素材上传（Logo/营业执照）：content 媒体网关
+  uploadMedia: (formData: FormData) => apiClient.post('/content/media/', formData),
 };

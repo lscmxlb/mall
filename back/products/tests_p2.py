@@ -158,10 +158,9 @@ class StoreModelTest(TestCase):
 class OrderExpressModelTest(TestCase):
     def test_order_express_creation(self):
         from orders.models import Channel, OrderExpress, Order
-        from merchants.models import Merchant, MerchantCategory
-        cat = MerchantCategory.objects.create(name='测试类目', slug='test')
+        from merchants.models import Merchant
         owner = _create_user('owner')
-        merchant = Merchant.objects.create(name='商户', slug='merchant', category=cat, status='approved', owner=owner)
+        merchant = Merchant.objects.create(code='MT-TEST-0002', name='入驻商', status='approved', owner=owner)
         user = _create_user()
         channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
         order = Order.objects.create(
@@ -183,10 +182,9 @@ class OrderExpressModelTest(TestCase):
 class OrderTraceSourceModelTest(TestCase):
     def test_trace_source_creation(self):
         from orders.models import Channel, OrderTraceSource, Order
-        from merchants.models import Merchant, MerchantCategory
-        cat = MerchantCategory.objects.create(name='测试类目', slug='test2')
+        from merchants.models import Merchant
         owner = _create_user('owner2')
-        merchant = Merchant.objects.create(name='商户', slug='merchant2', category=cat, status='approved', owner=owner)
+        merchant = Merchant.objects.create(code='MT-TEST-0003', name='入驻商2', status='approved', owner=owner)
         user = _create_user()
         channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
         order = Order.objects.create(

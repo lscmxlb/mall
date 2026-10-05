@@ -1,11 +1,7 @@
-"""
-Dashboard API views — platform and merchant analytics.
+"""Dashboard API views — platform analytics (入驻商看板 P4-5 重建)。
 
 Platform endpoints (IsAdminUser): overview, order trend, revenue trend,
-merchant ranking, category distribution, city distribution.
-
-Merchant endpoints (IsAuthenticated + ownership/staff check):
-overview, order trend, revenue trend, rating trend, review response rate.
+merchant ranking, category distribution (按商品分类), city distribution (按收货城市).
 """
 
 import hashlib
@@ -16,11 +12,11 @@ from django.core.cache import cache
 from django.db.models import Sum, Count, Avg, Q, F, FloatField
 from django.db.models.functions import TruncDate, TruncWeek, Coalesce
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated, IsAdminUser
+from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
-from orders.models import Order, Refund
-from merchants.models import Merchant, MerchantStaff
+from orders.models import Order, OrderItem, Refund
+from merchants.models import Merchant
 from settlement.models import Settlement
 from reviews.models import Review
 
@@ -38,18 +34,6 @@ def _get_date_range(time_range):
     end = timezone.now()
     days = TIME_RANGE_MAP.get(time_range, 7)
     return end - timedelta(days=days), end
-
-
-def _check_merchant_access(user, merchant_id):
-    try:
-        m = Merchant.objects.get(pk=merchant_id)
-    except Merchant.DoesNotExist:
-        return False, None
-    if user.is_superuser or m.owner == user:
-        return True, m
-    if MerchantStaff.objects.filter(merchant=m, user=user).exists():
-        return True, m
-    return False, None
 
 
 def _cache_response(cache_key, data, timeout=CACHE_TIMEOUT):
@@ -224,14 +208,18 @@ def platform_merchant_ranking(request):
                 for m in merchants
             ],
         }
-    else:  # rating
-        merchants = Merchant.objects.filter(status='approved').order_by('-rating')[:limit]
+    else:  # rating — 从已发布评价聚合（P4-2：商户评分不再落库）
+        dist = Review.objects.filter(
+            status='published', merchant__isnull=False,
+        ).values('merchant', 'merchant__name').annotate(
+            metric_value=Coalesce(Avg('rating'), 0, output_field=FloatField())
+        ).order_by('-metric_value')[:limit]
         result = {
             'time_range': time_range,
             'metric': 'rating',
             'ranking': [
-                {'id': m.id, 'name': m.name, 'value': float(m.rating)}
-                for m in merchants
+                {'id': r['merchant'], 'name': r['merchant__name'], 'value': round(float(r['metric_value']), 2)}
+                for r in dist
             ],
         }
 
@@ -241,7 +229,7 @@ def platform_merchant_ranking(request):
 @api_view(['GET'])
 @permission_classes([IsAdminUser])
 def platform_category_distribution(request):
-    """类目分布：按类目统计订单/收入/商户数"""
+    """类目分布：按商品分类统计订单/收入（P4-2：原商户类目分布随入驻模式重建）"""
     metric = request.GET.get('metric', 'orders')
     time_range = request.GET.get('time_range', 'last_7_days')
     cache_key = f'platform_category_dist:{metric}:{time_range}'
@@ -250,42 +238,25 @@ def platform_category_distribution(request):
         return Response(cached)
 
     start, end = _get_date_range(time_range)
+    items = OrderItem.objects.filter(order__created_at__range=(start, end))
 
-    if metric == 'merchants':
-        dist = Merchant.objects.filter(status='approved').values(
-            'category__name'
-        ).annotate(count=Count('id')).order_by('-count')
-        result = {
-            'time_range': time_range,
-            'metric': 'merchants',
-            'distribution': [{'category': r['category__name'] or '未分类', 'count': r['count']} for r in dist],
-        }
-    elif metric == 'revenue':
-        dist = Merchant.objects.filter(status='approved').values(
-            'category__name'
-        ).annotate(
-            total=Coalesce(Sum('orders__final_amount', filter=Q(
-                orders__status='delivered',
-                orders__created_at__range=(start, end),
-            )), 0, output_field=FloatField())
+    if metric == 'revenue':
+        dist = items.values('product__category__name').annotate(
+            total=Coalesce(Sum('total_price'), 0, output_field=FloatField())
         ).order_by('-total')
         result = {
             'time_range': time_range,
             'metric': 'revenue',
-            'distribution': [{'category': r['category__name'] or '未分类', 'total': float(r['total'])} for r in dist],
+            'distribution': [{'category': r['product__category__name'] or '未分类', 'total': float(r['total'])} for r in dist],
         }
     else:  # orders
-        dist = Merchant.objects.filter(status='approved').values(
-            'category__name'
-        ).annotate(
-            count=Count('orders', filter=Q(
-                orders__created_at__range=(start, end),
-            ))
+        dist = items.values('product__category__name').annotate(
+            count=Count('order', distinct=True)
         ).order_by('-count')
         result = {
             'time_range': time_range,
             'metric': 'orders',
-            'distribution': [{'category': r['category__name'] or '未分类', 'count': r['count']} for r in dist],
+            'distribution': [{'category': r['product__category__name'] or '未分类', 'count': r['count']} for r in dist],
         }
 
     return _cache_response(cache_key, result)
@@ -294,8 +265,8 @@ def platform_category_distribution(request):
 @api_view(['GET'])
 @permission_classes([IsAdminUser])
 def platform_city_distribution(request):
-    """城市分布：按城市统计商户/订单/收入"""
-    metric = request.GET.get('metric', 'merchants')
+    """城市分布：按订单收货城市统计订单/收入（P4-2：原商户城市分布随入驻模式重建）"""
+    metric = request.GET.get('metric', 'orders')
     time_range = request.GET.get('time_range', 'last_7_days')
     cache_key = f'platform_city_dist:{metric}:{time_range}'
     cached = _try_cache(cache_key)
@@ -303,243 +274,25 @@ def platform_city_distribution(request):
         return Response(cached)
 
     start, end = _get_date_range(time_range)
+    orders = Order.objects.filter(created_at__range=(start, end), mall__isnull=False)
 
-    if metric == 'merchants':
-        dist = Merchant.objects.filter(status='approved').values('city').annotate(
-            count=Count('id')
-        ).order_by('-count')
-        result = {
-            'time_range': time_range,
-            'metric': 'merchants',
-            'distribution': [{'city': r['city'] or '未填写', 'count': r['count']} for r in dist],
-        }
-    elif metric == 'revenue':
-        dist = Merchant.objects.filter(status='approved').values('city').annotate(
-            total=Coalesce(Sum('orders__final_amount', filter=Q(
-                orders__status='delivered',
-                orders__created_at__range=(start, end),
-            )), 0, output_field=FloatField())
+    if metric == 'revenue':
+        dist = orders.values('mall__city').annotate(
+            total=Coalesce(Sum('final_amount'), 0, output_field=FloatField())
         ).order_by('-total')
         result = {
             'time_range': time_range,
             'metric': 'revenue',
-            'distribution': [{'city': r['city'] or '未填写', 'total': float(r['total'])} for r in dist],
+            'distribution': [{'city': r['mall__city'] or '未填写', 'total': float(r['total'])} for r in dist],
         }
     else:  # orders
-        dist = Merchant.objects.filter(status='approved').values('city').annotate(
-            count=Count('orders', filter=Q(
-                orders__created_at__range=(start, end),
-            ))
+        dist = orders.values('mall__city').annotate(
+            count=Count('id')
         ).order_by('-count')
         result = {
             'time_range': time_range,
             'metric': 'orders',
-            'distribution': [{'city': r['city'] or '未填写', 'count': r['count']} for r in dist],
+            'distribution': [{'city': r['mall__city'] or '未填写', 'count': r['count']} for r in dist],
         }
 
-    return _cache_response(cache_key, result)
-
-
-# ========== Merchant Dashboard (IsAuthenticated + access check) ==========
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def merchant_overview(request, merchant_id):
-    """商户数据概览：销售额、订单数、客单价、退款率、评分"""
-    time_range = request.GET.get('time_range', 'last_7_days')
-    has_access, merchant = _check_merchant_access(request.user, merchant_id)
-    if not has_access:
-        return Response({'error': '无权访问该商户'}, status=403)
-
-    cache_key = f'merchant_dashboard:{merchant_id}:overview:{time_range}'
-    cached = _try_cache(cache_key)
-    if cached:
-        return Response(cached)
-
-    start, end = _get_date_range(time_range)
-
-    # Sales
-    sales_result = Order.objects.filter(
-        merchant=merchant, status='delivered', created_at__range=(start, end)
-    ).aggregate(total=Sum('final_amount'))
-    total_sales = float(sales_result['total'] or 0)
-
-    # Order count
-    order_count_result = Order.objects.filter(
-        merchant=merchant, created_at__range=(start, end)
-    ).aggregate(count=Count('id'))
-    order_count = order_count_result['count']
-
-    # Average order value
-    aov_result = Order.objects.filter(
-        merchant=merchant, status='delivered', created_at__range=(start, end)
-    ).aggregate(avg=Avg('final_amount'))
-    avg_order_value = round(float(aov_result['avg'] or 0), 2)
-
-    # Refund rate
-    total_delivered = Order.objects.filter(
-        merchant=merchant, status='delivered', created_at__range=(start, end)
-    ).count()
-    total_refunded = Order.objects.filter(
-        merchant=merchant, status='refunded', created_at__range=(start, end)
-    ).count()
-    refund_rate = round(total_refunded / total_delivered * 100, 2) if total_delivered > 0 else 0
-
-    result = {
-        'merchant_id': merchant.id,
-        'merchant_name': merchant.name,
-        'time_range': time_range,
-        'total_sales': total_sales,
-        'order_count': order_count,
-        'avg_order_value': avg_order_value,
-        'refund_rate': refund_rate,
-        'rating': float(merchant.rating),
-        'review_count': merchant.review_count,
-    }
-    return _cache_response(cache_key, result)
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def merchant_order_trend(request, merchant_id):
-    """商户订单趋势：按日统计各状态订单数"""
-    time_range = request.GET.get('time_range', 'last_7_days')
-    has_access, merchant = _check_merchant_access(request.user, merchant_id)
-    if not has_access:
-        return Response({'error': '无权访问该商户'}, status=403)
-
-    cache_key = f'merchant_dashboard:{merchant_id}:order_trend:{time_range}'
-    cached = _try_cache(cache_key)
-    if cached:
-        return Response(cached)
-
-    start, end = _get_date_range(time_range)
-
-    trend = Order.objects.filter(
-        merchant=merchant, created_at__range=(start, end)
-    ).annotate(date=TruncDate('created_at')).values('date').annotate(
-        total=Count('id'),
-        delivered=Count('id', filter=Q(status='delivered')),
-        cancelled=Count('id', filter=Q(status='cancelled')),
-        pending=Count('id', filter=Q(status='pending')),
-        confirmed=Count('id', filter=Q(status='confirmed')),
-    ).order_by('date')
-
-    result = {
-        'merchant_id': merchant_id,
-        'time_range': time_range,
-        'trend': [
-            {
-                'date': r['date'].isoformat(),
-                'total': r['total'],
-                'delivered': r['delivered'],
-                'cancelled': r['cancelled'],
-                'pending': r['pending'],
-                'confirmed': r['confirmed'],
-            }
-            for r in trend
-        ],
-    }
-    return _cache_response(cache_key, result)
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def merchant_revenue_trend(request, merchant_id):
-    """商户收入趋势：按日统计已完成订单收入"""
-    time_range = request.GET.get('time_range', 'last_7_days')
-    has_access, merchant = _check_merchant_access(request.user, merchant_id)
-    if not has_access:
-        return Response({'error': '无权访问该商户'}, status=403)
-
-    cache_key = f'merchant_dashboard:{merchant_id}:revenue_trend:{time_range}'
-    cached = _try_cache(cache_key)
-    if cached:
-        return Response(cached)
-
-    start, end = _get_date_range(time_range)
-
-    trend = Order.objects.filter(
-        merchant=merchant, status='delivered', created_at__range=(start, end)
-    ).annotate(date=TruncDate('created_at')).values('date').annotate(
-        revenue=Coalesce(Sum('final_amount'), 0, output_field=FloatField()),
-        order_count=Count('id'),
-    ).order_by('date')
-
-    result = {
-        'merchant_id': merchant_id,
-        'time_range': time_range,
-        'trend': [
-            {'date': r['date'].isoformat(), 'revenue': float(r['revenue']), 'order_count': r['order_count']}
-            for r in trend
-        ],
-    }
-    return _cache_response(cache_key, result)
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def merchant_rating_trend(request, merchant_id):
-    """商户评分趋势：按周统计平均评分"""
-    time_range = request.GET.get('time_range', 'last_30_days')
-    has_access, merchant = _check_merchant_access(request.user, merchant_id)
-    if not has_access:
-        return Response({'error': '无权访问该商户'}, status=403)
-
-    cache_key = f'merchant_dashboard:{merchant_id}:rating_trend:{time_range}'
-    cached = _try_cache(cache_key)
-    if cached:
-        return Response(cached)
-
-    start, end = _get_date_range(time_range)
-
-    trend = Review.objects.filter(
-        merchant=merchant, status='published', created_at__range=(start, end)
-    ).annotate(week=TruncWeek('created_at')).values('week').annotate(
-        avg_rating=Coalesce(Avg('rating'), 0, output_field=FloatField()),
-        review_count=Count('id'),
-    ).order_by('week')
-
-    result = {
-        'merchant_id': merchant_id,
-        'time_range': time_range,
-        'trend': [
-            {
-                'week': r['week'].isoformat(),
-                'avg_rating': round(float(r['avg_rating']), 2),
-                'review_count': r['review_count'],
-            }
-            for r in trend
-        ],
-    }
-    return _cache_response(cache_key, result)
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def merchant_review_response_rate(request, merchant_id):
-    """商户评价回复率"""
-    has_access, merchant = _check_merchant_access(request.user, merchant_id)
-    if not has_access:
-        return Response({'error': '无权访问该商户'}, status=403)
-
-    cache_key = f'merchant_dashboard:{merchant_id}:review_response_rate'
-    cached = _try_cache(cache_key)
-    if cached:
-        return Response(cached)
-
-    total_reviews = Review.objects.filter(merchant=merchant, status='published').count()
-    replied_reviews = Review.objects.filter(
-        merchant=merchant, status='published',
-        merchant_reply__isnull=False
-    ).exclude(merchant_reply='').count()
-
-    response_rate = round(replied_reviews / total_reviews * 100, 2) if total_reviews > 0 else 0
-
-    result = {
-        'merchant_id': merchant_id,
-        'total_reviews': total_reviews,
-        'replied_reviews': replied_reviews,
-        'response_rate': response_rate,
-    }
     return _cache_response(cache_key, result)

@@ -23,11 +23,4 @@ urlpatterns = [
     path('dashboard/platform/merchant-ranking/', views_dashboard.platform_merchant_ranking, name='platform-merchant-ranking'),
     path('dashboard/platform/category-distribution/', views_dashboard.platform_category_distribution, name='platform-category-distribution'),
     path('dashboard/platform/city-distribution/', views_dashboard.platform_city_distribution, name='platform-city-distribution'),
-
-    # Merchant Dashboard
-    path('dashboard/merchant/<int:merchant_id>/overview/', views_dashboard.merchant_overview, name='merchant-overview'),
-    path('dashboard/merchant/<int:merchant_id>/order-trend/', views_dashboard.merchant_order_trend, name='merchant-order-trend'),
-    path('dashboard/merchant/<int:merchant_id>/revenue-trend/', views_dashboard.merchant_revenue_trend, name='merchant-revenue-trend'),
-    path('dashboard/merchant/<int:merchant_id>/rating-trend/', views_dashboard.merchant_rating_trend, name='merchant-rating-trend'),
-    path('dashboard/merchant/<int:merchant_id>/review-response-rate/', views_dashboard.merchant_review_response_rate, name='merchant-review-response-rate'),
 ]

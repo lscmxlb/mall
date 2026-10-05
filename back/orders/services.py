@@ -109,7 +109,9 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
 
     merchant = None
     if item_snapshots:
-        merchant = item_snapshots[0]['product'].merchant
+        # 归属单一来源：listing.merchant（P4-3 多商家拆单前，主单暂挂首件商品入驻商）
+        listing = getattr(item_snapshots[0]['product'], 'mall_listing', None)
+        merchant = listing.merchant if listing else None
 
     extra_fields = extra_fields or {}
 
@@ -174,10 +176,6 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             order=order, from_status='', to_status='pending', operator=user,
             reason=f'{channel.name}下单',
         )
-
-    if merchant:
-        merchant.order_count = Order.objects.filter(merchant=merchant).count()
-        merchant.save(update_fields=['order_count'])
 
     return order
 
@@ -244,12 +242,6 @@ def cancel_order(order, *, operator=None, reason=''):
                     remark=f'订单 {order.order_number} 取消释放',
                 )
         transition_order(order, 'cancelled', operator=operator, reason=reason or '取消订单')
-
-    if order.merchant_id:
-        from merchants.models import Merchant
-        from django.db.models import F
-        Merchant.objects.filter(id=order.merchant_id).update(order_count=F('order_count') - 1)
-        Merchant.objects.filter(id=order.merchant_id, order_count__lt=0).update(order_count=0)
 
     return order
 

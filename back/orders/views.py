@@ -644,11 +644,6 @@ def order_delete(request, pk):
         order = Order.objects.get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
-    if order.merchant_id:
-        from merchants.models import Merchant
-        from django.db.models import F
-        Merchant.objects.filter(id=order.merchant_id).update(order_count=F('order_count') - 1)
-        Merchant.objects.filter(id=order.merchant_id, order_count__lt=0).update(order_count=0)
     order.delete()
     return Response({'message': '订单已删除'}, status=204)
 

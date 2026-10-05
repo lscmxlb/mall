@@ -4,8 +4,8 @@ from .models import CommissionRule, Settlement, Transaction
 
 @admin.register(CommissionRule)
 class CommissionRuleAdmin(admin.ModelAdmin):
-    list_display = ['name', 'category', 'rate', 'min_amount', 'is_active', 'effective_from']
-    list_filter = ['is_active', 'category']
+    list_display = ['name', 'rate', 'min_amount', 'is_active', 'effective_from']
+    list_filter = ['is_active']
     search_fields = ['name']
 
 
