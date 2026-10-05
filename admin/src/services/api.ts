@@ -68,6 +68,11 @@ export const orderApi = {
   createRefund: (data: any) => apiClient.post('/orders/refunds/', data),
   approveRefund: (id: number) => apiClient.put(`/orders/refunds/${id}/approve/`),
   rejectRefund: (id: number) => apiClient.put(`/orders/refunds/${id}/reject/`),
+  // 电子合同（PLG-5：大鸿签）
+  getContract: (orderId: number) => apiClient.get(`/orders/${orderId}/contract/`),
+  createContract: (orderId: number, data: any) => apiClient.post(`/orders/${orderId}/contract/create/`, data),
+  syncContract: (orderId: number) => apiClient.post(`/orders/${orderId}/contract/sync/`),
+  revokeContract: (orderId: number) => apiClient.post(`/orders/${orderId}/contract/revoke/`),
 };
 
 // User API

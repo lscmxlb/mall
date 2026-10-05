@@ -2,7 +2,7 @@ from rest_framework import serializers
 from django.contrib.auth.models import User
 from products.serializers import ProductSerializer
 from merchants.serializers import MerchantListSerializer
-from .models import Channel, Order, OrderItem, OrderLog, Payment, Refund
+from .models import Channel, Order, OrderContract, OrderItem, OrderLog, Payment, Refund
 
 
 class ChannelSerializer(serializers.ModelSerializer):
@@ -96,6 +96,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemListSerializer(many=True, read_only=True)
     payments = serializers.SerializerMethodField()
     refunds = serializers.SerializerMethodField()
+    contract = serializers.SerializerMethodField()
     receiver = serializers.SerializerMethodField()
     shipping_address = serializers.SerializerMethodField()
 
@@ -109,7 +110,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'payment_method', 'notes', 'merchant_remark',
             'appointment_time', 'service_address', 'latitude', 'longitude', 'distance',
             'receiver', 'shipping_address',
-            'items', 'payments', 'refunds',
+            'items', 'payments', 'refunds', 'contract',
             'created_at', 'updated_at',
         ]
 
@@ -122,6 +123,10 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         return [{'id': r.id, 'amount': str(r.amount), 'reason': r.reason,
                  'status': r.get_status_display(), 'created_at': r.created_at}
                 for r in obj.refunds.all()]
+
+    def get_contract(self, obj):
+        contract = obj.contracts.order_by('-id').first()
+        return ContractSerializer(contract).data if contract else None
 
     def get_receiver(self, obj):
         mall = getattr(obj, 'mall', None)
@@ -312,3 +317,17 @@ class RefundCreateSerializer(serializers.ModelSerializer):
         order = validated_data['order']
         validated_data['merchant'] = order.merchant
         return super().create(validated_data)
+
+
+class ContractSerializer(serializers.ModelSerializer):
+    """订单电子合同（PLG-5：大鸿签）"""
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = OrderContract
+        fields = [
+            'id', 'order', 'contract_no', 'title', 'status', 'status_label',
+            'sign_url', 'signer_name', 'signer_phone', 'signed_at',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = fields

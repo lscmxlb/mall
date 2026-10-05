@@ -1,10 +1,12 @@
 from django.utils import timezone
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.authentication import TokenAuthentication, SessionAuthentication
+from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Channel, Order, OrderItem, OrderLog, Payment, Refund
+from .models import Channel, Order, OrderContract, OrderItem, OrderLog, Payment, Refund
 from .serializers import (
+    ContractSerializer,
     ChannelSerializer,
     OrderListSerializer, OrderDetailSerializer, OrderCreateSerializer,
     OrderSerializer, OrderItemSerializer, OrderLogSerializer, OrderItemCreateSerializer,
@@ -374,6 +376,27 @@ def order_pay(request, order_id):
         except RuntimeError as e:
             return Response({'message': str(e)}, status=500)
 
+    # 银盛支付：仅插件通道（第二支付通道，未开通不落确认式）
+    if payment_method == 'yspay':
+        scene = (request.data.get('scene') or 'mp').lower()
+        from service_plugins.protocol import ServicePluginError
+        from .payment_gateway import create_yspay_payment
+        try:
+            plugin_result = create_yspay_payment(order, request, scene=scene)
+        except ServicePluginError as e:
+            return Response({'message': f'银盛支付失败：{e}'}, status=400)
+        if plugin_result is None:
+            return Response({'message': '该店铺未开通银盛支付'}, status=400)
+        return Response({
+            'message': '请完成支付',
+            'pay_method': 'h5' if plugin_result.get('scene') == 'h5' else 'jsapi',
+            'pay_params': plugin_result.get('pay_params'),
+            'mweb_url': plugin_result.get('redirect_url'),
+            'order_id': order.id,
+            'debug': plugin_result.get('debug', False),
+            'channel': 'plugin',
+        })
+
     # 其他支付方式：直接支付成功（销售出库）
     try:
         pay_order(order, payment_method=payment_method, operator=request.user)
@@ -404,7 +427,25 @@ def order_pay_sync(request, order_id):
         })
 
     from service_plugins.protocol import ServicePluginError, debug_fallback_enabled
-    from .payment_gateway import sync_wechat_payment
+    from .payment_gateway import sync_wechat_payment, sync_yspay_payment
+
+    # 银盛支付：仅插件通道查单落账（无确认式回退）
+    if (request.data.get('payment_method') or 'wechat').lower() == 'yspay':
+        try:
+            result = sync_yspay_payment(order, request)
+        except ServicePluginError as e:
+            return Response({'message': f'银盛支付查询失败：{e}'}, status=400)
+        if result is None:
+            return Response({'message': '该店铺未开通银盛支付'}, status=400)
+        order.refresh_from_db()
+        return Response({
+            'message': '支付成功' if result['paid'] else '支付未完成',
+            'paid': result['paid'],
+            'status': order.status,
+            'trade_state': result['trade_state'],
+            'debug': result.get('debug', False),
+        })
+
     try:
         result = sync_wechat_payment(order, request)
     except ServicePluginError as e:
@@ -435,6 +476,14 @@ def order_pay_sync(request, order_id):
         'trade_state': result['trade_state'],
         'debug': result.get('debug', False),
     })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def pay_channels(request):
+    """商城可用支付通道（按租户插件开通状态实时判定）"""
+    from .payment_gateway import available_channels
+    return Response({'results': available_channels(getattr(request, 'tenant', None))})
 
 
 # ========== 退款 ==========
@@ -510,13 +559,19 @@ def refund_approve(request, pk):
     if refund.status != 'pending':
         return Response({'error': '退款已处理'}, status=400)
 
-    # 微信支付插件退款：失败则不批准（资金未退不推进业务状态）
+    # 支付插件退款：按订单实际支付通道择一（微信/银盛）；失败则不批准（资金未退不推进业务状态）
     from service_plugins.protocol import ServicePluginError
-    from .payment_gateway import refund_wechat_payment
+    from .payment_gateway import refund_wechat_payment, refund_yspay_payment
     try:
         wechat_refund = refund_wechat_payment(refund.order, request, reason=f'退款#{refund.id}批准')
     except ServicePluginError as e:
         return Response({'error': f'微信退款失败：{e}'}, status=400)
+    yspay_refund = None
+    if wechat_refund is None:
+        try:
+            yspay_refund = refund_yspay_payment(refund.order, request, reason=f'退款#{refund.id}批准')
+        except ServicePluginError as e:
+            return Response({'error': f'银盛退款失败：{e}'}, status=400)
 
     refund.status = 'approved'
     refund.handled_at = timezone.now()
@@ -534,6 +589,7 @@ def refund_approve(request, pk):
         'message': '退款已批准',
         'status': 'approved',
         'wechat_refund': wechat_refund or None,
+        'yspay_refund': yspay_refund or None,
     })
 
 
@@ -676,3 +732,87 @@ def order_log_create(request, order_id):
         log = serializer.save(order=order)
         return Response(serializer.data, status=201)
     return Response(serializer.errors, status=400)
+
+
+# ========== 电子合同（PLG-5：大鸿签） ==========
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def order_contract_detail(request, order_id):
+    """订单最新电子合同（管理端；无合同时 contract 为 null）"""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return Response({'message': '订单不存在'}, status=404)
+    from .contract_gateway import ehq_plugin_enabled, latest_contract
+    contract = latest_contract(order)
+    return Response({
+        'contract': ContractSerializer(contract).data if contract else None,
+        'plugin_enabled': ehq_plugin_enabled(getattr(request, 'tenant', None)),
+    })
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def order_contract_create(request, order_id):
+    """发起电子合同签署（管理端）"""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return Response({'message': '订单不存在'}, status=404)
+    from service_plugins.protocol import ServicePluginError
+    from .contract_gateway import create_order_contract
+    try:
+        contract = create_order_contract(
+            order, request,
+            title=request.data.get('title', ''),
+            signer_name=request.data.get('signer_name', ''),
+            signer_phone=request.data.get('signer_phone', ''),
+        )
+    except ServicePluginError as e:
+        return Response({'message': str(e)}, status=400)
+    return Response(ContractSerializer(contract).data, status=201)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def order_contract_sync(request, order_id):
+    """主动查询并同步合同状态（管理端）"""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return Response({'message': '订单不存在'}, status=404)
+    from service_plugins.protocol import ServicePluginError
+    from .contract_gateway import latest_contract, sync_order_contract
+    contract = latest_contract(order)
+    if contract is None:
+        return Response({'message': '暂无电子合同'}, status=404)
+    try:
+        contract = sync_order_contract(contract, request)
+    except ServicePluginError as e:
+        return Response({'message': f'合同状态同步失败：{e}'}, status=400)
+    return Response(ContractSerializer(contract).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def order_contract_revoke(request, order_id):
+    """撤销电子合同（管理端，仅签署前）"""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return Response({'message': '订单不存在'}, status=404)
+    from service_plugins.protocol import ServicePluginError
+    from .contract_gateway import latest_contract, revoke_order_contract
+    contract = latest_contract(order)
+    if contract is None:
+        return Response({'message': '暂无电子合同'}, status=404)
+    try:
+        contract = revoke_order_contract(contract, request)
+    except ServicePluginError as e:
+        return Response({'message': str(e)}, status=400)
+    return Response(ContractSerializer(contract).data)

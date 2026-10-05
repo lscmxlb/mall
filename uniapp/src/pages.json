@@ -79,6 +79,12 @@
 			"style": {
 				"navigationBarTitleText": "新增收货地址"
 			}
+		},
+		{
+			"path": "pages/webview/index",
+			"style": {
+				"navigationBarTitleText": "合同签署"
+			}
 		}
 	],
 	"tabBar": {

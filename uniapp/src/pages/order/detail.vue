@@ -64,6 +64,26 @@
       </view>
     </view>
 
+    <!-- 电子合同（大鸿签） -->
+    <view v-if="order.contract" class="section">
+      <view class="section-title">电子合同</view>
+      <view class="info-row">
+        <text class="info-label">合同编号</text>
+        <text class="info-value">{{ order.contract.contract_no }}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">合同状态</text>
+        <text class="info-value">{{ order.contract.status_label || contractLabel(order.contract.status) }}</text>
+      </view>
+      <view v-if="order.contract.signed_at" class="info-row">
+        <text class="info-label">签署时间</text>
+        <text class="info-value">{{ formatTime(order.contract.signed_at) }}</text>
+      </view>
+      <view v-if="canSignContract" class="contract-sign-btn" @click="handleSignContract">
+        <text>去签署合同</text>
+      </view>
+    </view>
+
     <!-- 操作栏 -->
     <view v-if="order.status === 'pending' || order.status === 'shipped'" class="bottom-bar">
       <template v-if="order.status === 'pending'">
@@ -82,9 +102,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { orderApi, payOrderConfirm, statusLabel, type Order, type OrderItem } from '@/api/order';
+import { orderApi, payOrderConfirm, pickPayChannel, statusLabel, type Order, type OrderItem } from '@/api/order';
 import { mediaUrl } from '@/api/product';
 
 const order = ref<Order | null>(null);
@@ -135,11 +155,45 @@ function formatTime(value: string): string {
   return (value || '').replace('T', ' ').slice(0, 16);
 }
 
+const CONTRACT_LABELS: Record<string, string> = {
+  created: '已创建',
+  signing: '签署中',
+  signed: '已签署',
+  revoked: '已撤销',
+  failed: '签署失败',
+};
+
+function contractLabel(status: string): string {
+  return CONTRACT_LABELS[status] || status;
+}
+
+const canSignContract = computed(() => {
+  const c = order.value?.contract;
+  return !!c?.sign_url && (c.status === 'created' || c.status === 'signing');
+});
+
+function handleSignContract() {
+  const url = order.value?.contract?.sign_url;
+  if (!url) return;
+  if (url.includes('mock.')) {
+    uni.showToast({ title: '调试环境：模拟签署链接（生产环境将打开签章平台）', icon: 'none' });
+    return;
+  }
+  // #ifdef MP-WEIXIN
+  uni.navigateTo({ url: `/pages/webview/index?url=${encodeURIComponent(url)}` });
+  // #endif
+  // #ifdef H5
+  window.open(url);
+  // #endif
+}
+
 async function handlePay() {
   if (acting.value) return;
+  const channel = await pickPayChannel();
+  if (!channel) return;
   acting.value = true;
   try {
-    const message = await payOrderConfirm(orderId);
+    const message = await payOrderConfirm(orderId, channel);
     uni.showToast({ title: message, icon: 'success' });
     await load();
   } catch (e) {
@@ -320,6 +374,16 @@ function handleConfirm() {
   color: #ff5000;
   font-size: 30rpx;
   font-weight: 600;
+}
+.contract-sign-btn {
+  margin-top: 20rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  text-align: center;
+  background: #ff5000;
+  color: #fff;
+  border-radius: 38rpx;
+  font-size: 28rpx;
 }
 .bottom-bar {
   position: fixed;

@@ -23,6 +23,19 @@ export interface OrderReceiver {
   full_address?: string;
 }
 
+export interface OrderContract {
+  id: number;
+  contract_no: string;
+  title: string;
+  status: string;
+  status_label?: string;
+  sign_url?: string;
+  signer_name?: string;
+  signer_phone?: string;
+  signed_at?: string | null;
+  created_at: string;
+}
+
 export interface Order {
   id: number;
   order_number: string;
@@ -38,6 +51,13 @@ export interface Order {
   receiver?: OrderReceiver | null;
   shipping_address?: string;
   items?: OrderItem[];
+  contract?: OrderContract | null;
+}
+
+export interface PayChannel {
+  code: string;
+  name: string;
+  enabled: boolean;
 }
 
 export interface OrderPreview {
@@ -140,9 +160,15 @@ export const orderApi = {
       scene,
     }),
 
+  /** 可用支付通道（按店铺插件开通状态实时下发） */
+  payChannels: () =>
+    http.get<{ results: PayChannel[] }>('/api/orders/pay-channels/'),
+
   /** 支付结果同步（插件通道查单落账；未开通插件时调试环境确认式回退） */
-  syncPay: (orderId: number) =>
-    http.post<SyncPayResult>(`/api/orders/${orderId}/pay/sync/`),
+  syncPay: (orderId: number, paymentMethod = 'wechat') =>
+    http.post<SyncPayResult>(`/api/orders/${orderId}/pay/sync/`, {
+      payment_method: paymentMethod,
+    }),
 
   /** 确认支付完成（旧确认式通道；插件通道请使用 syncPay） */
   confirmPay: (orderId: number) =>
@@ -154,14 +180,18 @@ export const orderApi = {
 /**
  * 确认式支付：发起支付 → （小程序/H5 调起微信支付）→ sync 查单落账。
  * DEBUG 环境 pay 返回模拟参数（debug=true），sync 走插件 mock 或旧通道确认式回退，直接落账；
- * 真实微信支付（uni.requestPayment / H5 跳转）在商户资质就绪后启用。
+ * 真实支付（uni.requestPayment / H5 跳转）在商户资质就绪后启用。
+ * paymentMethod：wechat=微信支付（可回退旧通道）/ yspay=银盛支付（仅插件通道）。
  */
-export async function payOrderConfirm(orderId: number): Promise<string> {
+export async function payOrderConfirm(
+  orderId: number,
+  paymentMethod: 'wechat' | 'yspay' = 'wechat',
+): Promise<string> {
   let scene: 'mp' | 'h5' = 'mp';
   // #ifdef H5
   scene = 'h5';
   // #endif
-  const result = await orderApi.pay(orderId, 'wechat', scene);
+  const result = await orderApi.pay(orderId, paymentMethod, scene);
   // #ifdef MP-WEIXIN
   if (!result.debug && result.pay_params) {
     await requestWechatPayment(result.pay_params);
@@ -170,11 +200,40 @@ export async function payOrderConfirm(orderId: number): Promise<string> {
   // #ifdef H5
   if (!result.debug && result.mweb_url) {
     window.location.href = result.mweb_url;
-    return '已跳转微信完成支付';
+    return '已跳转完成支付';
   }
   // #endif
-  const sync = await orderApi.syncPay(orderId);
+  const sync = await orderApi.syncPay(orderId, paymentMethod);
   return sync.message || '支付成功';
+}
+
+/**
+ * 选择支付通道：按店铺开通状态拉取可用通道，仅一个时直接返回，多个时弹原生选择器。
+ * 返回 null 表示用户取消选择；通道接口异常时回退微信支付。
+ */
+export async function pickPayChannel(): Promise<'wechat' | 'yspay' | null> {
+  let channels: PayChannel[] = [];
+  try {
+    const res = await orderApi.payChannels();
+    channels = (res.results || []).filter((c) => c.enabled);
+  } catch {
+    channels = [{ code: 'wechat', name: '微信支付', enabled: true }];
+  }
+  if (!channels.length) {
+    uni.showToast({ title: '暂无可用的支付通道', icon: 'none' });
+    return null;
+  }
+  if (channels.length === 1) {
+    return channels[0].code as 'wechat' | 'yspay';
+  }
+  return new Promise((resolve) => {
+    uni.showActionSheet({
+      itemList: channels.map((c) => c.name),
+      success: (res) =>
+        resolve(((channels[res.tapIndex] || {}).code as 'wechat' | 'yspay') || null),
+      fail: () => resolve(null),
+    });
+  });
 }
 
 // #ifdef MP-WEIXIN

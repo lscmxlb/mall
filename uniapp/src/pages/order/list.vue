@@ -62,7 +62,7 @@
 import { ref } from 'vue';
 import { onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app';
 import { requireLogin } from '@/store/auth';
-import { orderApi, payOrderConfirm, statusLabel, type Order } from '@/api/order';
+import { orderApi, payOrderConfirm, pickPayChannel, statusLabel, type Order } from '@/api/order';
 
 const TABS = [
   { key: '', label: '全部' },
@@ -147,13 +147,15 @@ function formatTime(value: string): string {
 }
 
 async function handlePay(order: Order) {
+  const channel = await pickPayChannel();
+  if (!channel) return;
   try {
-    const message = await payOrderConfirm(order.id);
+    const message = await payOrderConfirm(order.id, channel);
     uni.showToast({ title: message, icon: 'success' });
     reload();
   } catch (e) {
     const msg = (e as Error).message || '支付失败';
-    uni.showToast({ title: msg, icon: msg === '支付已取消' ? 'none' : 'none' });
+    uni.showToast({ title: msg, icon: 'none' });
   }
 }
 

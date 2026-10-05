@@ -234,17 +234,25 @@ def admin_aftersale_audit(request):
     else:
         return Response({'error': '无效操作'}, status=400)
 
-    # 微信支付插件退款（仅退款批准）：失败则不推进审核状态
+    # 支付插件退款（仅退款批准）：微信/银盛按订单实际支付通道择一；失败则不推进审核状态
     wechat_refund = None
+    yspay_refund = None
     if action == 'approve' and to_status == 'completed':
         from service_plugins.protocol import ServicePluginError
-        from .payment_gateway import refund_wechat_payment
+        from .payment_gateway import refund_wechat_payment, refund_yspay_payment
         try:
             wechat_refund = refund_wechat_payment(
                 aftersale.order, request, reason=f'售后#{aftersale.id}仅退款',
             )
         except ServicePluginError as exc:
             return Response({'error': f'微信退款失败：{exc}'}, status=400)
+        if wechat_refund is None:
+            try:
+                yspay_refund = refund_yspay_payment(
+                    aftersale.order, request, reason=f'售后#{aftersale.id}仅退款',
+                )
+            except ServicePluginError as exc:
+                return Response({'error': f'银盛退款失败：{exc}'}, status=400)
 
     aftersale.status = to_status
     aftersale.handled_at = timezone.now()
@@ -264,6 +272,7 @@ def admin_aftersale_audit(request):
         'message': f'售后申请已{"批准" if action == "approve" else "拒绝"}',
         'status': to_status,
         'wechat_refund': wechat_refund or None,
+        'yspay_refund': yspay_refund or None,
     })
 
 
@@ -284,15 +293,23 @@ def admin_aftersale_confirm_return(request):
     if aftersale.status != 'waiting_return':
         return Response({'error': '只能确认待退货的售后申请'}, status=400)
 
-    # 微信支付插件退款：失败则不推进售后状态
+    # 支付插件退款（退货退款）：微信/银盛按订单实际支付通道择一；失败则不推进售后状态
     from service_plugins.protocol import ServicePluginError
-    from .payment_gateway import refund_wechat_payment
+    from .payment_gateway import refund_wechat_payment, refund_yspay_payment
     try:
         wechat_refund = refund_wechat_payment(
             aftersale.order, request, reason=f'售后#{aftersale.id}退货退款',
         )
     except ServicePluginError as exc:
         return Response({'error': f'微信退款失败：{exc}'}, status=400)
+    yspay_refund = None
+    if wechat_refund is None:
+        try:
+            yspay_refund = refund_yspay_payment(
+                aftersale.order, request, reason=f'售后#{aftersale.id}退货退款',
+            )
+        except ServicePluginError as exc:
+            return Response({'error': f'银盛退款失败：{exc}'}, status=400)
 
     from_status = aftersale.status
     aftersale.status = 'completed'
@@ -314,4 +331,5 @@ def admin_aftersale_confirm_return(request):
         'message': '退货已确认，售后完成',
         'status': 'completed',
         'wechat_refund': wechat_refund or None,
+        'yspay_refund': yspay_refund or None,
     })

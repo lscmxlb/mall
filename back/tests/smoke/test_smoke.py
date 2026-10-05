@@ -372,7 +372,14 @@ def test_plg_urls_resolve():
         '/console/api/tenants/demo/service-plugins/action/': 'console_tenant_service_plugin_action',
         '/console/api/tenants/demo/service-plugins/config/': 'console_tenant_service_plugin_config',
         '/api/service-plugins/callback/wechat_pay/': 'service_plugin_callback',
+        '/api/service-plugins/callback/yspay/': 'service_plugin_callback',
+        '/api/service-plugins/callback/ehq_sign/': 'service_plugin_callback',
         '/api/orders/1/pay/sync/': 'order_pay_sync',
+        '/api/orders/pay-channels/': 'pay_channels',
+        '/api/orders/1/contract/': 'order_contract_detail',
+        '/api/orders/1/contract/create/': 'order_contract_create',
+        '/api/orders/1/contract/sync/': 'order_contract_sync',
+        '/api/orders/1/contract/revoke/': 'order_contract_revoke',
     }
     for path, name in expected.items():
         assert resolve(path).url_name == name, path
@@ -398,13 +405,17 @@ def test_plg_domain_contracts():
     # 插件层为平台基础能力：路径不参与租户模块开关
     assert module_for_path('/api/service-plugins/callback/wechat_pay/') is None
 
-    # PLG-2/PLG-3/PLG-4 起 wechat_pay/aliyun_sms/aliyun_oss 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
+    # PLG-2~PLG-5 起 wechat_pay/aliyun_sms/aliyun_oss/yspay/ehq_sign 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
     wp_adapter = get_adapter('wechat_pay')
     assert wp_adapter is not None and wp_adapter.code == 'wechat_pay'
     sms_adapter = get_adapter('aliyun_sms')
     assert sms_adapter is not None and sms_adapter.code == 'aliyun_sms'
     oss_adapter = get_adapter('aliyun_oss')
     assert oss_adapter is not None and oss_adapter.code == 'aliyun_oss'
+    yspay_adapter = get_adapter('yspay')
+    assert yspay_adapter is not None and yspay_adapter.code == 'yspay'
+    ehq_adapter = get_adapter('ehq_sign')
+    assert ehq_adapter is not None and ehq_adapter.code == 'ehq_sign'
     assert get_adapter('not_exist_plugin') is None
     assert debug_fallback_enabled() is True
     assert issubclass(ServicePluginError, Exception)
@@ -668,3 +679,135 @@ def test_plg4_aliyun_oss_contracts():
     assert storage_gateway._guess_file_type(img, 'video') == 'video'
     blob = SimpleUploadedFile('x.bin', b'x', content_type='application/octet-stream')
     assert storage_gateway._guess_file_type(blob) == 'other'
+
+
+def test_plg5_yspay_contracts():
+    from types import SimpleNamespace
+
+    from orders import payment_gateway
+    from orders.models import Payment
+    from service_plugins import yspay
+    from service_plugins.adapters import yspay as adapter_module
+    from service_plugins.protocol import ServicePluginError, get_adapter
+
+    adapter = get_adapter('yspay')
+    assert adapter is not None and adapter.code == 'yspay'
+    assert adapter_module.MOCK_TRADE_PREFIX == 'mock_yspay_'
+    assert adapter_module.MOCK_REFUND_PREFIX == 'mock_refund_YS'
+    assert adapter_module.MOCK_H5_PREFIX == 'https://mock.yspay.local/pay/'
+    assert payment_gateway.YSPAY_PLUGIN_CODE == 'yspay'
+    assert ('yspay', '银盛支付') in Payment.METHOD_CHOICES
+
+    for fn in (payment_gateway.yspay_plugin_enabled, payment_gateway.create_yspay_payment,
+               payment_gateway.sync_yspay_payment, payment_gateway.refund_yspay_payment,
+               payment_gateway.available_channels):
+        assert callable(fn)
+    for fn in (yspay.sign_params, yspay.verify_sign, yspay.unified_order,
+               yspay.query_order, yspay.refund):
+        assert callable(fn)
+
+    # 签名：参数过滤空值 + 字典序拼接 + &key=<secret> 的 MD5 大写
+    import hashlib
+
+    signed = yspay.sign_params({'b': '2', 'a': '1', 'empty': ''}, 'secret')
+    expected = hashlib.md5('a=1&b=2&key=secret'.encode('utf-8')).hexdigest().upper()
+    assert signed == expected
+    assert yspay.verify_sign({'a': '1', 'b': '2', 'sign': expected}, 'secret') is True
+    assert yspay.verify_sign({'a': '1', 'b': '2', 'sign': 'BAD'}, 'secret') is False
+
+    # 调试 mock：确定性交易号/H5 链接/退款号，不发真实网络请求
+    tp = SimpleNamespace(tenant=SimpleNamespace(wx_appid=''))
+    created = adapter.invoke(tp, 'create_payment',
+                             {'out_trade_no': 'PLG5NO1', 'amount_fen': 5000, 'scene': 'mp'}, {})
+    assert created['debug'] is True
+    assert created['trade_no'] == 'mock_yspay_PLG5NO1'
+    assert created['pay_params']['package'] == 'prepay_id=mock_yspay_PLG5NO1'
+    h5 = adapter.invoke(tp, 'create_payment',
+                        {'out_trade_no': 'PLG5NO1', 'amount_fen': 5000, 'scene': 'h5'}, {})
+    assert h5['redirect_url'] == 'https://mock.yspay.local/pay/PLG5NO1'
+    queried = adapter.invoke(tp, 'query_order', {'out_trade_no': 'PLG5NO1', 'amount_fen': 5000}, {})
+    assert queried['trade_status'] == 'SUCCESS'
+    assert queried['trade_no'] == 'mock_yspay_PLG5NO1'
+    assert queried['amount_fen'] == 5000
+    refunded = adapter.invoke(tp, 'refund', {'out_trade_no': 'PLG5NO1', 'out_refund_no': 'YSPLG5NO1'}, {})
+    assert refunded['refund_no'] == 'mock_refund_YSYSPLG5NO1'
+    assert refunded['status'] == 'SUCCESS'
+
+    for bad_payload in ({}, {'out_trade_no': 'X'}, {'out_trade_no': 'X', 'amount_fen': 0}):
+        try:
+            adapter.invoke(tp, 'create_payment', bad_payload, {})
+        except ServicePluginError:
+            pass
+        else:
+            raise AssertionError('缺参应抛 ServicePluginError')
+    try:
+        adapter.invoke(tp, 'unknown_action', {}, {})
+    except ServicePluginError:
+        pass
+    else:
+        raise AssertionError('未知动作应抛 ServicePluginError')
+
+    # 通道列表：微信恒定可用，银盛按插件开关（无租户上下文按未开通）
+    channels = {c['code']: c['enabled'] for c in payment_gateway.available_channels(None)}
+    assert channels == {'wechat': True, 'yspay': False}
+
+
+def test_plg5_ehq_contracts():
+    from types import SimpleNamespace
+
+    from orders import contract_gateway
+    from orders.models import OrderContract
+    from service_plugins import ehqsign
+    from service_plugins.adapters import ehq_sign as adapter_module
+    from service_plugins.protocol import ServicePluginError, get_adapter
+
+    adapter = get_adapter('ehq_sign')
+    assert adapter is not None and adapter.code == 'ehq_sign'
+    assert adapter_module.MOCK_CONTRACT_PREFIX == 'mock_ehq_'
+    assert adapter_module.MOCK_SIGN_URL_PREFIX == 'https://mock.ehqsign.local/sign/'
+    assert contract_gateway.PLUGIN_CODE == 'ehq_sign'
+    assert contract_gateway.ACTIVE_STATUSES == ('created', 'signing', 'signed')
+    assert {v for v, _ in OrderContract.STATUS_CHOICES} == {
+        'created', 'signing', 'signed', 'revoked', 'failed',
+    }
+
+    for fn in (contract_gateway.ehq_plugin_enabled, contract_gateway.latest_contract,
+               contract_gateway.create_order_contract, contract_gateway.sync_order_contract,
+               contract_gateway.revoke_order_contract):
+        assert callable(fn)
+    for fn in (ehqsign.sign_params, ehqsign.verify_sign, ehqsign.get_access_token,
+               ehqsign.create_contract, ehqsign.query_contract, ehqsign.revoke_contract):
+        assert callable(fn)
+
+    # 调试 mock：确定性合同号/签署链接，不发真实网络请求
+    tp = SimpleNamespace(tenant=SimpleNamespace(wx_appid=''))
+    created = adapter.invoke(tp, 'create_contract', {
+        'order_no': 'PLG5NO1', 'title': '测试合同',
+        'signer_name': '张三', 'signer_phone': '13800000000',
+    }, {})
+    assert created['debug'] is True
+    assert created['contract_no'] == 'mock_ehq_PLG5NO1'
+    assert created['sign_url'] == 'https://mock.ehqsign.local/sign/mock_ehq_PLG5NO1'
+    assert created['status'] == 'signing'
+    queried = adapter.invoke(tp, 'query_contract', {'contract_no': 'mock_ehq_PLG5NO1'}, {})
+    assert queried['status'] == 'signing'
+    revoked = adapter.invoke(tp, 'revoke_contract', {'contract_no': 'mock_ehq_PLG5NO1'}, {})
+    assert revoked['status'] == 'revoked'
+
+    for bad_payload in ({}, {'order_no': 'X'}, {'order_no': 'X', 'title': 'T'},
+                        {'order_no': 'X', 'title': 'T', 'signer_name': 'N'}):
+        try:
+            adapter.invoke(tp, 'create_contract', bad_payload, {})
+        except ServicePluginError:
+            pass
+        else:
+            raise AssertionError('缺参应抛 ServicePluginError')
+    try:
+        adapter.invoke(tp, 'unknown_action', {}, {})
+    except ServicePluginError:
+        pass
+    else:
+        raise AssertionError('未知动作应抛 ServicePluginError')
+
+    # 无租户上下文：网关按未开通处理
+    assert contract_gateway.ehq_plugin_enabled(None) is False

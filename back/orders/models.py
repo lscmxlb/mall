@@ -126,6 +126,7 @@ class Payment(models.Model):
     METHOD_CHOICES = [
         ('wechat', '微信支付'),
         ('alipay', '支付宝'),
+        ('yspay', '银盛支付'),
         ('balance', '余额'),
         ('cod', '货到付款'),
         ('bank_transfer', '银行转账'),
@@ -173,6 +174,39 @@ class Refund(models.Model):
 
     def __str__(self):
         return f'Refund #{self.id} - {self.order.order_number} - {self.get_status_display()}'
+
+
+class OrderContract(models.Model):
+    """订单电子合同（PLG-5：大鸿签插件，租户发起、客户签署）"""
+    STATUS_CHOICES = [
+        ('created', '已创建'),
+        ('signing', '签署中'),
+        ('signed', '已签署'),
+        ('revoked', '已撤销'),
+        ('failed', '签署失败'),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='contracts', verbose_name='订单')
+    contract_no = models.CharField(max_length=64, db_index=True, verbose_name='合同编号（签章平台）')
+    title = models.CharField(max_length=128, verbose_name='合同标题')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='created', verbose_name='状态')
+    sign_url = models.CharField(max_length=500, blank=True, default='', verbose_name='签署链接')
+    signer_name = models.CharField(max_length=64, blank=True, default='', verbose_name='签署人')
+    signer_phone = models.CharField(max_length=20, blank=True, default='', verbose_name='签署人手机号')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='发起人'
+    )
+    signed_at = models.DateTimeField(null=True, blank=True, verbose_name='签署完成时间')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        verbose_name = '订单电子合同'
+        verbose_name_plural = '订单电子合同'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.contract_no} - {self.order.order_number} - {self.get_status_display()}'
 
 class OrderItem(models.Model):
     """

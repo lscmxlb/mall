@@ -27,9 +27,16 @@ urlpatterns = [
     # 支付
     path('payments/', views.payment_list, name='payment_list'),
     path('payments/create/', views.payment_create, name='payment_create'),
+    path('pay-channels/', views.pay_channels, name='pay_channels'),
     path('<int:order_id>/payments/', views.order_payments, name='order_payments'),
     path('<int:order_id>/pay/', views.order_pay, name='order_pay'),
     path('<int:order_id>/pay/sync/', views.order_pay_sync, name='order_pay_sync'),
+
+    # 电子合同（PLG-5：大鸿签）
+    path('<int:order_id>/contract/', views.order_contract_detail, name='order_contract_detail'),
+    path('<int:order_id>/contract/create/', views.order_contract_create, name='order_contract_create'),
+    path('<int:order_id>/contract/sync/', views.order_contract_sync, name='order_contract_sync'),
+    path('<int:order_id>/contract/revoke/', views.order_contract_revoke, name='order_contract_revoke'),
 
     # 退款
     path('refunds/', views.refund_list, name='refund_list'),

@@ -112,3 +112,96 @@ def refund_wechat_payment(order, request, reason=''):
         'refund_fen': amount_fen,
         'reason': reason or f'订单 {order.order_number} 退款',
     })
+
+
+# ---------------------------------------------------------------------------
+# 银盛支付（PLG-5，第二支付通道；无旧确认式通道）
+# ---------------------------------------------------------------------------
+
+YSPAY_PLUGIN_CODE = 'yspay'
+
+
+def yspay_plugin_enabled(tenant):
+    return tenant_plugin_status(tenant, YSPAY_PLUGIN_CODE) == TenantPlugin.Status.ENABLED
+
+
+def create_yspay_payment(order, request, scene='mp'):
+    """银盛支付下单（插件通道）。返回 {pay_params|redirect_url, debug, ...}；未启用返回 None。"""
+    tenant = getattr(request, 'tenant', None)
+    if not yspay_plugin_enabled(tenant):
+        return None
+    return invoke_plugin(tenant, YSPAY_PLUGIN_CODE, 'create_payment', {
+        'scene': scene,
+        'order_id': order.id,
+        'out_trade_no': order.order_number,
+        'amount_fen': _fen(order.final_amount),
+        'description': f'订单 {order.order_number}',
+        'notify_url': request.build_absolute_uri(f'/api/service-plugins/callback/{YSPAY_PLUGIN_CODE}/'),
+        'client_ip': _client_ip(request),
+        'openid': _openid_for(order),
+    })
+
+
+def sync_yspay_payment(order, request):
+    """银盛查单并幂等落账。返回 {paid, trade_state, trade_no, debug, settled}；未启用返回 None。"""
+    tenant = getattr(request, 'tenant', None)
+    if not yspay_plugin_enabled(tenant):
+        return None
+    result = invoke_plugin(tenant, YSPAY_PLUGIN_CODE, 'query_order', {
+        'out_trade_no': order.order_number,
+        'amount_fen': _fen(order.final_amount),
+    })
+    trade_state = result.get('trade_status', '')
+    paid = trade_state == 'SUCCESS'
+    settled = False
+    if paid:
+        total = result.get('amount_fen')
+        if total is not None and int(total) != _fen(order.final_amount):
+            raise ServicePluginError('银盛支付金额与订单金额不一致，已拒绝落账')
+        from orders.services import pay_order_if_pending
+        payment = pay_order_if_pending(
+            order.id,
+            payment_method='yspay',
+            transaction_id=result.get('trade_no', ''),
+            remark='银盛支付查单落账',
+        )
+        settled = payment is not None
+    return {
+        'paid': paid,
+        'trade_state': trade_state,
+        'trade_no': result.get('trade_no', ''),
+        'debug': bool(result.get('debug')),
+        'settled': settled,
+    }
+
+
+def refund_yspay_payment(order, request, reason=''):
+    """银盛插件退款（全额，幂等单号 YS<订单号>）。未启用或非插件交易返回 None（跳过）。"""
+    tenant = getattr(request, 'tenant', None)
+    if not yspay_plugin_enabled(tenant):
+        return None
+    payment = (
+        order.payments.filter(payment_method='yspay', status='success')
+        .order_by('-id')
+        .first()
+    )
+    if payment is None:
+        return None
+    if (payment.transaction_id or '').startswith('TXN'):
+        return None  # 确认式通道生成的交易号（无真实银盛单），无法走银盛退款
+    amount_fen = _fen(payment.amount)
+    return invoke_plugin(tenant, YSPAY_PLUGIN_CODE, 'refund', {
+        'out_trade_no': order.order_number,
+        'out_refund_no': f'YS{order.order_number}',
+        'amount_fen': amount_fen,
+        'refund_fen': amount_fen,
+        'reason': reason or f'订单 {order.order_number} 退款',
+    })
+
+
+def available_channels(tenant):
+    """商城可用支付通道：微信支付为既有通道恒定可用；银盛按插件开通状态实时判定。"""
+    return [
+        {'code': 'wechat', 'name': '微信支付', 'enabled': True},
+        {'code': 'yspay', 'name': '银盛支付', 'enabled': yspay_plugin_enabled(tenant)},
+    ]

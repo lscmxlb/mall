@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Button, Tag, Divider, Space, Table, Typography, Tabs } from 'antd';
-import { EditOutlined, ArrowLeftOutlined } from '@ant-design/icons';
+import { Card, Button, Tag, Divider, Space, Table, Typography, Tabs, Modal, Form, Input, message, Popconfirm } from 'antd';
+import { EditOutlined, ArrowLeftOutlined, PlusOutlined, ReloadOutlined, StopOutlined, LinkOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { orderApi } from '../../services/api';
 import OrderOperations from './OrderOperations';
@@ -15,6 +15,13 @@ const OrderDetail: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [orderItems, setOrderItems] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState('info');
+  // 电子合同（PLG-5：大鸿签）
+  const [contract, setContract] = useState<any>(null);
+  const [contractEnabled, setContractEnabled] = useState(false);
+  const [contractLoading, setContractLoading] = useState(false);
+  const [contractModalOpen, setContractModalOpen] = useState(false);
+  const [contractSubmitting, setContractSubmitting] = useState(false);
+  const [contractForm] = Form.useForm();
 
   // 获取订单详情
   const fetchOrder = async (id: number) => {
@@ -32,11 +39,84 @@ const OrderDetail: React.FC = () => {
     }
   };
 
+  const fetchContract = async (id: number) => {
+    setContractLoading(true);
+    try {
+      const response = await orderApi.getContract(id);
+      const data = response.data;
+      setContract(data?.contract || null);
+      setContractEnabled(!!data?.plugin_enabled);
+    } catch (error) {
+      console.error('获取电子合同失败:', error);
+    } finally {
+      setContractLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (params.id) {
       fetchOrder(Number(params.id));
+      fetchContract(Number(params.id));
     }
   }, [params.id]);
+
+  const handleCreateContract = async () => {
+    let values: any;
+    try {
+      values = await contractForm.validateFields();
+    } catch {
+      return;
+    }
+    setContractSubmitting(true);
+    try {
+      await orderApi.createContract(Number(params.id), values);
+      message.success('已发起签署');
+      setContractModalOpen(false);
+      contractForm.resetFields();
+      fetchContract(Number(params.id));
+    } catch (error: any) {
+      message.error(error?.message || '发起签署失败');
+    } finally {
+      setContractSubmitting(false);
+    }
+  };
+
+  const handleSyncContract = async () => {
+    try {
+      const response = await orderApi.syncContract(Number(params.id));
+      setContract(response.data);
+      message.success('合同状态已同步');
+    } catch (error: any) {
+      message.error(error?.message || '同步失败');
+    }
+  };
+
+  const handleRevokeContract = async () => {
+    try {
+      const response = await orderApi.revokeContract(Number(params.id));
+      setContract(response.data);
+      message.success('合同已撤销');
+    } catch (error: any) {
+      message.error(error?.message || '撤销失败');
+    }
+  };
+
+  const getContractStatusTag = (status: string) => {
+    switch (status) {
+      case 'created':
+        return <Tag>已创建</Tag>;
+      case 'signing':
+        return <Tag color="processing">签署中</Tag>;
+      case 'signed':
+        return <Tag color="success">已签署</Tag>;
+      case 'revoked':
+        return <Tag color="default">已撤销</Tag>;
+      case 'failed':
+        return <Tag color="error">签署失败</Tag>;
+      default:
+        return <Tag>{status}</Tag>;
+    }
+  };
 
   if (loading) {
     return <div>加载中...</div>;
@@ -228,6 +308,59 @@ const OrderDetail: React.FC = () => {
             />
           </TabPane>
           
+          <TabPane tab="电子合同" key="contract">
+            <Space style={{ marginBottom: 16 }}>
+              {(!contract || contract.status === 'revoked' || contract.status === 'failed') && (
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  disabled={!contractEnabled}
+                  onClick={() => setContractModalOpen(true)}
+                >
+                  发起签署
+                </Button>
+              )}
+              <Button icon={<ReloadOutlined />} loading={contractLoading} onClick={() => fetchContract(Number(params.id))}>
+                刷新状态
+              </Button>
+              {contract && (contract.status === 'created' || contract.status === 'signing') && (
+                <Popconfirm title="确认撤销该合同？" okText="撤销" cancelText="取消" onConfirm={handleRevokeContract}>
+                  <Button danger icon={<StopOutlined />}>撤销</Button>
+                </Popconfirm>
+              )}
+            </Space>
+            {!contractEnabled && (
+              <div style={{ color: '#999', marginBottom: 12 }}>
+                该店铺未开通电子签：可在「大厅 → 插件管理」开通「大鸿签电子签」后再发起签署。
+              </div>
+            )}
+            {contract ? (
+              <div>
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
+                  <div><strong>合同编号:</strong> {contract.contract_no || '-'}</div>
+                  <div><strong>状态:</strong> {getContractStatusTag(contract.status)}</div>
+                  <div><strong>签署人:</strong> {contract.signer_name || '-'} {contract.signer_phone || ''}</div>
+                </div>
+                <div style={{ marginBottom: 16 }}><strong>标题:</strong> {contract.title || '-'}</div>
+                {contract.sign_url && (
+                  <div style={{ marginBottom: 16 }}>
+                    <strong>签署链接:</strong>{' '}
+                    <a href={contract.sign_url} target="_blank" rel="noreferrer">
+                      <LinkOutlined /> 打开签署页
+                    </a>
+                  </div>
+                )}
+                <Divider />
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <div><strong>创建时间:</strong> {new Date(contract.created_at).toLocaleString()}</div>
+                  <div><strong>签署完成:</strong> {contract.signed_at ? new Date(contract.signed_at).toLocaleString() : '-'}</div>
+                </div>
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', color: '#999', padding: '20px' }}>暂无电子合同</div>
+            )}
+          </TabPane>
+
           <TabPane tab="操作日志" key="logs">
             <div style={{ maxHeight: 300, overflowY: 'auto' }}>
               {order.logs && order.logs.length > 0 ? (
@@ -258,6 +391,28 @@ const OrderDetail: React.FC = () => {
           </TabPane>
         </Tabs>
       </Card>
+
+      <Modal
+        title="发起电子合同签署"
+        open={contractModalOpen}
+        onOk={handleCreateContract}
+        onCancel={() => setContractModalOpen(false)}
+        confirmLoading={contractSubmitting}
+        okText="发起签署"
+        cancelText="取消"
+      >
+        <Form form={contractForm} layout="vertical">
+          <Form.Item name="title" label="合同标题">
+            <Input placeholder={`默认：销售合同 ${order.order_number}`} />
+          </Form.Item>
+          <Form.Item name="signer_name" label="签署人姓名" extra="留空默认取订单收货人">
+            <Input placeholder={order.receiver?.name || ''} />
+          </Form.Item>
+          <Form.Item name="signer_phone" label="签署人手机号" extra="留空默认取订单收货人手机号">
+            <Input placeholder={order.receiver?.phone || ''} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };
