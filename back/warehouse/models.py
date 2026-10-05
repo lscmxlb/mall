@@ -84,6 +84,8 @@ class StockMovement(models.Model):
         ('adjust', '手动调整'),
         ('transfer_in', '调拨入'),
         ('transfer_out', '调拨出'),
+        ('produce_issue', '生产领料'),
+        ('produce_in', '生产入库'),
     ]
 
     sku = models.ForeignKey(

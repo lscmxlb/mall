@@ -72,3 +72,126 @@ class BomItem(models.Model):
     def effective_quantity(self):
         """含损耗的单耗：quantity × (1 + loss_rate/100)。"""
         return self.quantity * (1 + self.loss_rate / 100)
+
+
+class ProductionOrder(models.Model):
+    """生产单（D24）：单层领料 + 半成品自动子单（多层经子单分层卷积）。
+
+    状态机：draft → confirmed →（分批领料/产出）in_progress → completed；
+    draft/confirmed 且未领料未产出可 cancelled。
+    确认时按 BOM 快照生成领料行；半成品子件自动生成子单（draft，父单领用半成品，
+    子单完工 produce_in 入库后供料）。领料 produce_issue（材料出库）、产出 produce_in
+    （成品入库）均经 warehouse.services.record_movement；废品登记不计入完工数量；
+    produced_quantity 达标（>= quantity）自动结单。单号经 D20（biz_type=production_order）。
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        CONFIRMED = 'confirmed', '已确认'
+        IN_PROGRESS = 'in_progress', '生产中'
+        COMPLETED = 'completed', '已完工'
+        CANCELLED = 'cancelled', '已取消'
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='生产单号')
+    bom = models.ForeignKey(
+        Bom, on_delete=models.PROTECT,
+        related_name='production_orders', verbose_name='BOM',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT,
+        related_name='production_orders', verbose_name='产出 SKU',
+    )
+    quantity = models.PositiveIntegerField(verbose_name='计划产量')
+    warehouse = models.ForeignKey(
+        'warehouse.Warehouse', on_delete=models.PROTECT,
+        related_name='production_orders', verbose_name='领料/产出仓库',
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, verbose_name='状态')
+    parent_order = models.ForeignKey(
+        'self', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='sub_orders', verbose_name='父生产单（半成品自动子单）',
+    )
+    order_date = models.DateField(verbose_name='投产日期')
+    expected_date = models.DateField(null=True, blank=True, verbose_name='预计完工日期')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    produced_quantity = models.PositiveIntegerField(default=0, verbose_name='累计产出数量')
+    waste_quantity = models.PositiveIntegerField(default=0, verbose_name='累计废品数量')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='production_orders_created', verbose_name='创建人',
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name='开工时间')
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完工时间')
+    cancelled_at = models.DateTimeField(null=True, blank=True, verbose_name='取消时间')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '生产单'
+        verbose_name_plural = '生产单'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.code}（{self.sku.code} x {self.quantity}，{self.get_status_display()}）'
+
+    @property
+    def remaining_quantity(self):
+        return self.quantity - self.produced_quantity
+
+    @property
+    def is_sub_order(self):
+        return self.parent_order_id is not None
+
+
+class ProductionOrderLine(models.Model):
+    """生产单领料行：确认时按 BOM 快照生成的直接子件需求（领料上限）。"""
+
+    order = models.ForeignKey(
+        ProductionOrder, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='生产单',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT,
+        related_name='production_order_lines', verbose_name='物料 SKU',
+    )
+    required_quantity = models.PositiveIntegerField(verbose_name='应领数量')
+    issued_quantity = models.PositiveIntegerField(default=0, verbose_name='累计已领数量')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '生产单领料行'
+        verbose_name_plural = '生产单领料行'
+        ordering = ['id']
+        unique_together = [['order', 'sku']]
+
+    def __str__(self):
+        return f'{self.order.code} - {self.sku.code} x {self.required_quantity}'
+
+    @property
+    def outstanding_quantity(self):
+        return self.required_quantity - self.issued_quantity
+
+
+class ProductionOrderLog(models.Model):
+    """生产单操作日志：状态流转、领料与产出留痕。"""
+
+    order = models.ForeignKey(
+        ProductionOrder, on_delete=models.CASCADE,
+        related_name='logs', verbose_name='生产单',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='production_order_logs', verbose_name='操作人',
+    )
+    action = models.CharField(max_length=50, verbose_name='操作')
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='描述')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='时间')
+
+    class Meta:
+        verbose_name = '生产单日志'
+        verbose_name_plural = '生产单日志'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.order.code} - {self.action}'

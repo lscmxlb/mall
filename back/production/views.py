@@ -8,10 +8,21 @@ from rest_framework.response import Response
 
 from products.models import Sku
 from roles.permissions import require_permission
+from warehouse.models import Warehouse
 
 from . import services
-from .models import Bom
-from .serializers import BomListSerializer, BomSerializer, BomWriteSerializer
+from .models import Bom, ProductionOrder
+from .serializers import (
+    BomListSerializer,
+    BomSerializer,
+    BomWriteSerializer,
+    IssueSerializer,
+    ProduceSerializer,
+    ProductionOrderListSerializer,
+    ProductionOrderLogSerializer,
+    ProductionOrderSerializer,
+    ProductionOrderWriteSerializer,
+)
 
 
 def _get_bom(pk):
@@ -185,3 +196,225 @@ def bom_requirements(request):
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     return Response(_jsonable(plan))
+
+
+# ---------------------------------------------------------------- 生产单
+
+def _get_order(pk):
+    return ProductionOrder.objects.filter(pk=pk).first()
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:view')
+def order_list(request):
+    """生产单列表：status / sku_id / warehouse_id 筛选，parent_only=1 只看主单，q（单号、SKU 编码、商品标题）。"""
+    qs = ProductionOrder.objects.select_related(
+        'sku__product', 'bom', 'warehouse', 'created_by', 'parent_order',
+    ).prefetch_related('lines__sku__product')
+    order_status = request.GET.get('status')
+    if order_status:
+        qs = qs.filter(status=order_status)
+    sku_id = request.GET.get('sku_id')
+    if sku_id:
+        qs = qs.filter(sku_id=sku_id)
+    warehouse_id = request.GET.get('warehouse_id')
+    if warehouse_id:
+        qs = qs.filter(warehouse_id=warehouse_id)
+    if request.GET.get('parent_only') == '1':
+        qs = qs.filter(parent_order__isnull=True)
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) | Q(sku__code__icontains=q) | Q(sku__product__title__icontains=q)
+        )
+
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    total = qs.count()
+    serializer = ProductionOrderListSerializer(
+        qs.order_by('-created_at')[start:start + page_size], many=True,
+    )
+    return Response({'count': total, 'page': page, 'page_size': page_size, 'results': serializer.data})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:create')
+def order_create(request):
+    """创建生产单（草稿，D20 取号；BOM 缺省取 SKU 启用版本）。"""
+    serializer = ProductionOrderWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+
+    if 'sku_id' not in data:
+        return Response({'error': '必须指定产出 SKU'}, status=status.HTTP_400_BAD_REQUEST)
+    sku = Sku.objects.filter(pk=data['sku_id']).first()
+    if sku is None:
+        return Response({'error': 'SKU 不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    if 'quantity' not in data:
+        return Response({'error': '必须指定计划产量'}, status=status.HTTP_400_BAD_REQUEST)
+
+    bom = None
+    if data.get('bom_id'):
+        bom = Bom.objects.filter(pk=data['bom_id']).first()
+        if bom is None:
+            return Response({'error': 'BOM 不存在'}, status=status.HTTP_400_BAD_REQUEST)
+
+    warehouse = None
+    if data.get('warehouse_id'):
+        warehouse = Warehouse.objects.filter(pk=data['warehouse_id']).first()
+        if warehouse is None:
+            return Response({'error': '仓库不存在'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        order = services.create_order(
+            sku=sku, quantity=data['quantity'], operator=request.user,
+            bom=bom, warehouse=warehouse, order_date=data.get('order_date'),
+            expected_date=data.get('expected_date'), note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:view')
+def order_detail(request, pk):
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(ProductionOrderSerializer(order).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:update')
+def order_update(request, pk):
+    """编辑生产单（仅草稿）。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+
+    serializer = ProductionOrderWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+
+    warehouse = None
+    if data.get('warehouse_id'):
+        warehouse = Warehouse.objects.filter(pk=data['warehouse_id']).first()
+        if warehouse is None:
+            return Response({'error': '仓库不存在'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        order = services.update_order(
+            order, operator=request.user, quantity=data.get('quantity'),
+            warehouse=warehouse, order_date=data.get('order_date'),
+            expected_date=data.get('expected_date'), note=data.get('note'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:confirm')
+def order_confirm(request, pk):
+    """确认生产单：按 BOM 快照生成领料行 + 半成品自动子单。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        order = services.confirm_order(order, operator=request.user)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:issue')
+def order_issue(request, pk):
+    """分批领料：实物出库（produce_issue 流水）。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = IssueSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        order = services.issue_materials(
+            order, serializer.validated_data['items'], operator=request.user,
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:produce')
+def order_produce(request, pk):
+    """分批产出：合格品入库（produce_in 流水）+ 废品登记，达标自动结单。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ProduceSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        order = services.produce_output(
+            order, quantity=data['quantity'], waste_quantity=data['waste_quantity'],
+            operator=request.user, remark=data.get('remark', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:cancel')
+def order_cancel(request, pk):
+    """取消生产单（仅 draft/confirmed，连带取消未开始子单）。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    reason = request.data.get('reason', '') if isinstance(request.data, dict) else ''
+    try:
+        order = services.cancel_order(order, operator=request.user, reason=reason)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:delete')
+def order_delete(request, pk):
+    """删除生产单（仅草稿）。"""
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        services.delete_order(order)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'success': True})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:view')
+def order_logs(request, pk):
+    order = _get_order(pk)
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ProductionOrderLogSerializer(order.logs.select_related('user'), many=True)
+    return Response({'results': serializer.data})

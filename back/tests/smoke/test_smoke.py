@@ -212,3 +212,74 @@ def test_p3_bom_effective_quantity():
     assert item.effective_quantity == Decimal('2.1')
     item = BomItem(quantity=Decimal('1'), loss_rate=Decimal('0'))
     assert item.effective_quantity == Decimal('1')
+
+
+def test_p3_order_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/production/orders/': 'production_order_list',
+        '/api/production/orders/create/': 'production_order_create',
+        '/api/production/orders/1/': 'production_order_detail',
+        '/api/production/orders/1/update/': 'production_order_update',
+        '/api/production/orders/1/confirm/': 'production_order_confirm',
+        '/api/production/orders/1/issue/': 'production_order_issue',
+        '/api/production/orders/1/produce/': 'production_order_produce',
+        '/api/production/orders/1/cancel/': 'production_order_cancel',
+        '/api/production/orders/1/delete/': 'production_order_delete',
+        '/api/production/orders/1/logs/': 'production_order_logs',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p3_order_domain_contracts():
+    from tenants.modules import module_for_path
+
+    from production.models import (
+        ProductionOrder,
+        ProductionOrderLine,
+        ProductionOrderLog,
+    )
+    from production import services
+    from warehouse.models import StockMovement
+
+    assert set(ProductionOrder.Status.values) == {
+        'draft', 'confirmed', 'in_progress', 'completed', 'cancelled'}
+    order_fields = {f.name for f in ProductionOrder._meta.get_fields()}
+    assert {
+        'code', 'bom', 'sku', 'quantity', 'warehouse', 'parent_order', 'order_date',
+        'produced_quantity', 'waste_quantity', 'confirmed_at', 'started_at',
+        'completed_at', 'cancelled_at',
+    } <= order_fields
+    assert ProductionOrder._meta.get_field('parent_order').remote_field.related_name == 'sub_orders'
+    line_fields = {f.name for f in ProductionOrderLine._meta.get_fields()}
+    assert {'order', 'sku', 'required_quantity', 'issued_quantity'} <= line_fields
+    assert isinstance(ProductionOrderLine.outstanding_quantity, property)
+    assert ('order', 'sku') in [tuple(u) for u in ProductionOrderLine._meta.unique_together]
+    assert ProductionOrderLog._meta.ordering == ['-created_at']
+    assert ProductionOrderLog._meta.get_field('order').remote_field.related_name == 'logs'
+
+    biz_types = dict(StockMovement.BIZ_TYPE_CHOICES)
+    assert len(biz_types) == 11
+    assert biz_types['produce_issue'] == '生产领料'
+    assert biz_types['produce_in'] == '生产入库'
+
+    assert module_for_path('/api/production/orders/') == 'production'
+    assert module_for_path('/api/production/orders/1/issue/') == 'production'
+
+    for fn in (services.create_order, services.confirm_order, services.issue_materials,
+               services.produce_output, services.cancel_order, services.delete_order):
+        assert callable(fn)
+
+
+def test_p3_order_derived_fields():
+    from production.models import ProductionOrder, ProductionOrderLine
+
+    order = ProductionOrder(quantity=10, produced_quantity=4)
+    assert order.remaining_quantity == 6
+    assert order.is_sub_order is False
+    order.parent_order_id = 1
+    assert order.is_sub_order is True
+    line = ProductionOrderLine(required_quantity=20, issued_quantity=5)
+    assert line.outstanding_quantity == 15

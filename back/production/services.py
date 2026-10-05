@@ -1,18 +1,31 @@
-"""BOM 服务层（D24）：多层展开、防环校验、版本与启用管理。
+"""BOM 与生产单服务层（D24）：多层展开、防环校验、版本管理、生产单状态机。
 
-展开规则：仅启用（active）版本的 BOM 参与展开；未挂启用 BOM 的子件视为外购件（叶子）。
+BOM 展开规则：仅启用（active）版本的 BOM 参与展开；未挂启用 BOM 的子件视为外购件（叶子）。
 需求量 = 上层数量 × 单位用量 × (1 + 损耗率/100)，四舍五入到 4 位小数。
 防环校验按「非归档」版本全量检查（草稿随时可能启用，宁严勿漏），创建/编辑/启用三处入口均校验。
+
+生产单：确认时按 BOM 快照生成领料行（直接子件，应领数=产量×含损耗单耗向上取整），
+半成品子件自动生成子单（draft）；领料 produce_issue、产出 produce_in 均经
+warehouse.services.record_movement 单一写入口；废品仅登记数量不计入完工；
+produced_quantity 达标自动结单。D19 审批接入见 P3-4。
 """
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
 from core.services import next_number
+from warehouse.models import Warehouse
+from warehouse.services import record_movement
 
-from .models import Bom, BomItem
+from .models import (
+    Bom,
+    BomItem,
+    ProductionOrder,
+    ProductionOrderLine,
+    ProductionOrderLog,
+)
 
 MAX_EXPLODE_DEPTH = 20
 QTY_QUANT = Decimal('0.0001')
@@ -221,3 +234,247 @@ def requirement_plan(sku, quantity, max_depth=MAX_EXPLODE_DEPTH):
         'quantity': tree['quantity'], 'tree': tree,
         'leaves': sorted(leaves.values(), key=lambda e: e['sku_code']),
     }
+
+
+# ---------------------------------------------------------------- 生产单
+
+def _default_warehouse():
+    return Warehouse.objects.filter(is_active=True).order_by('-is_default', 'id').first()
+
+
+def _log(order, action, description='', operator=None):
+    return ProductionOrderLog.objects.create(
+        order=order, user=operator, action=action, description=description,
+    )
+
+
+def _active_bom_for(sku):
+    return (
+        Bom.objects.filter(sku=sku, status=Bom.Status.ACTIVE)
+        .order_by('-version').first()
+    )
+
+
+@transaction.atomic
+def create_order(*, sku, quantity, operator=None, bom=None, warehouse=None,
+                 order_date=None, expected_date=None, note='', parent_order=None):
+    """创建生产单（草稿）：D20 取号；BOM 缺省取 SKU 的启用版本。"""
+    if not isinstance(quantity, int) or quantity <= 0:
+        raise ValueError('计划产量必须为正整数')
+    if bom is None:
+        bom = _active_bom_for(sku)
+        if bom is None:
+            raise ValueError(f'{sku.code} 没有启用版本的 BOM，不能开出生产单')
+    if bom.sku_id != sku.pk:
+        raise ValueError('所选 BOM 与产出 SKU 不匹配')
+
+    warehouse = warehouse or _default_warehouse()
+    if warehouse is None:
+        raise ValueError('没有可用仓库，请先创建仓库')
+
+    order = ProductionOrder.objects.create(
+        code=next_number('production_order'),
+        bom=bom, sku=sku, quantity=quantity, warehouse=warehouse,
+        order_date=order_date or timezone.localdate(),
+        expected_date=expected_date, note=note or '',
+        created_by=operator, parent_order=parent_order,
+    )
+    _log(order, 'created',
+         f'创建生产单 {order.code}（{sku.code} x {quantity}，BOM {bom.code}）', operator)
+    return order
+
+
+@transaction.atomic
+def update_order(order, *, operator=None, quantity=None, warehouse=None,
+                 order_date=None, expected_date=None, note=None):
+    """编辑生产单（仅草稿）。"""
+    if order.status != ProductionOrder.Status.DRAFT:
+        raise ValueError('仅草稿状态的生产单可以编辑')
+    if quantity is not None:
+        if not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError('计划产量必须为正整数')
+        order.quantity = quantity
+    if warehouse is not None:
+        order.warehouse = warehouse
+    if order_date is not None:
+        order.order_date = order_date
+    if expected_date is not None:
+        order.expected_date = expected_date
+    if note is not None:
+        order.note = note
+    order.save()
+    _log(order, 'updated', f'编辑生产单 {order.code}', operator)
+    return order
+
+
+@transaction.atomic
+def confirm_order(order, operator=None):
+    """确认生产单（draft → confirmed）：按 BOM 快照生成领料行 + 半成品自动子单。
+
+    D19 审批策略接入见 P3-4（命中策略保持草稿走审批，免审直通落态）。
+    """
+    if order.status != ProductionOrder.Status.DRAFT:
+        raise ValueError(f'当前状态（{order.get_status_display()}）不能确认')
+
+    items = list(order.bom.items.select_related('sku__product'))
+    if not items:
+        raise ValueError('BOM 没有子件明细，不能确认')
+
+    lines = []
+    sub_orders = []
+    for item in items:
+        required = int(
+            (Decimal(order.quantity) * item.effective_quantity).to_integral_value(
+                rounding=ROUND_CEILING)
+        )
+        line = ProductionOrderLine.objects.create(
+            order=order, sku=item.sku, required_quantity=required,
+        )
+        lines.append(f'{line.sku.code} x{required}')
+
+        sub_bom = _active_bom_for(item.sku)
+        if sub_bom is not None:
+            sub = create_order(
+                sku=item.sku, quantity=required, operator=operator,
+                bom=sub_bom, warehouse=order.warehouse,
+                expected_date=order.expected_date,
+                note=f'自动子单（{order.code}）', parent_order=order,
+            )
+            sub_orders.append(sub.code)
+
+    order.status = ProductionOrder.Status.CONFIRMED
+    order.confirmed_at = timezone.now()
+    order.save(update_fields=['status', 'confirmed_at', 'updated_at'])
+    _log(order, 'confirmed',
+         f'确认生产单，领料需求：{", ".join(lines)}'
+         + (f'；自动子单：{", ".join(sub_orders)}' if sub_orders else ''),
+         operator)
+    return order
+
+
+@transaction.atomic
+def issue_materials(order, issue_items, operator=None):
+    """分批领料：逐行累计并以 produce_issue（负数量）出库，首次领料转 in_progress。
+
+    issue_items: [{'line_id': int, 'quantity': int}]，数量为正整数且不得超过未领数。
+    """
+    if order.status not in (ProductionOrder.Status.CONFIRMED, ProductionOrder.Status.IN_PROGRESS):
+        raise ValueError(f'当前状态（{order.get_status_display()}）不能领料')
+
+    lines_by_id = {line.id: line for line in order.lines.all()}
+    if not issue_items:
+        raise ValueError('请提供领料明细')
+
+    issued_now = []
+    for entry in issue_items:
+        line = lines_by_id.get(entry.get('line_id'))
+        if line is None:
+            raise ValueError(f'领料明细包含不属于本单的条目：{entry.get("line_id")}')
+        quantity = entry.get('quantity')
+        if not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError('领料数量必须为正整数')
+        if line.issued_quantity + quantity > line.required_quantity:
+            raise ValueError(
+                f'{line.sku.code} 领料数量超出未领数'
+                f'（未领 {line.outstanding_quantity}，本次 {quantity}）'
+            )
+
+        record_movement(
+            sku=line.sku, warehouse=order.warehouse, biz_type='produce_issue',
+            quantity=-quantity, unit_cost=line.sku.cost, biz_ref=order.code,
+            operator=operator, remark=f'生产领料 {order.code}',
+        )
+        line.issued_quantity += quantity
+        line.save(update_fields=['issued_quantity'])
+        issued_now.append(f'{line.sku.code} x{quantity}')
+
+    if order.status == ProductionOrder.Status.CONFIRMED:
+        order.status = ProductionOrder.Status.IN_PROGRESS
+        order.started_at = timezone.now()
+        order.save(update_fields=['status', 'started_at', 'updated_at'])
+    _log(order, 'issued', f'领料：{", ".join(issued_now)}', operator)
+    return order
+
+
+@transaction.atomic
+def produce_output(order, quantity=0, waste_quantity=0, operator=None, remark=''):
+    """分批产出：合格品 produce_in 入库；废品仅登记；产量达标自动结单。
+
+    quantity 为合格品数量（>=0），waste_quantity 为废品数量（>=0），至少一项为正。
+    合格品数量不得超过剩余计划量（quantity 上限为计划口径，废品不占计划）。
+    """
+    if order.status not in (ProductionOrder.Status.CONFIRMED, ProductionOrder.Status.IN_PROGRESS):
+        raise ValueError(f'当前状态（{order.get_status_display()}）不能登记产出')
+    if not isinstance(quantity, int) or not isinstance(waste_quantity, int) or quantity < 0 or waste_quantity < 0:
+        raise ValueError('产出数量必须为非负整数')
+    if quantity == 0 and waste_quantity == 0:
+        raise ValueError('合格品与废品数量不能同时为 0')
+    if order.produced_quantity + quantity > order.quantity:
+        raise ValueError(
+            f'合格品数量超出剩余计划量（剩余 {order.remaining_quantity}，本次 {quantity}）'
+        )
+
+    if quantity > 0:
+        record_movement(
+            sku=order.sku, warehouse=order.warehouse, biz_type='produce_in',
+            quantity=quantity, biz_ref=order.code,
+            operator=operator, remark=f'生产入库 {order.code}',
+        )
+    order.produced_quantity += quantity
+    order.waste_quantity += waste_quantity
+
+    parts = []
+    if quantity:
+        parts.append(f'合格品 x{quantity}')
+    if waste_quantity:
+        parts.append(f'废品 x{waste_quantity}')
+    description = '产出：' + '，'.join(parts) + (f'（{remark}）' if remark else '')
+
+    if order.produced_quantity >= order.quantity:
+        order.status = ProductionOrder.Status.COMPLETED
+        order.completed_at = timezone.now()
+        order.save(update_fields=[
+            'produced_quantity', 'waste_quantity', 'status', 'completed_at', 'updated_at'])
+        _log(order, 'completed', description + '，产量达标自动结单', operator)
+    else:
+        if order.status == ProductionOrder.Status.CONFIRMED:
+            order.status = ProductionOrder.Status.IN_PROGRESS
+            order.started_at = timezone.now()
+        order.save(update_fields=[
+            'produced_quantity', 'waste_quantity', 'status', 'started_at', 'updated_at'])
+        _log(order, 'produced', description, operator)
+    return order
+
+
+@transaction.atomic
+def cancel_order(order, operator=None, reason=''):
+    """取消生产单：仅 draft/confirmed（未领料未产出）；连带取消未开始的子单。"""
+    if order.status not in (ProductionOrder.Status.DRAFT, ProductionOrder.Status.CONFIRMED):
+        raise ValueError(f'当前状态（{order.get_status_display()}）不能取消')
+
+    cancelled_subs = []
+    for sub in order.sub_orders.filter(
+        status__in=[ProductionOrder.Status.DRAFT, ProductionOrder.Status.CONFIRMED],
+    ):
+        sub.status = ProductionOrder.Status.CANCELLED
+        sub.cancelled_at = timezone.now()
+        sub.save(update_fields=['status', 'cancelled_at', 'updated_at'])
+        _log(sub, 'cancelled', f'随父单 {order.code} 取消', operator)
+        cancelled_subs.append(sub.code)
+
+    order.status = ProductionOrder.Status.CANCELLED
+    order.cancelled_at = timezone.now()
+    order.save(update_fields=['status', 'cancelled_at', 'updated_at'])
+    _log(order, 'cancelled',
+         f'取消生产单 {order.code}' + (f'：{reason}' if reason else '')
+         + (f'；连带子单：{", ".join(cancelled_subs)}' if cancelled_subs else ''),
+         operator)
+    return order
+
+
+@transaction.atomic
+def delete_order(order):
+    """删除生产单：仅草稿（领料行与日志级联，无库存影响）。"""
+    if order.status != ProductionOrder.Status.DRAFT:
+        raise ValueError('仅草稿状态的生产单可以删除')
+    order.delete()

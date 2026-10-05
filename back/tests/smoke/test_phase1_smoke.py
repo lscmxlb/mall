@@ -29,6 +29,7 @@ def test_stock_movement_biz_types():
     assert codes == {
         'opening', 'purchase_in', 'sale_lock', 'sale_unlock', 'sale_out',
         'refund_in', 'adjust', 'transfer_in', 'transfer_out',
+        'produce_issue', 'produce_in',
     }
 
 
