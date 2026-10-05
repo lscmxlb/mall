@@ -147,21 +147,33 @@ def _create_items_and_lock(order, item_snapshots, warehouse, user):
             )
 
 
+def _record_settlement_entries(order, to_status):
+    """P4-4 结算钩子：入驻商履约单元到达 delivered/refunded 时写台账（幂等；自营与主单容器跳过）。"""
+    if to_status == 'delivered':
+        from settlement.services import record_sale_entries
+        record_sale_entries(order)
+    elif to_status == 'refunded':
+        from settlement.services import record_refund_entries
+        record_refund_entries(order)
+
+
 def transition_order(order, to_status, operator=None, reason=''):
-    """通用状态流转：校验合法性 + 落日志与状态历史。子单流转后聚合同步主单。"""
+    """通用状态流转：校验合法性 + 落日志与状态历史 + 结算台账。子单流转后聚合同步主单。"""
     valid_next = STATUS_TRANSITIONS.get(order.status, set())
     if to_status not in valid_next:
         raise ValueError(f'不允许从 {order.status} 流转到 {to_status}')
 
     from_status = order.status
-    order.status = to_status
-    order.save(update_fields=['status', 'updated_at'])
-    _log(order, f'{from_status}_to_{to_status}',
-         f'订单状态从 {from_status} 变更为 {to_status}', operator)
-    OrderStatusHistory.objects.create(
-        order=order, from_status=from_status, to_status=to_status,
-        operator=operator, reason=reason,
-    )
+    with transaction.atomic():
+        order.status = to_status
+        order.save(update_fields=['status', 'updated_at'])
+        _log(order, f'{from_status}_to_{to_status}',
+             f'订单状态从 {from_status} 变更为 {to_status}', operator)
+        OrderStatusHistory.objects.create(
+            order=order, from_status=from_status, to_status=to_status,
+            operator=operator, reason=reason,
+        )
+        _record_settlement_entries(order, to_status)
     if order.parent_order_id:
         _sync_parent_status(order, operator=operator)
     return order

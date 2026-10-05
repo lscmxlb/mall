@@ -978,3 +978,108 @@ def test_p4_split_order_migration_exists():
 
     mig = Path(__file__).resolve().parents[2] / 'orders' / 'migrations' / '0015_order_parent_order.py'
     assert mig.exists()
+
+
+# ============================================================
+# Phase 4 渠道扩展（P4-4 类目抽佣与结算单，D8）
+# ============================================================
+
+def test_p4_settlement_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/settlement/commission-rules/': 'commission_rule_list',
+        '/api/settlement/commission-rules/1/': 'commission_rule_detail',
+        '/api/settlement/settlements/': 'settlement_list',
+        '/api/settlement/settlements/generate/': 'settlement_generate',
+        '/api/settlement/settlements/1/': 'settlement_detail',
+        '/api/settlement/settlements/1/confirm/': 'settlement_confirm',
+        '/api/settlement/settlements/1/pay/': 'settlement_pay',
+        '/api/settlement/transactions/': 'settlement_entry_list',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p4_settlement_domain_contracts():
+    from tenants.modules import module_for_path
+
+    from settlement.models import CommissionRule, Settlement, SettlementEntry
+
+    assert set(Settlement.STATUS_CHOICES) == {
+        ('pending', '待确认'), ('confirmed', '已确认'), ('paid', '已打款')}
+    assert set(SettlementEntry.TYPE_CHOICES) == {('sale', '销售'), ('refund', '退款冲销')}
+
+    rule_fields = {f.name for f in CommissionRule._meta.get_fields()}
+    assert {'name', 'category', 'rate', 'is_active'} <= rule_fields
+    assert CommissionRule._meta.get_field('category').null is True
+
+    st_fields = {f.name for f in Settlement._meta.get_fields()}
+    assert {'number', 'merchant', 'period_start', 'period_end', 'total_sales',
+            'platform_commission', 'refund_amount', 'settlement_amount',
+            'status', 'confirmed_at', 'paid_at', 'created_by', 'notes'} <= st_fields
+    assert Settlement._meta.get_field('number').unique is True
+    assert ('merchant', 'period_start', 'period_end') in [
+        tuple(u) for u in Settlement._meta.unique_together]
+
+    entry_fields = {f.name for f in SettlementEntry._meta.get_fields()}
+    assert {'merchant', 'order', 'order_number', 'type', 'amount', 'commission',
+            'rate_snapshot', 'description', 'settlement'} <= entry_fields
+    assert [c.name for c in SettlementEntry._meta.constraints] == ['uniq_settlement_entry_order_type']
+    assert SettlementEntry._meta.get_field('order').remote_field.related_name == 'settlement_entries'
+
+    assert module_for_path('/api/settlement/settlements/') == 'finance'
+    assert module_for_path('/api/settlement/commission-rules/') == 'finance'
+
+
+def test_p4_settlement_services_contract():
+    from settlement.services import (
+        SettlementError,
+        compute_order_commission,
+        confirm_settlement,
+        generate_settlement,
+        pay_settlement,
+        record_refund_entries,
+        record_sale_entries,
+        resolve_rate,
+    )
+
+    for fn in (resolve_rate, compute_order_commission, record_sale_entries,
+               record_refund_entries, generate_settlement, confirm_settlement,
+               pay_settlement):
+        assert callable(fn)
+    assert issubclass(SettlementError, Exception)
+
+
+def test_p4_settlement_serializer_keys():
+    from settlement.serializers import (
+        CommissionRuleSerializer,
+        SettlementDetailSerializer,
+        SettlementEntrySerializer,
+        SettlementListSerializer,
+    )
+
+    assert {'id', 'name', 'category', 'category_name', 'rate', 'is_active'} <= \
+        set(CommissionRuleSerializer().fields)
+    assert {'id', 'number', 'merchant', 'merchant_name', 'period_start', 'period_end',
+            'total_sales', 'platform_commission', 'refund_amount', 'settlement_amount',
+            'status', 'entries', 'created_by_name'} <= set(SettlementDetailSerializer().fields)
+    assert {'id', 'number', 'merchant_name', 'settlement_amount', 'status'} <= \
+        set(SettlementListSerializer().fields)
+    assert {'id', 'merchant_name', 'order_number', 'type', 'amount', 'commission',
+            'rate_snapshot', 'settlement_number'} <= set(SettlementEntrySerializer().fields)
+
+
+def test_p4_settlement_number_rule_seed():
+    from pathlib import Path
+
+    mig = Path(__file__).resolve().parents[2] / 'core' / 'migrations' / '0009_seed_settlement_number_rule.py'
+    assert mig.exists()
+
+
+def test_p4_order_ledger_hook_contract():
+    from orders.services import transition_order
+    from orders import services as orders_services
+
+    assert callable(transition_order)
+    assert callable(orders_services._record_settlement_entries)

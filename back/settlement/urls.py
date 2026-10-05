@@ -1,9 +1,10 @@
 from django.urls import path
+
 from . import views
 
 urlpatterns = [
     # 抽佣规则
-    path('commission-rules/', views.commission_rule_list, name='commission_rule_list'),
+    path('commission-rules/', views.commission_rule_collection, name='commission_rule_list'),
     path('commission-rules/<int:pk>/', views.commission_rule_detail, name='commission_rule_detail'),
 
     # 结算单
@@ -13,6 +14,6 @@ urlpatterns = [
     path('settlements/<int:pk>/confirm/', views.settlement_confirm, name='settlement_confirm'),
     path('settlements/<int:pk>/pay/', views.settlement_pay, name='settlement_pay'),
 
-    # 交易流水
-    path('transactions/', views.transaction_list, name='transaction_list'),
+    # 结算台账流水
+    path('transactions/', views.transaction_list, name='settlement_entry_list'),
 ]

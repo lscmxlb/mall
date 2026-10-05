@@ -15,7 +15,7 @@ MODULE_PATH_PREFIXES = {
     'media': ('/api/articles/', '/api/content/'),
     'purchase': ('/api/partners/', '/api/purchase/'),
     'production': ('/api/production/',),
-    'finance': ('/api/finance/',),
+    'finance': ('/api/finance/', '/api/settlement/'),
 }
 
 _PREFIX_TO_MODULE = {

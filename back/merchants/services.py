@@ -94,12 +94,17 @@ def assign_listing_merchant(products, merchant):
 
 
 def delete_merchant(merchant):
-    """删除入驻商：存在关联订单（含退款）时禁删，改用停用。
+    """删除入驻商：存在关联订单（含退款）或结算记录时禁删，改用停用。
 
-    Order.merchant/Refund.merchant 均为 CASCADE，直接删除会连带清掉交易记录。
+    Order/Refund/Settlement 均为 CASCADE，直接删除会连带清掉交易与结算记录。
     """
     from orders.models import Order
+    from settlement.models import Settlement, SettlementEntry
 
     if Order.objects.filter(merchant=merchant).exists():
         raise MerchantError('该入驻商存在关联订单，不可删除；如需停止经营请改为「停用」')
+    if Settlement.objects.filter(merchant=merchant).exists():
+        raise MerchantError('该入驻商存在结算单，不可删除；如需停止经营请改为「停用」')
+    if SettlementEntry.objects.filter(merchant=merchant).exists():
+        raise MerchantError('该入驻商存在结算台账，不可删除；如需停止经营请改为「停用」')
     merchant.delete()
