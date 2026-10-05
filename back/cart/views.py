@@ -34,7 +34,7 @@ def cart_list(request):
             'id': item.id,
             'product_id': item.product.id,
             'product_name': item.product.title,
-            'product_image': item.product.featured_image.file.url if item.product.featured_image else None,
+            'product_image': (item.product.featured_image.url or None) if item.product.featured_image else None,
             'sku_id': item.sku.id if item.sku else None,
             'sku_code': item.sku.code if item.sku else None,
             'sku_specs': spec_names,

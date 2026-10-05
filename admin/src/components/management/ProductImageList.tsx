@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Button, Space, message, Image, Tag, Alert } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined, StarOutlined } from '@ant-design/icons';
+import { Table, Button, Space, message, Image, Tag, Upload, Popconfirm } from 'antd';
+import { ArrowLeftOutlined, ReloadOutlined, StarOutlined, UploadOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { productApi } from '../../services/api';
 
@@ -41,6 +41,48 @@ const ProductImageList: React.FC = () => {
       fetchImages();
     }
   }, [params.id]);
+
+  // 上传素材并关联到当前产品（首图默认设为主图）
+  const handleUpload = async (options: any) => {
+    const { file, onSuccess, onError } = options;
+    try {
+      const formData = new FormData();
+      formData.append('file', file as File);
+      formData.append('title', (file as File).name);
+      formData.append('file_type', 'image');
+      const uploaded = await productApi.uploadMedia(formData);
+      await productApi.createProductImage(Number(params.id), {
+        media_id: uploaded.data.id,
+        is_primary: images.length === 0,
+      });
+      message.success('图片已上传');
+      onSuccess?.(uploaded.data);
+      fetchImages();
+    } catch (error: any) {
+      message.error(error?.message || '上传失败');
+      onError?.(error);
+    }
+  };
+
+  const handleSetPrimary = async (record: ProductImage) => {
+    try {
+      await productApi.updateProductImage(Number(params.id), record.id, { is_primary: true });
+      message.success('已设为主图');
+      fetchImages();
+    } catch (error: any) {
+      message.error(error?.message || '设置失败');
+    }
+  };
+
+  const handleDelete = async (record: ProductImage) => {
+    try {
+      await productApi.deleteProductImage(Number(params.id), record.id);
+      message.success('已删除');
+      fetchImages();
+    } catch (error: any) {
+      message.error(error?.message || '删除失败');
+    }
+  };
 
   // 列表列配置
   const columns = [
@@ -83,6 +125,16 @@ const ProductImageList: React.FC = () => {
       render: (image: any) => image?.title || '-',
     },
     {
+      title: '存储',
+      dataIndex: 'image',
+      key: 'storage',
+      render: (image: any) => (
+        <Tag color={image?.storage === 'oss' ? 'blue' : 'default'}>
+          {image?.storage === 'oss' ? '对象存储' : '本地'}
+        </Tag>
+      ),
+    },
+    {
       title: '排序',
       dataIndex: 'sort_order',
       key: 'sort_order',
@@ -97,6 +149,31 @@ const ProductImageList: React.FC = () => {
         </Tag>
       ),
     },
+    {
+      title: '操作',
+      key: 'actions',
+      render: (_: any, record: ProductImage) => (
+        <Space>
+          <Button
+            type="link"
+            size="small"
+            disabled={record.is_primary}
+            onClick={() => handleSetPrimary(record)}
+          >
+            设为主图
+          </Button>
+          <Popconfirm
+            title="确定删除该图片关联？"
+            description="素材本身会保留，可再次关联。"
+            onConfirm={() => handleDelete(record)}
+          >
+            <Button type="link" size="small" danger>
+              删除
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
   ];
 
   return (
@@ -104,6 +181,11 @@ const ProductImageList: React.FC = () => {
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h2>产品图片管理</h2>
         <Space>
+          <Upload accept="image/*" showUploadList={false} customRequest={handleUpload}>
+            <Button type="primary" icon={<UploadOutlined />}>
+              上传图片
+            </Button>
+          </Upload>
           <Button
             icon={<ReloadOutlined />}
             onClick={fetchImages}
@@ -118,13 +200,6 @@ const ProductImageList: React.FC = () => {
           </Button>
         </Space>
       </div>
-
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-        message="图片关联/上传/主图设置待素材（MediaFile）模块接入后开放，当前为只读视图。"
-      />
 
       {/* 产品图片列表 */}
       <Table

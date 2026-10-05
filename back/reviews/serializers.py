@@ -19,7 +19,7 @@ class ReviewListSerializer(serializers.ModelSerializer):
 
     def get_image_urls(self, obj):
         if obj.images.exists():
-            return [img.file.url for img in obj.images.all() if img.file]
+            return [img.url for img in obj.images.all() if img.url]
         return []
 
 
@@ -46,7 +46,7 @@ class ReviewDetailSerializer(serializers.ModelSerializer):
 
     def get_image_urls(self, obj):
         if obj.images.exists():
-            return [img.file.url for img in obj.images.all() if img.file]
+            return [img.url for img in obj.images.all() if img.url]
         return []
 
     def get_is_liked(self, obj):

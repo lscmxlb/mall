@@ -30,6 +30,13 @@ export const productApi = {
   update: (id: number, data: any) => apiClient.put(`/products/${id}/update/`, data),
   delete: (id: number) => apiClient.delete(`/products/${id}/delete/`),
   getProductImages: (id: number) => apiClient.get(`/products/${id}/images/`),
+  createProductImage: (productId: number, data: { media_id: number; is_primary?: boolean; sort_order?: number }) =>
+    apiClient.post(`/products/${productId}/images/create/`, data),
+  updateProductImage: (productId: number, imageId: number, data: { is_primary?: boolean; sort_order?: number }) =>
+    apiClient.put(`/products/${productId}/images/${imageId}/update/`, data),
+  deleteProductImage: (productId: number, imageId: number) =>
+    apiClient.delete(`/products/${productId}/images/${imageId}/delete/`),
+  uploadMedia: (formData: FormData) => apiClient.post('/content/media/', formData),
 };
 
 // Order API

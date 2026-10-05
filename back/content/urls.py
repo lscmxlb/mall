@@ -12,4 +12,6 @@ urlpatterns = [
     path('tags/', views.tag_list, name='tag_list'),
     path('tags/create/', views.tag_create, name='tag_create'),
     path('tags/<int:pk>/delete/', views.tag_delete, name='tag_delete'),
+    # MediaFile
+    path('media/', views.media_upload, name='media_upload'),
 ]

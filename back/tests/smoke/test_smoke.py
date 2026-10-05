@@ -398,12 +398,14 @@ def test_plg_domain_contracts():
     # 插件层为平台基础能力：路径不参与租户模块开关
     assert module_for_path('/api/service-plugins/callback/wechat_pay/') is None
 
-    # PLG-2/PLG-3 起 wechat_pay/aliyun_sms 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
+    # PLG-2/PLG-3/PLG-4 起 wechat_pay/aliyun_sms/aliyun_oss 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
     wp_adapter = get_adapter('wechat_pay')
     assert wp_adapter is not None and wp_adapter.code == 'wechat_pay'
     sms_adapter = get_adapter('aliyun_sms')
     assert sms_adapter is not None and sms_adapter.code == 'aliyun_sms'
-    assert get_adapter('aliyun_oss') is None
+    oss_adapter = get_adapter('aliyun_oss')
+    assert oss_adapter is not None and oss_adapter.code == 'aliyun_oss'
+    assert get_adapter('not_exist_plugin') is None
     assert debug_fallback_enabled() is True
     assert issubclass(ServicePluginError, Exception)
     for method in ('invoke', 'callback', 'reconcile'):
@@ -583,3 +585,86 @@ def test_plg3_aliyun_sms_contracts():
         'sign_name', 'template_code', 'access_key_id', 'access_key_secret',
     ]
     assert services._required_tenant_keys(platform) == ['sign_name', 'template_code']
+
+
+def test_plg4_aliyun_oss_contracts():
+    from types import SimpleNamespace
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from content import storage_gateway
+    from content.models import MediaFile
+    from service_plugins import services
+    from service_plugins.adapters import aliyun_oss as adapter_module
+    from service_plugins.models import CredentialMode
+    from service_plugins.protocol import ServicePluginError, get_adapter
+
+    adapter = get_adapter('aliyun_oss')
+    assert adapter is not None and adapter.code == 'aliyun_oss'
+    assert adapter_module.MOCK_URL_PREFIX == 'https://mock.oss.local/'
+    assert adapter_module.MOCK_KEY_MARK == 'mock_oss_'
+    assert storage_gateway.PLUGIN_CODE == 'aliyun_oss'
+    for fn in (storage_gateway.plugin_enabled, storage_gateway.store_upload):
+        assert callable(fn)
+
+    # 调试 mock：确定性对象键，平台共享模式按 tenants/<租户编码>/ 隔离，不发真实网络请求
+    tp = SimpleNamespace(credential_mode=CredentialMode.PLATFORM_PROVIDER,
+                         tenant=SimpleNamespace(code='local'))
+    up = adapter.invoke(tp, 'upload', {'filename': 'a.png', 'content': b'png-bytes'}, {})
+    assert up['debug'] is True
+    assert up['key'] == 'tenants/local/mock_oss_a.png'
+    assert up['url'] == 'https://mock.oss.local/tenants/local/mock_oss_a.png'
+
+    # 租户配置 path_prefix 优先（自动补斜杠）；文件名清洗防路径穿越
+    up = adapter.invoke(tp, 'upload',
+                        {'filename': '../../evil file.png', 'content': b'x'}, {'path_prefix': 'shop1'})
+    assert up['key'] == 'shop1/mock_oss_evil_file.png'
+
+    # 租户自有模式：缺 path_prefix 时无租户前缀
+    own_tp = SimpleNamespace(credential_mode=CredentialMode.TENANT_OWN)
+    up = adapter.invoke(own_tp, 'upload', {'filename': 'b.jpg', 'content': b'x'}, {})
+    assert up['key'] == 'mock_oss_b.jpg'
+
+    for bad_payload in ({}, {'filename': 'a.png'}, {'filename': 'a.png', 'content': b''}):
+        try:
+            adapter.invoke(tp, 'upload', bad_payload, {})
+        except ServicePluginError:
+            pass
+        else:
+            raise AssertionError('缺参应抛 ServicePluginError')
+    try:
+        adapter.invoke(tp, 'unknown_action', {}, {})
+    except ServicePluginError:
+        pass
+    else:
+        raise AssertionError('未知动作应抛 ServicePluginError')
+
+    # 模式感知必填：bucket/endpoint/AK/SK 仅租户自有模式要求
+    fake_plugin = SimpleNamespace(tenant_schema_fields=[
+        {'key': 'path_prefix', 'required': False},
+        {'key': 'access_key_id', 'required': True, 'modes': ['tenant_own']},
+        {'key': 'access_key_secret', 'required': True, 'modes': ['tenant_own']},
+        {'key': 'bucket', 'required': True, 'modes': ['tenant_own']},
+        {'key': 'endpoint', 'required': True, 'modes': ['tenant_own']},
+    ])
+    own = SimpleNamespace(credential_mode=CredentialMode.TENANT_OWN, plugin=fake_plugin)
+    platform = SimpleNamespace(credential_mode=CredentialMode.PLATFORM_PROVIDER, plugin=fake_plugin)
+    assert services._required_tenant_keys(own) == [
+        'access_key_id', 'access_key_secret', 'bucket', 'endpoint',
+    ]
+    assert services._required_tenant_keys(platform) == []
+
+    # MediaFile 对外 URL/存储介质归一化：外部存储优先，本地降级
+    external = MediaFile(external_url='https://cdn.example.com/a.png')
+    assert external.storage == 'oss'
+    assert external.url == 'https://cdn.example.com/a.png'
+    local = MediaFile()
+    assert local.storage == 'local'
+    assert local.url == ''
+
+    # 文件类型推断：声明值合法优先，其次按 content_type 前缀
+    img = SimpleUploadedFile('x.png', b'x', content_type='image/png')
+    assert storage_gateway._guess_file_type(img) == 'image'
+    assert storage_gateway._guess_file_type(img, 'video') == 'video'
+    blob = SimpleUploadedFile('x.bin', b'x', content_type='application/octet-stream')
+    assert storage_gateway._guess_file_type(blob) == 'other'

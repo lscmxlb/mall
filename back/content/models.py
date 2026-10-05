@@ -68,7 +68,9 @@ class MediaFile(models.Model):
     ]
     
     title = models.CharField(max_length=200, verbose_name='标题')
-    file = models.FileField(upload_to='media/', verbose_name='文件')
+    file = models.FileField(upload_to='tenants/', blank=True, verbose_name='文件')
+    external_url = models.URLField(blank=True, default='', verbose_name='外部存储地址')
+    storage_key = models.CharField(max_length=255, blank=True, default='', verbose_name='存储对象键')
     file_type = models.CharField(max_length=20, choices=FILE_TYPES, default='other', verbose_name='文件类型')
     description = models.TextField(blank=True, verbose_name='描述')
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, verbose_name='上传者')
@@ -83,6 +85,23 @@ class MediaFile(models.Model):
     
     def __str__(self):
         return self.title
+
+    @property
+    def storage(self):
+        """存储介质：外部对象存储（oss）/ 本地存储（local）。"""
+        return 'oss' if self.external_url else 'local'
+
+    @property
+    def url(self):
+        """对外访问地址：外部存储地址优先，其次本地文件。"""
+        if self.external_url:
+            return self.external_url
+        if self.file:
+            try:
+                return self.file.url
+            except ValueError:
+                return ''
+        return ''
 
 class ContentBase(models.Model):
     """

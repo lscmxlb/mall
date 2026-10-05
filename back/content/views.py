@@ -4,6 +4,9 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework import status
 from .models import Category, Tag, MediaFile
+from .serializers import MediaFileSerializer
+
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10MB
 
 
 # === Category ===
@@ -167,3 +170,34 @@ def tag_delete(request, pk):
         return Response({'error': '标签不存在'}, status=404)
     tag.delete()
     return Response({'message': '标签已删除'})
+
+
+# === MediaFile ===
+
+@api_view(['POST'])
+def media_upload(request):
+    """上传媒体文件（multipart：file/title/file_type）。
+
+    OSS 插件已启用走对象存储（external_url），否则本地存储降级（/media/）。
+    """
+    from service_plugins.protocol import ServicePluginError
+    from .storage_gateway import store_upload
+
+    uploaded = request.FILES.get('file')
+    if uploaded is None:
+        return Response({'error': '未提供文件（file）'}, status=400)
+    if uploaded.size == 0:
+        return Response({'error': '文件内容为空'}, status=400)
+    if uploaded.size > MAX_UPLOAD_SIZE:
+        return Response({'error': '文件超过大小限制（10MB）'}, status=400)
+    try:
+        media = store_upload(
+            getattr(request, 'tenant', None),
+            uploaded,
+            title=request.data.get('title', ''),
+            file_type=request.data.get('file_type', ''),
+            uploaded_by=request.user,
+        )
+    except ServicePluginError as exc:
+        return Response({'error': str(exc)}, status=400)
+    return Response(MediaFileSerializer(media).data, status=201)

@@ -26,6 +26,10 @@ export default defineConfig({
         changeOrigin: true,
         cookieDomainRewrite: 'localhost',
         cookiePathRewrite: '/',
+      },
+      '/media': {
+        target: 'http://127.0.0.1:8020',
+        changeOrigin: true,
       }
     }
   }

@@ -15,7 +15,10 @@ const request = (url: string, method: string, body?: any): Promise<ApiResponse> 
     const fullUrl = `${API_BASE_URL}${url}`;
     xhr.open(method, fullUrl, true);
     xhr.withCredentials = true;
-    xhr.setRequestHeader('Content-Type', 'application/json');
+    const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+    if (!isFormData) {
+      xhr.setRequestHeader('Content-Type', 'application/json');
+    }
 
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
       const csrfToken = getCSRFToken();
@@ -70,7 +73,7 @@ const request = (url: string, method: string, body?: any): Promise<ApiResponse> 
     };
 
     if (body) {
-      xhr.send(JSON.stringify(body));
+      xhr.send(isFormData ? body : JSON.stringify(body));
     } else {
       xhr.send();
     }

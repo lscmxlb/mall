@@ -4,6 +4,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.db.models import Q
+from content.models import MediaFile
 from .models import Product, ProductImage
 from .serializers import ProductSerializer, ProductCreateSerializer, ProductImageSerializer
 
@@ -159,18 +160,90 @@ def product_images(request, product_id):
 @api_view(['POST'])
 def product_image_create(request, product_id):
     """
-    创建产品图片
+    创建产品图片（关联已上传素材：media_id）
     """
     try:
         product = Product.objects.get(id=product_id)
     except Product.DoesNotExist:
         return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
 
-    serializer = ProductImageSerializer(data=request.data)
-    if serializer.is_valid():
-        image = serializer.save(product=product)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    media_id = request.data.get('media_id')
+    if not media_id:
+        return Response({'error': '请先上传图片获取素材 ID（media_id）'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        media = MediaFile.objects.get(id=media_id)
+    except MediaFile.DoesNotExist:
+        return Response({'error': '素材不存在（media_id 无效）'}, status=status.HTTP_400_BAD_REQUEST)
+
+    is_primary = bool(request.data.get('is_primary', False))
+    try:
+        sort_order = int(request.data.get('sort_order', 0))
+    except (TypeError, ValueError):
+        return Response({'error': '排序值需为整数'}, status=status.HTTP_400_BAD_REQUEST)
+
+    image = ProductImage.objects.create(
+        product=product, image=media, is_primary=is_primary, sort_order=sort_order,
+    )
+    if is_primary:
+        _apply_primary(product, image)
+    serializer = ProductImageSerializer(image)
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PUT'])
+def product_image_update(request, product_id, image_id):
+    """
+    更新产品图片（is_primary / sort_order）
+    """
+    try:
+        product = Product.objects.get(id=product_id)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        image = ProductImage.objects.get(id=image_id, product=product)
+    except ProductImage.DoesNotExist:
+        return Response({'error': '产品图片不存在'}, status=status.HTTP_404_NOT_FOUND)
+
+    if 'is_primary' in request.data:
+        image.is_primary = bool(request.data['is_primary'])
+    if 'sort_order' in request.data:
+        try:
+            image.sort_order = int(request.data['sort_order'])
+        except (TypeError, ValueError):
+            return Response({'error': '排序值需为整数'}, status=status.HTTP_400_BAD_REQUEST)
+    image.save()
+    if image.is_primary:
+        _apply_primary(product, image)
+    return Response(ProductImageSerializer(image).data)
+
+
+@api_view(['DELETE'])
+def product_image_delete(request, product_id, image_id):
+    """
+    删除产品图片关联（素材本身保留，可复用）
+    """
+    try:
+        product = Product.objects.get(id=product_id)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        image = ProductImage.objects.get(id=image_id, product=product)
+    except ProductImage.DoesNotExist:
+        return Response({'error': '产品图片不存在'}, status=status.HTTP_404_NOT_FOUND)
+
+    if product.featured_image_id == image.image_id:
+        Product.objects.filter(pk=product.pk).update(featured_image=None)
+    image.delete()
+    return Response({'message': '产品图片已删除'})
+
+
+def _apply_primary(product, image):
+    """将 image 置为该产品主图：唯一 is_primary + 同步 featured_image。"""
+    ProductImage.objects.filter(product=product).exclude(pk=image.pk).update(is_primary=False)
+    if not image.is_primary:
+        image.is_primary = True
+        image.save(update_fields=['is_primary'])
+    Product.objects.filter(pk=product.pk).update(featured_image=image.image)
 
 
 @api_view(['GET'])

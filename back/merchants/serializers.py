@@ -33,7 +33,7 @@ class MerchantListSerializer(serializers.ModelSerializer):
 
     def get_logo_url(self, obj):
         if obj.logo:
-            return obj.logo.file.url
+            return obj.logo.url or None
         return None
 
 

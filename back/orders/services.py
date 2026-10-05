@@ -29,12 +29,7 @@ def _default_warehouse():
 
 def product_image_url(product):
     img = product.featured_image
-    if img and img.file:
-        try:
-            return img.file.url
-        except ValueError:
-            return ''
-    return ''
+    return img.url if img else ''
 
 
 def _log(order, action, description, operator=None):

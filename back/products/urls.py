@@ -10,4 +10,6 @@ urlpatterns = [
     path('categories/', views.product_categories, name='product_categories'),
     path('<int:product_id>/images/', views.product_images, name='product_images'),
     path('<int:product_id>/images/create/', views.product_image_create, name='product_image_create'),
+    path('<int:product_id>/images/<int:image_id>/update/', views.product_image_update, name='product_image_update'),
+    path('<int:product_id>/images/<int:image_id>/delete/', views.product_image_delete, name='product_image_delete'),
 ]
