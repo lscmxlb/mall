@@ -29,6 +29,11 @@ export const productApi = {
   create: (data: any) => apiClient.post('/products/create/', data),
   update: (id: number, data: any) => apiClient.put(`/products/${id}/update/`, data),
   delete: (id: number) => apiClient.delete(`/products/${id}/delete/`),
+  // 商城 listing（P4-1）
+  shelfOnSale: (id: number) => apiClient.post(`/products/${id}/listing/on-sale/`),
+  shelfOffSale: (id: number) => apiClient.post(`/products/${id}/listing/off-sale/`),
+  updateListing: (id: number, data: { is_featured?: boolean; sort_order?: number }) =>
+    apiClient.put(`/products/${id}/listing/`, data),
   getProductImages: (id: number) => apiClient.get(`/products/${id}/images/`),
   createProductImage: (productId: number, data: { media_id: number; is_primary?: boolean; sort_order?: number }) =>
     apiClient.post(`/products/${productId}/images/create/`, data),

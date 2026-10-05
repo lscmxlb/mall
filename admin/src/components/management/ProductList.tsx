@@ -18,6 +18,7 @@ interface Product {
   material_type_display: string;
   has_specs: boolean;
   is_featured: boolean;
+  listing_status?: 'on_sale' | 'off_sale' | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -90,6 +91,22 @@ const ProductList: React.FC = () => {
     } catch (error) {
       console.error('删除产品失败:', error);
       message.error('删除产品失败');
+    }
+  };
+
+  // 商城上架/下架
+  const handleShelf = async (record: Product, onSale: boolean) => {
+    try {
+      if (onSale) {
+        await productApi.shelfOnSale(record.id);
+        message.success('商品已在商城上架');
+      } else {
+        await productApi.shelfOffSale(record.id);
+        message.success('商品已从商城下架');
+      }
+      fetchProducts(pagination.current, pagination.pageSize);
+    } catch (error: any) {
+      message.error(error?.message || (onSale ? '上架失败' : '下架失败'));
     }
   };
 
@@ -215,6 +232,16 @@ const ProductList: React.FC = () => {
       render: getStatusTag,
     },
     {
+      title: '商城状态',
+      dataIndex: 'listing_status',
+      key: 'listing_status',
+      render: (status: string | null) => {
+        if (status === 'on_sale') return <Tag color="green">在售</Tag>;
+        if (status === 'off_sale') return <Tag color="orange">下架</Tag>;
+        return <Tag>未知</Tag>;
+      },
+    },
+    {
       title: '推荐',
       dataIndex: 'is_featured',
       key: 'is_featured',
@@ -242,6 +269,16 @@ const ProductList: React.FC = () => {
           >
             编辑
           </Button>
+          {record.listing_status !== 'on_sale' && record.status === 'published' && (
+            <Button size="small" type="primary" ghost onClick={() => handleShelf(record, true)}>
+              上架
+            </Button>
+          )}
+          {record.listing_status === 'on_sale' && (
+            <Button size="small" danger onClick={() => handleShelf(record, false)}>
+              下架
+            </Button>
+          )}
           <Popconfirm
             title="确定要删除此产品吗？"
             onConfirm={() => handleDelete(record.id)}

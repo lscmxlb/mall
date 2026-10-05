@@ -2,6 +2,7 @@ from rest_framework import serializers
 from django.contrib.auth.models import User
 from content.models import MediaFile
 from content.serializers import CategorySerializer, TagSerializer, MediaFileSerializer
+from listings.services import ensure_mall_listing
 from warehouse.services import available_stock_map
 from .models import Product, ProductImage, Sku
 from .services import ensure_default_sku
@@ -41,6 +42,8 @@ class ProductSerializer(serializers.ModelSerializer):
     featured_image = MediaFileSerializer(read_only=True)
     material_type_display = serializers.CharField(source='get_material_type_display', read_only=True)
     tax_rate_name = serializers.CharField(source='tax_rate.name', read_only=True, default='')
+    is_featured = serializers.SerializerMethodField()
+    listing_status = serializers.SerializerMethodField()
     skus = serializers.SerializerMethodField()
     price_min = serializers.SerializerMethodField()
     price_max = serializers.SerializerMethodField()
@@ -53,11 +56,19 @@ class ProductSerializer(serializers.ModelSerializer):
             'status', 'published_at', 'created_by', 'updated_by',
             'created_at', 'updated_at', 'categories', 'tags',
             'featured_image', 'material_type', 'material_type_display', 'has_specs',
-            'weight', 'dimensions', 'is_featured', 'tax_rate', 'tax_rate_name',
+            'weight', 'dimensions', 'is_featured', 'listing_status', 'tax_rate', 'tax_rate_name',
             'min_order_quantity', 'max_purchase_quantity',
             'skus', 'price_min', 'price_max', 'stock',
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
+
+    def get_is_featured(self, obj):
+        listing = getattr(obj, 'mall_listing', None)
+        return bool(listing and listing.is_featured)
+
+    def get_listing_status(self, obj):
+        listing = getattr(obj, 'mall_listing', None)
+        return listing.status if listing else None
 
     def _stock_info(self, obj):
         # 暂存于实例，避免同一商品多次查询 SKU 与库存
@@ -111,6 +122,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         required=False
     )
     featured_image = serializers.IntegerField(write_only=True, required=False)
+    is_featured = serializers.BooleanField(required=False)
     skus = SkuWriteSerializer(many=True, write_only=True, required=False)
     price = serializers.DecimalField(
         max_digits=10, decimal_places=2, write_only=True, required=False,
@@ -141,6 +153,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         featured_image_id = validated_data.pop('featured_image', None)
         skus_data = validated_data.pop('skus', [])
         default_price = validated_data.pop('price', None)
+        is_featured = validated_data.pop('is_featured', None)
 
         product = Product.objects.create(**validated_data)
 
@@ -155,6 +168,11 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             except MediaFile.DoesNotExist:
                 pass
 
+        if is_featured:
+            listing = ensure_mall_listing(product)
+            listing.is_featured = True
+            listing.save(update_fields=['is_featured', 'updated_at'])
+
         if skus_data:
             for item in skus_data:
                 spec_ids = item.pop('spec_ids', [])
@@ -168,6 +186,16 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             ensure_default_sku(product, **fields)
 
         return product
+
+    def update(self, instance, validated_data):
+        is_featured = validated_data.pop('is_featured', None)
+        instance = super().update(instance, validated_data)
+        if is_featured is not None:
+            listing = ensure_mall_listing(instance)
+            if listing.is_featured != is_featured:
+                listing.is_featured = is_featured
+                listing.save(update_fields=['is_featured', 'updated_at'])
+        return instance
 
 
 class ProductImageSerializer(serializers.ModelSerializer):

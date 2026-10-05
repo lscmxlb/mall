@@ -811,3 +811,44 @@ def test_plg5_ehq_contracts():
 
     # 无租户上下文：网关按未开通处理
     assert contract_gateway.ehq_plugin_enabled(None) is False
+
+
+# ============================================================
+# Phase 4 渠道扩展（P4-1 渠道 listing 底座与 MallListing）
+# ============================================================
+
+def test_p4_listing_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/products/1/listing/': 'product_listing_update',
+        '/api/products/1/listing/on-sale/': 'product_listing_on_sale',
+        '/api/products/1/listing/off-sale/': 'product_listing_off_sale',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p4_listing_domain_contracts():
+    from listings.models import MallListing
+
+    assert {c for c, _ in MallListing.STATUS_CHOICES} == {'on_sale', 'off_sale'}
+    fields = {f.name for f in MallListing._meta.get_fields()}
+    assert {'product', 'status', 'is_featured', 'sort_order', 'merchant',
+            'on_sale_at', 'off_sale_at'} <= fields
+    assert MallListing._meta.get_field('product').one_to_one is True
+
+
+def test_p4_listing_serializer_keys():
+    from products.serializers import ProductCreateSerializer, ProductSerializer
+
+    fields = ProductSerializer().fields
+    assert 'listing_status' in fields
+    assert 'is_featured' in fields
+    assert 'is_featured' in ProductCreateSerializer().fields
+
+
+def test_p4_product_is_featured_removed_from_model():
+    from products.models import Product
+
+    assert 'is_featured' not in {f.name for f in Product._meta.get_fields()}

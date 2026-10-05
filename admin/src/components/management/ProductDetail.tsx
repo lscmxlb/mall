@@ -162,6 +162,9 @@ const ProductDetail: React.FC = () => {
                 <div>
                   <strong>推荐:</strong> {product.is_featured ? '是' : '否'}
                 </div>
+                <div>
+                  <strong>商城状态:</strong> {product.listing_status === 'on_sale' ? '在售' : product.listing_status === 'off_sale' ? '下架' : '未知'}
+                </div>
               </div>
 
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>

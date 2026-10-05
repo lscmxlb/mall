@@ -76,6 +76,8 @@ INSTALLED_APPS = [
     'coupon',
     'link',
     'screening',
+    # Phase 4 渠道扩展
+    'listings',
     # Phase 0 apps
     'finance',
     'console',

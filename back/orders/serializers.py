@@ -185,15 +185,19 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 continue
 
             try:
-                product = Product.objects.select_related('featured_image').prefetch_related(
+                product = Product.objects.select_related('featured_image', 'mall_listing').prefetch_related(
                     'categories', 'tags'
                 ).get(pk=product_id)
             except Product.DoesNotExist:
                 errors.append(f'商品ID {product_id} 不存在')
                 continue
 
-            # 检查商品状态
+            # 检查商品状态与商城 listing（P4-1：发布 + 在售双门禁）
             if product.status != 'published':
+                errors.append(f'商品「{product.title}」已下架')
+                continue
+            listing = getattr(product, 'mall_listing', None)
+            if listing is None or listing.status != 'on_sale':
                 errors.append(f'商品「{product.title}」已下架')
                 continue
 

@@ -32,7 +32,6 @@ class Product(ContentBase):
     )
     weight = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, verbose_name='重量（kg）')
     dimensions = models.CharField(max_length=100, null=True, blank=True, verbose_name='尺寸')
-    is_featured = models.BooleanField(default=False, verbose_name='是否推荐')
     featured_image = models.ForeignKey(
         MediaFile,
         null=True,
@@ -64,7 +63,7 @@ class Product(ContentBase):
         app_label = 'products'
         verbose_name = '产品/物料'
         verbose_name_plural = '产品/物料'
-        ordering = ['-is_featured', '-created_at']
+        ordering = ['-created_at']
 
     def __str__(self):
         merchant_str = f' [{self.merchant.name}]' if self.merchant else ''

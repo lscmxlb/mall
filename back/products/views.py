@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.db.models import Q
 from content.models import MediaFile
+from listings.services import ensure_mall_listing, set_shelf_status
 from .models import Product, ProductImage
 from .serializers import ProductSerializer, ProductCreateSerializer, ProductImageSerializer
 
@@ -14,16 +15,16 @@ def product_list(request):
     """
     获取产品列表（支持分页、搜索、筛选）
     """
-    qs = Product.objects.select_related('featured_image', 'created_by').prefetch_related('categories', 'tags', 'skus', 'skus__specs')
+    qs = Product.objects.select_related('featured_image', 'created_by', 'mall_listing').prefetch_related('categories', 'tags', 'skus', 'skus__specs')
 
-    # 状态可见性：staff 可按 status 筛选（不传则全部）；公开端仅已发布
+    # 状态可见性：staff 可按 status 筛选（不传则全部）；公开端仅已发布且在商城在售（D11）
     is_staff = request.user.is_authenticated and request.user.is_staff
     status_param = request.GET.get('status')
     if is_staff:
         if status_param:
             qs = qs.filter(status=status_param)
     else:
-        qs = qs.filter(status='published')
+        qs = qs.filter(status='published', mall_listing__status='on_sale')
 
     # 搜索
     title = request.GET.get('title') or request.GET.get('q')
@@ -95,13 +96,19 @@ def product_create(request):
 @permission_classes([AllowAny])
 def product_detail(request, pk):
     """
-    获取产品详情
+    获取产品详情（公开端仅可见已发布且在商城在售的商品；staff 全可见）
     """
     try:
-        product = Product.objects.get(pk=pk)
+        product = Product.objects.select_related('mall_listing').get(pk=pk)
     except Product.DoesNotExist:
         return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
-    
+
+    is_staff = request.user.is_authenticated and request.user.is_staff
+    if not is_staff:
+        listing = getattr(product, 'mall_listing', None)
+        if product.status != 'published' or listing is None or listing.status != 'on_sale':
+            return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+
     serializer = ProductSerializer(product)
     return Response(serializer.data)
 
@@ -141,6 +148,57 @@ def product_delete(request, pk):
             status=status.HTTP_400_BAD_REQUEST,
         )
     return Response({'message': '产品已删除'}, status=status.HTTP_204_NO_CONTENT)
+
+@api_view(['POST'])
+def product_listing_on_sale(request, pk):
+    """
+    商城上架（幂等；先决条件：商品已发布）
+    """
+    try:
+        product = Product.objects.get(pk=pk)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        listing = set_shelf_status(product, 'on_sale')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'message': '商品已在商城上架', 'listing_status': listing.status})
+
+@api_view(['POST'])
+def product_listing_off_sale(request, pk):
+    """
+    商城下架（幂等）
+    """
+    try:
+        product = Product.objects.get(pk=pk)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    listing = set_shelf_status(product, 'off_sale')
+    return Response({'message': '商品已从商城下架', 'listing_status': listing.status})
+
+@api_view(['PUT', 'PATCH'])
+def product_listing_update(request, pk):
+    """
+    更新商城 listing（is_featured / sort_order）
+    """
+    try:
+        product = Product.objects.get(pk=pk)
+    except Product.DoesNotExist:
+        return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
+    listing = ensure_mall_listing(product)
+    if 'is_featured' in request.data:
+        listing.is_featured = bool(request.data['is_featured'])
+    if 'sort_order' in request.data:
+        try:
+            listing.sort_order = int(request.data['sort_order'])
+        except (TypeError, ValueError):
+            return Response({'error': '排序值需为整数'}, status=status.HTTP_400_BAD_REQUEST)
+    listing.save()
+    return Response({
+        'is_featured': listing.is_featured,
+        'sort_order': listing.sort_order,
+        'listing_status': listing.status,
+    })
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
