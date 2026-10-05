@@ -40,6 +40,7 @@ class ProductSerializer(serializers.ModelSerializer):
     tags = TagSerializer(many=True, read_only=True)
     featured_image = MediaFileSerializer(read_only=True)
     material_type_display = serializers.CharField(source='get_material_type_display', read_only=True)
+    tax_rate_name = serializers.CharField(source='tax_rate.name', read_only=True, default='')
     skus = serializers.SerializerMethodField()
     price_min = serializers.SerializerMethodField()
     price_max = serializers.SerializerMethodField()
@@ -52,7 +53,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'status', 'published_at', 'created_by', 'updated_by',
             'created_at', 'updated_at', 'categories', 'tags',
             'featured_image', 'material_type', 'material_type_display', 'has_specs',
-            'weight', 'dimensions', 'is_featured',
+            'weight', 'dimensions', 'is_featured', 'tax_rate', 'tax_rate_name',
             'min_order_quantity', 'max_purchase_quantity',
             'skus', 'price_min', 'price_max', 'stock',
         ]
@@ -122,7 +123,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             'title', 'summary', 'content', 'status',
             'published_at', 'categories', 'tags', 'featured_image',
             'material_type', 'has_specs', 'weight', 'dimensions', 'is_featured',
-            'min_order_quantity', 'max_purchase_quantity', 'skus', 'price',
+            'min_order_quantity', 'max_purchase_quantity', 'skus', 'price', 'tax_rate',
         ]
 
     def validate(self, attrs):

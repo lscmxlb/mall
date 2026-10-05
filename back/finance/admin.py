@@ -5,6 +5,8 @@ from .models import (
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
+    Payable,
+    PayablePayment,
     TaxRate,
 )
 
@@ -34,3 +36,17 @@ class OpeningReceivablePayableAdmin(admin.ModelAdmin):
 @admin.register(OpeningFundItem)
 class OpeningFundItemAdmin(admin.ModelAdmin):
     list_display = ['category', 'account_name', 'amount']
+
+
+@admin.register(Payable)
+class PayableAdmin(admin.ModelAdmin):
+    list_display = ['code', 'partner', 'purchase_order', 'amount', 'paid_amount', 'status', 'due_date']
+    list_filter = ['status']
+    search_fields = ['code', 'partner__name']
+    list_select_related = ['partner', 'purchase_order']
+
+
+@admin.register(PayablePayment)
+class PayablePaymentAdmin(admin.ModelAdmin):
+    list_display = ['payable', 'amount', 'method', 'paid_at', 'operator']
+    list_select_related = ['payable', 'operator']

@@ -139,7 +139,7 @@ def confirm_order(order, operator=None):
 
 @transaction.atomic
 def receive_order(order, receive_items, operator=None):
-    """收货入库：逐条累计收货并写 purchase_in 流水，全部收满转 received。
+    """收货入库：逐条累计收货并写 purchase_in 流水，同步计提应付（D9），全部收满转 received。
 
     receive_items: [{'item_id': int, 'quantity': int}]，数量为正整数且不得超过未收数。
     """
@@ -151,6 +151,7 @@ def receive_order(order, receive_items, operator=None):
         raise ValueError('请提供收货明细')
 
     received_now = []
+    received_value = 0
     for entry in receive_items:
         item = items_by_id.get(entry.get('item_id'))
         if item is None:
@@ -172,6 +173,10 @@ def receive_order(order, receive_items, operator=None):
         item.received_quantity += quantity
         item.save(update_fields=['received_quantity'])
         received_now.append(f'{item.sku.code} x{quantity}')
+        received_value += item.unit_price * quantity
+
+    from finance.services import accrue_payable
+    accrue_payable(order, received_value, operator=operator)
 
     if order.all_received:
         order.status = PurchaseOrder.Status.RECEIVED

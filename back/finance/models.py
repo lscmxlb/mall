@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -126,3 +127,88 @@ class OpeningFundItem(models.Model):
 
     def __str__(self):
         return f'{self.get_category_display()} {self.account_name} {self.amount}'
+
+
+class Payable(models.Model):
+    """应付账款：采购收货累计形成（一采单一应付，D9），付款登记冲减。
+
+    金额为累计收货价值（数量×采购单价），首次收货时 D20 取号并按供应商账期
+    计算到期日；后续收货累加。付款不得超出未付金额。
+    """
+
+    class Status(models.TextChoices):
+        UNPAID = 'unpaid', '未付款'
+        PARTIAL = 'partial', '部分付款'
+        PAID = 'paid', '已付清'
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='应付单号')
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='payables', verbose_name='往来单位',
+    )
+    purchase_order = models.OneToOneField(
+        'purchase.PurchaseOrder', on_delete=models.PROTECT,
+        null=True, blank=True, related_name='payable', verbose_name='采购单',
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='应付金额')
+    paid_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='已付金额')
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.UNPAID, verbose_name='状态')
+    due_date = models.DateField(null=True, blank=True, verbose_name='到期日')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '应付账款'
+        verbose_name_plural = '应付账款'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.code}（{self.partner.name} {self.amount}）'
+
+    @property
+    def outstanding(self):
+        return self.amount - self.paid_amount
+
+    def refresh_status(self, save=True):
+        if self.paid_amount <= 0:
+            self.status = self.Status.UNPAID
+        elif self.paid_amount < self.amount:
+            self.status = self.Status.PARTIAL
+        else:
+            self.status = self.Status.PAID
+        if save:
+            self.save(update_fields=['status', 'updated_at'])
+        return self.status
+
+
+class PayablePayment(models.Model):
+    """付款登记：一笔应付可分多次付款。"""
+
+    METHOD_CHOICES = [
+        ('bank', '银行转账'),
+        ('cash', '现金'),
+        ('other', '其他'),
+    ]
+
+    payable = models.ForeignKey(
+        Payable, on_delete=models.CASCADE,
+        related_name='payments', verbose_name='应付账款',
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name='付款金额')
+    method = models.CharField(max_length=20, choices=METHOD_CHOICES, default='bank', verbose_name='付款方式')
+    paid_at = models.DateField(verbose_name='付款日期')
+    operator = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='payable_payments', verbose_name='经办人',
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '付款登记'
+        verbose_name_plural = '付款登记'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.payable.code} 付款 {self.amount}'

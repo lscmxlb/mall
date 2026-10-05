@@ -4,11 +4,15 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
+from roles.permissions import require_permission
+
 from .models import (
     AccountingProfile,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
+    Payable,
+    PayablePayment,
     TaxRate,
 )
 from .serializers import (
@@ -16,8 +20,13 @@ from .serializers import (
     OpeningFundItemSerializer,
     OpeningInventoryItemSerializer,
     OpeningReceivablePayableSerializer,
+    PayableDetailSerializer,
+    PayablePaySerializer,
+    PayablePaymentSerializer,
+    PayableSerializer,
     TaxRateSerializer,
 )
+from .services import register_payment
 
 LOCKED_AFTER_OPEN = ('open_date', 'currency', 'costing_method')
 
@@ -184,3 +193,101 @@ def opening_fund_delete(request, pk):
     if not deleted:
         return Response({'error': '记录不存在'}, status=404)
     return Response(status=204)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payable:view')
+def payable_list(request):
+    """应付账款列表：status / partner_id / q（应付单号、供应商名）筛选。"""
+    from django.db.models import Q
+
+    qs = Payable.objects.select_related('partner', 'purchase_order')
+    pay_status = request.GET.get('status')
+    if pay_status:
+        qs = qs.filter(status=pay_status)
+    partner_id = request.GET.get('partner_id')
+    if partner_id:
+        qs = qs.filter(partner_id=partner_id)
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(code__icontains=q) | Q(partner__name__icontains=q))
+
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    total = qs.count()
+    serializer = PayableSerializer(qs.order_by('-created_at')[start:start + page_size], many=True)
+    return Response({'count': total, 'page': page, 'page_size': page_size, 'results': serializer.data})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payable:view')
+def payable_detail(request, pk):
+    payable = Payable.objects.select_related('partner', 'purchase_order').prefetch_related('payments').filter(pk=pk).first()
+    if payable is None:
+        return Response({'error': '应付单不存在'}, status=404)
+    return Response(PayableDetailSerializer(payable).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payable:pay')
+def payable_pay(request, pk):
+    """付款登记：金额不得超过未付金额。"""
+    payable = Payable.objects.filter(pk=pk).first()
+    if payable is None:
+        return Response({'error': '应付单不存在'}, status=404)
+    serializer = PayablePaySerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    data = serializer.validated_data
+    try:
+        payment = register_payment(
+            payable, data['amount'], operator=request.user,
+            method=data.get('method', 'bank'),
+            paid_at=data.get('paid_at'), note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=400)
+    payable.refresh_from_db()
+    return Response({
+        'payment': PayablePaymentSerializer(payment).data,
+        'payable': PayableSerializer(payable).data,
+    }, status=201)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payable:view')
+def payable_payments(request, pk):
+    payable = Payable.objects.filter(pk=pk).first()
+    if payable is None:
+        return Response({'error': '应付单不存在'}, status=404)
+    serializer = PayablePaymentSerializer(payable.payments.select_related('operator'), many=True)
+    return Response({'results': serializer.data, 'count': len(serializer.data)})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payable:view')
+def payment_list(request):
+    """付款流水列表：payable_id / partner_id / method 筛选。"""
+    qs = PayablePayment.objects.select_related('payable', 'payable__partner', 'operator')
+    payable_id = request.GET.get('payable_id')
+    if payable_id:
+        qs = qs.filter(payable_id=payable_id)
+    partner_id = request.GET.get('partner_id')
+    if partner_id:
+        qs = qs.filter(payable__partner_id=partner_id)
+    method = request.GET.get('method')
+    if method:
+        qs = qs.filter(method=method)
+
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    total = qs.count()
+    serializer = PayablePaymentSerializer(qs.order_by('-created_at')[start:start + page_size], many=True)
+    return Response({'count': total, 'page': page, 'page_size': page_size, 'results': serializer.data})

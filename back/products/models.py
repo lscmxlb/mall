@@ -25,6 +25,11 @@ class Product(ContentBase):
         max_length=20, choices=MATERIAL_TYPE_CHOICES, default='finished',
         verbose_name='物料类型', help_text='原材料/半成品/成品（§7.1 物料主数据）',
     )
+    tax_rate = models.ForeignKey(
+        'finance.TaxRate', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='products', verbose_name='适用税率',
+        help_text='D22 商品级税率覆盖：留空按纳税人身份默认税率；同一 SPU 全部 SKU 同一税率',
+    )
     weight = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, verbose_name='重量（kg）')
     dimensions = models.CharField(max_length=100, null=True, blank=True, verbose_name='尺寸')
     is_featured = models.BooleanField(default=False, verbose_name='是否推荐')
