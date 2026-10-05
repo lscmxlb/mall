@@ -1,11 +1,14 @@
 """
 D14 权限计算层：三段式权限键集合、数据范围档位、版本化缓存。
 
-缓存策略：值缓存的 key 全部带全局版本号 `rbac:perm_version`；
-角色/菜单/授权任一变更 → 版本号 +1 → 全部用户缓存整体失效（即时生效，权限不进 JWT）。
+缓存策略：值缓存的 key 带「当前连接库 + 全局版本号」两重维度；
+角色/菜单/授权任一变更 → 版本号 +1 → 全部库的用户缓存整体失效（即时生效，权限不进 JWT）。
+库维度是必需项：同一进程同时服务控制平面与各租户平面（LocMemCache/Redis 均为进程外共享），
+若缺少库维度，平台超管（控制库）与租户同 pk 用户的权限键会互相污染（M4 回归实证）。
 bulk_create / 裸 SQL 等不触发信号的操作需手动调用 invalidate_permissions()。
 """
 from django.core.cache import cache
+from django.db import connection
 
 from .models import (
     DATA_SCOPE_ORDER,
@@ -19,6 +22,16 @@ from .models import (
 
 PERM_VERSION_KEY = 'rbac:perm_version'
 PERM_CACHE_TTL = 300
+
+
+def _cache_scope():
+    """缓存库维度：当前连接绑定的库（控制平面 db_control 与各租户库互不污染）。"""
+    return str(connection.settings_dict.get('NAME') or 'default')
+
+
+def _cache_key(kind, *parts):
+    """权限缓存键：rbac:{kind}:{库}:{业务参数}:{全局版本号}。"""
+    return ':'.join(('rbac', kind, _cache_scope(), *(str(p) for p in parts), str(_perm_version())))
 
 
 def _perm_version():
@@ -53,7 +66,7 @@ def _expand_menu_keys(menu, actions):
 
 def all_menu_keys():
     """全部启用菜单的权限键集合（含按钮节点，超管视为持有全集）。"""
-    cache_key = f'rbac:all_keys:{_perm_version()}'
+    cache_key = _cache_key('all_keys')
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
@@ -73,7 +86,7 @@ def user_permission_keys(user):
         return frozenset()
     if user.is_superuser:
         return all_menu_keys()
-    cache_key = f'rbac:perms:{user.pk}:{_perm_version()}'
+    cache_key = _cache_key('perms', user.pk)
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
@@ -96,7 +109,7 @@ def user_data_scope(user):
         return DataScope.SELF
     if user.is_superuser:
         return DataScope.ALL
-    cache_key = f'rbac:scope:{user.pk}:{_perm_version()}'
+    cache_key = _cache_key('scope', user.pk)
     cached = cache.get(cache_key)
     if cached is not None:
         return cached

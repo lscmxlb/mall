@@ -145,3 +145,23 @@ def test_m3_urls_resolve():
     assert resolve('/api/users/address/create/').view_name == 'address_create'
     assert resolve('/api/users/address/1/update/').view_name == 'address_update'
     assert resolve('/api/users/address/1/delete/').view_name == 'address_delete'
+
+
+def test_m4_permission_cache_scoped_by_db():
+    """RBAC 权限缓存键必须带当前连接库维度（控制平面与租户平面互不污染，M4 回归）。"""
+    from django.core.cache import cache
+    from django.db import connection
+
+    from roles import services
+
+    original = connection.settings_dict['NAME']
+    key_a = services._cache_key('perms', 1)
+    cache.set(key_a, 'A', 5)
+    try:
+        connection.settings_dict['NAME'] = f'{original}.other'
+        key_b = services._cache_key('perms', 1)
+        assert key_b != key_a
+        assert cache.get(key_b) is None
+    finally:
+        connection.settings_dict['NAME'] = original
+        cache.delete(key_a)
