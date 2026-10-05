@@ -1,7 +1,7 @@
 """模块注册表路径映射（D7）：API 层模块开关校验用。
 
 未列出的路径属于平台基础能力（用户/角色/审计/工作流/存储/插件等），
-不参与模块开关；生产暂无路由，路由落地后在此补映射。
+不参与模块开关。
 """
 
 MODULE_PATH_PREFIXES = {
@@ -14,7 +14,7 @@ MODULE_PATH_PREFIXES = {
     'warehouse': ('/api/warehouse/', '/api/batch/', '/api/express/'),
     'media': ('/api/articles/', '/api/content/'),
     'purchase': ('/api/partners/', '/api/purchase/'),
-    'production': (),
+    'production': ('/api/production/',),
     'finance': ('/api/finance/',),
 }
 

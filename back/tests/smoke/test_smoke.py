@@ -165,3 +165,50 @@ def test_m4_permission_cache_scoped_by_db():
     finally:
         connection.settings_dict['NAME'] = original
         cache.delete(key_a)
+
+
+def test_p3_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/production/boms/': 'bom_list',
+        '/api/production/boms/create/': 'bom_create',
+        '/api/production/boms/requirements/': 'bom_requirements',
+        '/api/production/boms/1/': 'bom_detail',
+        '/api/production/boms/1/update/': 'bom_update',
+        '/api/production/boms/1/activate/': 'bom_activate',
+        '/api/production/boms/1/delete/': 'bom_delete',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p3_bom_domain_contracts():
+    from tenants.modules import module_for_path
+
+    from production.models import Bom, BomItem
+    from production.services import MAX_EXPLODE_DEPTH, explode, requirement_plan
+
+    assert {c for c, _ in Bom.Status.choices} == {'draft', 'active', 'archived'}
+    bom_fields = {f.name for f in Bom._meta.get_fields()}
+    assert {'code', 'sku', 'version', 'status', 'remark', 'activated_at'} <= bom_fields
+    assert ('sku', 'version') in [tuple(u) for u in Bom._meta.unique_together]
+    item_fields = {f.name for f in BomItem._meta.get_fields()}
+    assert {'bom', 'sku', 'quantity', 'loss_rate'} <= item_fields
+    assert isinstance(BomItem.effective_quantity, property)
+    assert ('bom', 'sku') in [tuple(u) for u in BomItem._meta.unique_together]
+    assert MAX_EXPLODE_DEPTH > 0
+    assert callable(explode) and callable(requirement_plan)
+    assert module_for_path('/api/production/boms/') == 'production'
+    assert module_for_path('/api/production/boms/1/activate/') == 'production'
+
+
+def test_p3_bom_effective_quantity():
+    from decimal import Decimal
+
+    from production.models import BomItem
+
+    item = BomItem(quantity=Decimal('2'), loss_rate=Decimal('5'))
+    assert item.effective_quantity == Decimal('2.1')
+    item = BomItem(quantity=Decimal('1'), loss_rate=Decimal('0'))
+    assert item.effective_quantity == Decimal('1')

@@ -84,6 +84,8 @@ INSTALLED_APPS = [
     # Phase 2 apps
     'partners',
     'purchase',
+    # Phase 3 apps
+    'production',
 ]
 
 MIDDLEWARE = [
