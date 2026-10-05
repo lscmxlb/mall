@@ -17,6 +17,10 @@ export const merchantApi = {
   assignProducts: (data: { product_ids: number[]; merchant_id: number | null }) =>
     apiClient.post('/merchants/assign-products/', data),
 
+  // 主理人账号开通/重置（P4-5，需 mall:merchant:account）
+  bindAccount: (id: number, data: { username: string; password: string }) =>
+    apiClient.post(`/merchants/${id}/account/`, data),
+
   // 素材上传（Logo/营业执照）：content 媒体网关
   uploadMedia: (formData: FormData) => apiClient.post('/content/media/', formData),
 };

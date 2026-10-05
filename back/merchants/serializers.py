@@ -26,6 +26,7 @@ class MerchantDetailSerializer(serializers.ModelSerializer):
     logo_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     business_license_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    owner_username = serializers.SerializerMethodField()
 
     class Meta:
         model = Merchant
@@ -33,10 +34,13 @@ class MerchantDetailSerializer(serializers.ModelSerializer):
             'id', 'code', 'name', 'logo', 'logo_id', 'description',
             'contact_name', 'phone', 'business_license', 'business_license_id',
             'license_number', 'status', 'status_display', 'commission_rate',
-            'owner', 'approved_at', 'approved_by', 'review_comment',
+            'owner', 'owner_username', 'approved_at', 'approved_by', 'review_comment',
             'created_at', 'updated_at',
         ]
-        read_only_fields = ['code', 'approved_at', 'approved_by']
+        read_only_fields = ['code', 'approved_at', 'approved_by', 'owner']
+
+    def get_owner_username(self, obj):
+        return obj.owner.username if obj.owner_id else None
 
     def validate_commission_rate(self, value):
         if value is not None and not (0 <= value <= 1):
@@ -75,3 +79,9 @@ class MerchantCreateSerializer(MerchantDetailSerializer):
         from .services import create_merchant
 
         return create_merchant(**validated_data)
+
+
+class MerchantAccountSerializer(serializers.Serializer):
+    """主理人账号开通/重置（P4-5）：username + password。"""
+    username = serializers.CharField(max_length=150, trim_whitespace=True)
+    password = serializers.CharField(min_length=6, max_length=128, write_only=True)

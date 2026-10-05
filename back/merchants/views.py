@@ -9,6 +9,7 @@ from roles.permissions import require_permission
 
 from .models import Merchant
 from .serializers import (
+    MerchantAccountSerializer,
     MerchantCreateSerializer,
     MerchantDetailSerializer,
     MerchantListSerializer,
@@ -141,6 +142,34 @@ def merchant_suspend(request, pk):
 def merchant_resume(request, pk):
     from .services import resume_merchant
     return _run_transition(request, pk, resume_merchant)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('mall:merchant:account')
+def merchant_account(request, pk):
+    """开通/重置入驻商主理人账号（P4-5）：建档用户 + 绑定 merchant_owner 角色。"""
+    from .services import bind_merchant_account
+
+    merchant = Merchant.objects.filter(pk=pk).first()
+    if merchant is None:
+        return Response({'error': '入驻商不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = MerchantAccountSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        owner, created = bind_merchant_account(merchant, **serializer.validated_data)
+    except MerchantError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        {
+            'message': '账号已开通' if created else '账号信息已更新',
+            'username': owner.username,
+            'user_id': owner.pk,
+            'created': created,
+        },
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
 
 
 @api_view(['POST'])

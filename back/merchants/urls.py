@@ -13,4 +13,5 @@ urlpatterns = [
     path('<int:pk>/reject/', views.merchant_reject, name='merchant_reject'),
     path('<int:pk>/suspend/', views.merchant_suspend, name='merchant_suspend'),
     path('<int:pk>/resume/', views.merchant_resume, name='merchant_resume'),
+    path('<int:pk>/account/', views.merchant_account, name='merchant_account'),
 ]

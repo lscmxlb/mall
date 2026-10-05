@@ -4,6 +4,8 @@ from rest_framework.authentication import TokenAuthentication, SessionAuthentica
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
+from roles.services import has_permission
+
 from .models import Channel, Order, OrderContract, OrderItem, OrderLog, Payment, Refund
 from .serializers import (
     ContractSerializer,
@@ -17,6 +19,32 @@ from .services import (
     STATUS_TRANSITIONS, cancel_order, complete_order, pay_order, product_image_url,
     refund_order, transition_order,
 )
+
+
+# ========== 行级访问控制（P4-5） ==========
+# 订单访问规则：超管 / 平台侧权限键 / 买家本人 / 主理该订单入驻商的账号。
+# 商户控制台（/api/merchant/）走 merchant:* 键 + 同一「主理」判据，两平面互不放行反向权限。
+
+def _owned_merchant_ids(user):
+    return set(user.owned_merchants.values_list('id', flat=True))
+
+
+def _can_read_order(user, order):
+    if user.is_superuser or order.user_id == user.pk:
+        return True
+    owned = _owned_merchant_ids(user)
+    if owned and order.merchant_id in owned:
+        return True
+    return has_permission(user, 'mall:order:view')
+
+
+def _can_operate_order(user, order):
+    if user.is_superuser or order.user_id == user.pk:
+        return True
+    owned = _owned_merchant_ids(user)
+    if owned and order.merchant_id in owned:
+        return True
+    return has_permission(user, 'mall:order:update')
 
 
 # ========== 渠道 ==========
@@ -90,6 +118,8 @@ def order_detail(request, pk):
             'sub_orders__merchant', 'sub_orders__items__product', 'sub_orders__items__sku',
         ).get(pk=pk)
     except Order.DoesNotExist:
+        return Response({'error': '订单不存在'}, status=404)
+    if not _can_read_order(request.user, order):
         return Response({'error': '订单不存在'}, status=404)
     return Response(OrderDetailSerializer(order).data)
 
@@ -224,6 +254,9 @@ def order_transition(request, pk):
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
+    if not _can_operate_order(request.user, order):
+        return Response({'error': '无权操作该订单'}, status=403)
+
     target_status = request.data.get('status')
     if not target_status:
         return Response({'error': '请指定目标状态'}, status=400)
@@ -253,6 +286,9 @@ def order_confirm(request, pk):
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
+    if not _can_operate_order(request.user, order):
+        return Response({'error': '无权操作该订单'}, status=403)
+
     try:
         transition_order(order, 'confirmed', operator=request.user, reason='商户确认')
     except ValueError as e:
@@ -264,11 +300,14 @@ def order_confirm(request, pk):
 @api_view(['PUT'])
 @permission_classes([IsAuthenticated])
 def order_complete(request, pk):
-    """商户完成订单（发货/完成服务）"""
+    """商户完成订单（发货/完成服务）；买家确认收货亦走此接口"""
     try:
         order = Order.objects.get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
+
+    if not _can_operate_order(request.user, order):
+        return Response({'error': '无权操作该订单'}, status=403)
 
     try:
         complete_order(order, operator=request.user)
@@ -286,6 +325,9 @@ def order_cancel(request, pk):
         order = Order.objects.get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
+
+    if not _can_operate_order(request.user, order):
+        return Response({'error': '无权操作该订单'}, status=403)
 
     if order.parent_order_id:
         return Response({'message': '子订单不可单独取消，请通过主订单取消'}, status=400)

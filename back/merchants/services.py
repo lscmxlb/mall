@@ -93,6 +93,51 @@ def assign_listing_merchant(products, merchant):
     return changed
 
 
+def bind_merchant_account(merchant, *, username, password):
+    """开通/重置主理人账号（P4-5）：建档用户 + 绑定 merchant_owner 角色 + 回填 owner。
+
+    返回 (user, created)。已开通时按传入登录名改名（需未被占用）并重置密码。
+    """
+    from django.contrib.auth import get_user_model
+
+    from roles.models import Role, UserRole
+    from roles.services import invalidate_permissions
+
+    username = (username or '').strip()
+    if not username:
+        raise MerchantError('登录名不能为空')
+    if not password or len(password) < 6:
+        raise MerchantError('密码不能少于 6 位')
+    if merchant.status != 'approved':
+        raise MerchantError(f'仅已通过的入驻商可开通账号（当前：{merchant.get_status_display()}）')
+
+    User = get_user_model()
+    owner = merchant.owner
+    if owner is not None:
+        if owner.is_superuser:
+            raise MerchantError('该账号为超级管理员，不可作为入驻商账号')
+        if owner.username != username and User.objects.filter(username=username).exclude(pk=owner.pk).exists():
+            raise MerchantError('登录名已被占用')
+        owner.username = username
+        owner.set_password(password)
+        owner.save(update_fields=['username', 'password'])
+        created = False
+    else:
+        if User.objects.filter(username=username).exists():
+            raise MerchantError('登录名已被占用')
+        owner = User.objects.create_user(username=username, password=password)
+        merchant.owner = owner
+        merchant.save(update_fields=['owner', 'updated_at'])
+        created = True
+
+    role = Role.objects.filter(role_code='merchant_owner').first()
+    if role is None:
+        raise MerchantError('入驻商角色未初始化，请先执行数据库迁移')
+    UserRole.objects.get_or_create(user=owner, role=role)
+    invalidate_permissions()
+    return owner, created
+
+
 def delete_merchant(merchant):
     """删除入驻商：存在关联订单（含退款）或结算记录时禁删，改用停用。
 

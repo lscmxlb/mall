@@ -4,9 +4,27 @@ import { ArrowUpOutlined, ShopOutlined } from '@ant-design/icons';
 import ReactECharts from 'echarts-for-react';
 import { useNavigate } from 'react-router-dom';
 import { dashboardApi } from '../services/dashboardApi';
+import { rbacApi } from '../services/rbacApi';
+import { getPermissionKeys, setPermissionKeys, RBAC_MENU_CACHE } from '../utils/permissions';
 
 const statusColors: Record<string, string> = { active: 'green', suspended: 'red', pending: 'orange' };
 const statusLabels: Record<string, string> = { active: '营业中', suspended: '已停业', pending: '待审核' };
+
+// 入驻商主理人（仅 merchant:* 权限键）不具备平台看板权限，重定向到其工作台
+const isMerchantOnly = async (): Promise<boolean> => {
+  let keys = getPermissionKeys();
+  if (keys === null) {
+    try {
+      const payload = await rbacApi.fetchMyMenuTree();
+      setPermissionKeys(payload.permission_keys || []);
+      localStorage.setItem(RBAC_MENU_CACHE, JSON.stringify(payload));
+      keys = payload.permission_keys || [];
+    } catch {
+      return false;
+    }
+  }
+  return keys.length > 0 && keys.every((k) => k.startsWith('merchant:'));
+};
 
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -23,6 +41,10 @@ const Dashboard: React.FC = () => {
   const fetchAll = async () => {
     setLoading(true);
     try {
+      if (await isMerchantOnly()) {
+        navigate('/merchant/products', { replace: true });
+        return;
+      }
       const results = await Promise.allSettled([
         dashboardApi.platformOverview(),
         dashboardApi.platformOrderTrend(),

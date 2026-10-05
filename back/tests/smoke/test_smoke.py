@@ -1083,3 +1083,50 @@ def test_p4_order_ledger_hook_contract():
 
     assert callable(transition_order)
     assert callable(orders_services._record_settlement_entries)
+
+
+# ============================================================
+# Phase 4 渠道扩展（P4-5 入驻商后台，D8）
+# ============================================================
+
+def test_p4_merchant_console_urls_resolve():
+    from django.urls import resolve
+
+    expected = {
+        '/api/merchant/products/': 'merchant_console_products',
+        '/api/merchant/products/1/shelf/': 'merchant_console_product_shelf',
+        '/api/merchant/orders/': 'merchant_console_orders',
+        '/api/merchant/orders/1/confirm/': 'merchant_console_order_confirm',
+        '/api/merchant/orders/1/ship/': 'merchant_console_order_ship',
+        '/api/merchant/settlements/': 'merchant_console_settlements',
+        '/api/merchant/settlements/1/': 'merchant_console_settlement_detail',
+        '/api/merchants/1/account/': 'merchant_account',
+    }
+    for path, name in expected.items():
+        assert resolve(path).url_name == name, path
+
+
+def test_p4_merchant_console_services_contract():
+    from merchants.services import bind_merchant_account
+    from merchants import console_views
+    from orders import views as orders_views
+
+    assert callable(bind_merchant_account)
+    assert callable(console_views.my_product_shelf)
+    assert callable(orders_views._can_read_order)
+    assert callable(orders_views._can_operate_order)
+
+
+def test_p4_merchant_console_serializer_keys():
+    from merchants.serializers import MerchantAccountSerializer, MerchantDetailSerializer
+
+    assert set(MerchantAccountSerializer().fields) == {'username', 'password'}
+    assert 'owner_username' in set(MerchantDetailSerializer().fields)
+    assert set(MerchantDetailSerializer().fields) >= {'owner', 'owner_username', 'commission_rate'}
+
+
+def test_p4_merchant_console_menu_seed():
+    from pathlib import Path
+
+    mig = Path(__file__).resolve().parents[2] / 'roles' / 'migrations' / '0009_p4_merchant_console_menu_seed.py'
+    assert mig.exists()

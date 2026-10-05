@@ -42,6 +42,12 @@ import MerchantList from '../views/merchants/MerchantList';
 import MerchantDetail from '../views/merchants/MerchantDetail';
 import MerchantForm from '../views/merchants/MerchantForm';
 
+// 入驻商工作台（P4-5/D8）
+import MerchantRoute from '../components/routes/MerchantRoute';
+import MyProducts from '../views/merchant/MyProducts';
+import MyOrders from '../views/merchant/MyOrders';
+import MySettlements from '../views/merchant/MySettlements';
+
 // 结算与财务
 import SettlementList from '../views/settlement/SettlementList';
 import SettlementDetail from '../views/settlement/SettlementDetail';
@@ -165,6 +171,11 @@ const router = createBrowserRouter([
       { path: 'merchants/create', element: <MerchantForm /> },
       { path: 'merchants/:id', element: <MerchantDetail /> },
       { path: 'merchants/:id/edit', element: <MerchantForm /> },
+      // 入驻商工作台路由（P4-5/D8，单数 /merchant/*，区别于平台侧 /merchants）
+      { path: 'merchant', element: <Navigate to="/merchant/products" replace /> },
+      { path: 'merchant/products', element: <MerchantRoute><MyProducts /></MerchantRoute> },
+      { path: 'merchant/orders', element: <MerchantRoute><MyOrders /></MerchantRoute> },
+      { path: 'merchant/settlements', element: <MerchantRoute><MySettlements /></MerchantRoute> },
       // 结算与财务路由
       { path: 'settlement', element: <SettlementList /> },
       { path: 'settlement/:id', element: <SettlementDetail /> },
