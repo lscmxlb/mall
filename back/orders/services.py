@@ -2,8 +2,11 @@
 
 库存语义：下单锁定（sale_lock）→ 支付出库（sale_out）→ 取消释放（sale_unlock）→ 售后退货回库（refund_in）。
 所有库存变更经 warehouse.services.record_movement 单一写入口落流水。
+拆单语义（P4-3，D8）：购物车含多商家（含自营）商品时自动拆分为 主单 + 子单——
+主单为支付/聚合容器（不持商品），子单按商家持商品并承担履约与库存流水。
 """
 import logging
+from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
@@ -36,8 +39,116 @@ def _log(order, action, description, operator=None):
     OrderLog.objects.create(order=order, user=operator, action=action, description=description)
 
 
+def fulfillment_orders(order):
+    """订单的履约单元集合：拆单主单返回其子单，否则返回自身。"""
+    subs = list(order.sub_orders.all())
+    return subs if subs else [order]
+
+
+def _merchant_of_product(product):
+    """归属单一来源：listing.merchant（P4-2）。"""
+    listing = getattr(product, 'mall_listing', None)
+    return listing.merchant if listing else None
+
+
+def _group_items_by_merchant(item_snapshots):
+    """按商品归属入驻商分组（None=自营，保持首现顺序）。"""
+    groups = {}
+    for snap in item_snapshots:
+        merchant = _merchant_of_product(snap['product'])
+        key = merchant.pk if merchant else None
+        group = groups.setdefault(key, {'merchant': merchant, 'items': []})
+        group['items'].append(snap)
+    return groups
+
+
+def _group_subtotal(group):
+    return sum((s['total_price'] for s in group['items']), Decimal('0'))
+
+
+def _allocate_discount(groups, total_amount, discount_amount):
+    """折扣按各组小计比例分摊，末组吸收舍入尾差；保证分摊之和恒等于折扣总额。"""
+    keys = list(groups)
+    if not keys or discount_amount <= 0:
+        return {key: Decimal('0') for key in keys}
+    if len(keys) == 1:
+        return {keys[0]: discount_amount}
+    allocations = {}
+    allocated = Decimal('0')
+    for key in keys[:-1]:
+        share = (discount_amount * _group_subtotal(groups[key]) / total_amount).quantize(Decimal('0.01'))
+        allocations[key] = share
+        allocated += share
+    allocations[keys[-1]] = discount_amount - allocated
+    return allocations
+
+
+def _sync_parent_status(order, operator=None):
+    """子单全部推进到同一阶段后，同步主单聚合状态（主单对外呈现整体进度）。"""
+    parent = order.parent_order
+    if parent is None or parent.status not in ('confirmed', 'shipped'):
+        return
+    statuses = set(parent.sub_orders.values_list('status', flat=True)) - {'cancelled'}
+    if not statuses:
+        return
+    if statuses == {'delivered'}:
+        target = 'delivered'
+    elif statuses <= {'shipped', 'delivered'}:
+        target = 'shipped'
+    else:
+        return
+    if target != parent.status:
+        transition_order(parent, target, operator=operator, reason='子订单状态全部同步')
+
+
+def _create_mall_receiver(order, channel_code, receiver):
+    if channel_code != 'mall' or not receiver:
+        return
+    MallOrder.objects.create(
+        order=order,
+        receiver_name=receiver.get('name', ''),
+        receiver_phone=receiver.get('phone', ''),
+        province=receiver.get('province', ''),
+        city=receiver.get('city', ''),
+        district=receiver.get('district', ''),
+        detail=receiver.get('detail', ''),
+        postal_code=receiver.get('postal_code', ''),
+        billing_address=receiver.get('billing_address', '') or receiver.get('detail', ''),
+    )
+
+
+def _create_items_and_lock(order, item_snapshots, warehouse, user):
+    """在指定订单下落订单项并写 sale_lock 流水（biz_ref 用该单自身编号）。"""
+    for snap in item_snapshots:
+        sku = snap['sku']
+        product = snap['product']
+        specs = [
+            {'type': v.spec_type.name, 'value': v.name}
+            for v in sku.specs.select_related('spec_type').all()
+        ]
+        OrderItem.objects.create(
+            order=order,
+            product=product,
+            sku=sku,
+            sku_code=sku.code,
+            specs_snapshot=specs,
+            product_name=product.title,
+            product_image=product_image_url(product),
+            quantity=snap['quantity'],
+            unit_price=snap['unit_price'],
+            total_price=snap['total_price'],
+        )
+        if warehouse:
+            record_movement(
+                sku=sku, warehouse=warehouse, biz_type='sale_lock',
+                locked_quantity=snap['quantity'],
+                biz_ref=order.order_number, operator=user,
+                remark=f'订单 {order.order_number} 下单锁定',
+            )
+
+
 def transition_order(order, to_status, operator=None, reason=''):
-    """通用状态流转：校验合法性 + 落日志与状态历史。"""
+    """通用状态流转：校验合法性 + 落日志与状态历史。子单流转后聚合同步主单。"""
     valid_next = STATUS_TRANSITIONS.get(order.status, set())
     if to_status not in valid_next:
         raise ValueError(f'不允许从 {order.status} 流转到 {to_status}')
@@ -51,19 +162,21 @@ def transition_order(order, to_status, operator=None, reason=''):
         order=order, from_status=from_status, to_status=to_status,
         operator=operator, reason=reason,
     )
+    if order.parent_order_id:
+        _sync_parent_status(order, operator=operator)
     return order
 
 
 def create_order(*, user, validated_items, channel_code='mall', receiver=None,
                  payment_method='', order_type='product', notes='',
                  coupon_user_id=None, extra_fields=None):
-    """创建订单：取号 → 计价 → 落单（渠道扩展）→ 库存锁定（sale_lock）。
+    """创建订单：取号 → 计价 → 分组合并/拆单 → 落单（渠道扩展）→ 库存锁定（sale_lock）。
 
     validated_items: [{product, sku, quantity}]（由序列化层校验商品状态/可用库存后传入）
     receiver: 商城渠道收货信息 dict（name/phone/province/city/district/detail/postal_code）
+    拆单（P4-3）：商品归属含多个商家（含自营 None）时，主单为聚合容器、按商家拆子单；
+    单组时保持原行为（主单即业务单，直接挂该商家）。
     """
-    from decimal import Decimal
-
     channel = Channel.objects.filter(code=channel_code, is_active=True).first()
     if channel is None:
         raise ValueError(f'渠道 {channel_code} 不存在或未启用')
@@ -105,13 +218,10 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
         except Exception:
             logger.warning('优惠券 %s 校验失败，忽略', coupon_user_id, exc_info=True)
 
-    final_amount = total_amount - discount_amount
-
-    merchant = None
-    if item_snapshots:
-        # 归属单一来源：listing.merchant（P4-3 多商家拆单前，主单暂挂首件商品入驻商）
-        listing = getattr(item_snapshots[0]['product'], 'mall_listing', None)
-        merchant = listing.merchant if listing else None
+    groups = _group_items_by_merchant(item_snapshots)
+    split = len(groups) > 1
+    allocations = _allocate_discount(groups, total_amount, discount_amount)
+    merchant = None if split or not groups else next(iter(groups.values()))['merchant']
 
     extra_fields = extra_fields or {}
 
@@ -123,55 +233,47 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             order_number=order_number,
             total_amount=total_amount,
             discount_amount=discount_amount,
-            final_amount=final_amount,
+            final_amount=total_amount - discount_amount,
             payment_method=payment_method,
             order_type=order_type,
             notes=notes,
             **extra_fields,
         )
-
-        if channel_code == 'mall':
-            MallOrder.objects.create(
-                order=order,
-                receiver_name=receiver.get('name', ''),
-                receiver_phone=receiver.get('phone', ''),
-                province=receiver.get('province', ''),
-                city=receiver.get('city', ''),
-                district=receiver.get('district', ''),
-                detail=receiver.get('detail', ''),
-                postal_code=receiver.get('postal_code', ''),
-                billing_address=receiver.get('billing_address', '') or receiver.get('detail', ''),
-            )
+        _create_mall_receiver(order, channel_code, receiver)
 
         warehouse = _default_warehouse()
-        for snap in item_snapshots:
-            sku = snap['sku']
-            product = snap['product']
-            specs = [
-                {'type': v.spec_type.name, 'value': v.name}
-                for v in sku.specs.select_related('spec_type').all()
-            ]
-            OrderItem.objects.create(
-                order=order,
-                product=product,
-                sku=sku,
-                sku_code=sku.code,
-                specs_snapshot=specs,
-                product_name=product.title,
-                product_image=product_image_url(product),
-                quantity=snap['quantity'],
-                unit_price=snap['unit_price'],
-                total_price=snap['total_price'],
-            )
-            if warehouse:
-                record_movement(
-                    sku=sku, warehouse=warehouse, biz_type='sale_lock',
-                    locked_quantity=snap['quantity'],
-                    biz_ref=order_number, operator=user,
-                    remark=f'订单 {order_number} 下单锁定',
+        if split:
+            for key, group in groups.items():
+                group_number = next_number('sale_order')
+                group_total = _group_subtotal(group)
+                group_discount = allocations[key]
+                sub = Order.objects.create(
+                    user=user,
+                    channel=channel,
+                    merchant=group['merchant'],
+                    parent_order=order,
+                    order_number=group_number,
+                    total_amount=group_total,
+                    discount_amount=group_discount,
+                    final_amount=group_total - group_discount,
+                    payment_method=payment_method,
+                    order_type=order_type,
+                    notes=notes,
                 )
+                _create_mall_receiver(sub, channel_code, receiver)
+                _create_items_and_lock(sub, group['items'], warehouse, user)
+                merchant_label = group['merchant'].name if group['merchant'] else '自营'
+                _log(sub, 'created', f'由主订单 {order_number} 自动拆单（{merchant_label}）', user)
+                OrderStatusHistory.objects.create(
+                    order=sub, from_status='', to_status='pending', operator=user,
+                    reason='主订单拆单',
+                )
+            _log(order, 'created',
+                 f'订单创建（{channel.name}），按商家拆分为 {len(groups)} 个子订单，锁定库存待支付', user)
+        else:
+            _create_items_and_lock(order, item_snapshots, warehouse, user)
+            _log(order, 'created', f'订单创建（{channel.name}），锁定库存待支付', user)
 
-        _log(order, 'created', f'订单创建（{channel.name}），锁定库存待支付', user)
         OrderStatusHistory.objects.create(
             order=order, from_status='', to_status='pending', operator=user,
             reason=f'{channel.name}下单',
@@ -181,7 +283,12 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
 
 
 def pay_order(order, *, payment_method=None, operator=None, transaction_id='', remark=''):
-    """支付成功：pending → confirmed，库存锁定转为销售出库（sale_out）。"""
+    """支付成功：pending → confirmed，库存锁定转为销售出库（sale_out）。
+
+    拆单场景：仅主单收款，支付后各子单一并确认出库（子单不可单独支付）。
+    """
+    if order.parent_order_id:
+        raise ValueError('子订单不可单独支付，请通过主订单支付')
     if order.status != 'pending':
         raise ValueError(f'订单状态 {order.status} 不允许支付')
 
@@ -198,14 +305,18 @@ def pay_order(order, *, payment_method=None, operator=None, transaction_id='', r
         )
 
         warehouse = _default_warehouse()
-        for item in order.items.select_related('sku').all():
-            if warehouse:
-                record_movement(
-                    sku=item.sku, warehouse=warehouse, biz_type='sale_out',
-                    quantity=-item.quantity, locked_quantity=-item.quantity,
-                    biz_ref=order.order_number, unit_cost=item.sku.cost,
-                    operator=operator, remark=f'订单 {order.order_number} 支付出库',
-                )
+        for target in fulfillment_orders(order):
+            for item in target.items.select_related('sku').all():
+                if warehouse:
+                    record_movement(
+                        sku=item.sku, warehouse=warehouse, biz_type='sale_out',
+                        quantity=-item.quantity, locked_quantity=-item.quantity,
+                        biz_ref=target.order_number, unit_cost=item.sku.cost,
+                        operator=operator, remark=f'订单 {target.order_number} 支付出库',
+                    )
+            if target.pk != order.pk and target.status == 'pending':
+                transition_order(target, 'confirmed', operator=operator,
+                                 reason=f'主订单 {order.order_number} 支付成功')
 
         transition_order(order, 'confirmed', operator=operator, reason=remark or '支付成功')
 
@@ -227,20 +338,26 @@ def pay_order_if_pending(order_id, *, payment_method=None, operator=None, transa
 
 
 def cancel_order(order, *, operator=None, reason=''):
-    """取消订单（仅待支付）：释放锁定库存（sale_unlock）。"""
+    """取消订单（仅待支付）：释放锁定库存（sale_unlock）。拆单主单连带取消子单。"""
+    if order.parent_order_id:
+        raise ValueError('子订单不可单独取消，请通过主订单取消')
     if order.status != 'pending':
         raise ValueError('只有待处理订单可以取消')
 
     with transaction.atomic():
         warehouse = _default_warehouse()
-        for item in order.items.select_related('sku').all():
-            if warehouse:
-                record_movement(
-                    sku=item.sku, warehouse=warehouse, biz_type='sale_unlock',
-                    locked_quantity=-item.quantity,
-                    biz_ref=order.order_number, operator=operator,
-                    remark=f'订单 {order.order_number} 取消释放',
-                )
+        for target in fulfillment_orders(order):
+            for item in target.items.select_related('sku').all():
+                if warehouse:
+                    record_movement(
+                        sku=item.sku, warehouse=warehouse, biz_type='sale_unlock',
+                        locked_quantity=-item.quantity,
+                        biz_ref=target.order_number, operator=operator,
+                        remark=f'订单 {target.order_number} 取消释放',
+                    )
+            if target.pk != order.pk and target.status == 'pending':
+                transition_order(target, 'cancelled', operator=operator,
+                                 reason=f'主订单 {order.order_number} 取消')
         transition_order(order, 'cancelled', operator=operator, reason=reason or '取消订单')
 
     return order
@@ -257,23 +374,29 @@ def complete_order(order, *, operator=None, remark=''):
 
 
 def refund_order(order, *, operator=None, reason=''):
-    """退款完成：confirmed/shipped/delivered → refunded。"""
+    """退款完成：confirmed/shipped/delivered → refunded。拆单主单连带子单退款。"""
     if order.status not in ('confirmed', 'shipped', 'delivered'):
         raise ValueError(f'订单状态 {order.status} 不允许退款')
-    return transition_order(order, 'refunded', operator=operator, reason=reason or '退款完成')
+    with transaction.atomic():
+        for target in fulfillment_orders(order):
+            if target.pk != order.pk and target.status in ('confirmed', 'shipped', 'delivered'):
+                transition_order(target, 'refunded', operator=operator, reason=reason or '退款完成')
+        transition_order(order, 'refunded', operator=operator, reason=reason or '退款完成')
+    return order
 
 
 def return_order_stock(order, *, operator=None, reason=''):
-    """售后退货回库：按订单项写 refund_in 流水（仅退货退款场景调用）。"""
+    """售后退货回库：按履约单元写 refund_in 流水（仅退货退款场景调用）。"""
     warehouse = _default_warehouse()
     movements = []
     with transaction.atomic():
-        for item in order.items.select_related('sku').all():
-            if warehouse:
-                movements.append(record_movement(
-                    sku=item.sku, warehouse=warehouse, biz_type='refund_in',
-                    quantity=item.quantity,
-                    biz_ref=order.order_number, unit_cost=item.sku.cost,
-                    operator=operator, remark=f'订单 {order.order_number} 售后退货回库',
-                ))
+        for target in fulfillment_orders(order):
+            for item in target.items.select_related('sku').all():
+                if warehouse:
+                    movements.append(record_movement(
+                        sku=item.sku, warehouse=warehouse, biz_type='refund_in',
+                        quantity=item.quantity,
+                        biz_ref=target.order_number, unit_cost=item.sku.cost,
+                        operator=operator, remark=f'订单 {target.order_number} 售后退货回库',
+                    ))
     return movements

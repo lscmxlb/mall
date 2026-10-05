@@ -74,26 +74,41 @@ class OrderListSerializer(serializers.ModelSerializer):
     channel_code = serializers.CharField(source='channel.code', read_only=True)
     channel_name = serializers.CharField(source='channel.name', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    parent_order_id = serializers.IntegerField(read_only=True)
     items_count = serializers.SerializerMethodField()
+    is_sub_order = serializers.SerializerMethodField()
+    sub_orders_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = [
             'id', 'order_number', 'merchant', 'merchant_name',
+            'parent_order_id', 'is_sub_order', 'sub_orders_count',
             'channel_code', 'channel_name', 'status', 'status_display', 'order_type',
             'total_amount', 'final_amount',
             'items_count', 'created_at',
         ]
 
     def get_items_count(self, obj):
+        subs = obj.sub_orders.all()
+        if subs:
+            return sum(len(sub.items.all()) for sub in subs)
         return obj.items.count()
+
+    def get_is_sub_order(self, obj):
+        return obj.parent_order_id is not None
+
+    def get_sub_orders_count(self, obj):
+        return len(obj.sub_orders.all())
 
 
 class OrderDetailSerializer(serializers.ModelSerializer):
     merchant = MerchantListSerializer(read_only=True)
     channel_code = serializers.CharField(source='channel.code', read_only=True)
     channel_name = serializers.CharField(source='channel.name', read_only=True)
-    items = OrderItemListSerializer(many=True, read_only=True)
+    parent_order_id = serializers.IntegerField(read_only=True)
+    items = serializers.SerializerMethodField()
+    sub_orders = serializers.SerializerMethodField()
     payments = serializers.SerializerMethodField()
     refunds = serializers.SerializerMethodField()
     contract = serializers.SerializerMethodField()
@@ -103,15 +118,41 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Order
         fields = [
-            'id', 'order_number', 'user', 'merchant',
+            'id', 'order_number', 'user', 'merchant', 'parent_order_id',
             'channel_code', 'channel_name',
             'status', 'order_type',
             'total_amount', 'discount_amount', 'final_amount',
             'payment_method', 'notes', 'merchant_remark',
             'appointment_time', 'service_address', 'latitude', 'longitude', 'distance',
             'receiver', 'shipping_address',
-            'items', 'payments', 'refunds', 'contract',
+            'items', 'sub_orders', 'payments', 'refunds', 'contract',
             'created_at', 'updated_at',
+        ]
+
+    def get_items(self, obj):
+        """拆单主单无自有商品：聚合子单商品供既有前端零改动渲染。"""
+        subs = sorted(obj.sub_orders.all(), key=lambda s: s.id)
+        if subs:
+            items = [item for sub in subs for item in sorted(sub.items.all(), key=lambda i: i.id)]
+        else:
+            items = obj.items.order_by('id')
+        return OrderItemListSerializer(items, many=True).data
+
+    def get_sub_orders(self, obj):
+        return [
+            {
+                'id': sub.id,
+                'order_number': sub.order_number,
+                'merchant_id': sub.merchant_id,
+                'merchant_name': sub.merchant.name if sub.merchant else '自营',
+                'status': sub.status,
+                'status_display': sub.get_status_display(),
+                'items_count': len(sub.items.all()),
+                'total_amount': str(sub.total_amount),
+                'discount_amount': str(sub.discount_amount),
+                'final_amount': str(sub.final_amount),
+            }
+            for sub in sorted(obj.sub_orders.all(), key=lambda s: s.id)
         ]
 
     def get_payments(self, obj):

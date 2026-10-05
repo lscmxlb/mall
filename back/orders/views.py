@@ -37,18 +37,23 @@ def channel_list(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def order_list(request):
-    """订单列表（支持按用户、商户、渠道、状态筛选）"""
+    """订单列表（支持按用户、商户、渠道、状态筛选）
+
+    拆单（P4-3）：C 端只展示主单（子单进度在详情聚合呈现）；商户/管理端可见子单。
+    """
     user = request.user
-    qs = Order.objects.select_related('merchant', 'channel').prefetch_related('items').all()
+    qs = Order.objects.select_related('merchant', 'channel').prefetch_related(
+        'items', 'sub_orders', 'sub_orders__items'
+    ).all()
 
     # 非管理员只能看自己的订单
     if not user.is_superuser:
-        # 如果有商户身份，看本商户的订单
+        # 如果有商户身份，看本商户的订单（含子单，供履约处理）
         if hasattr(user, 'owned_merchants') and user.owned_merchants.exists():
             merchant_ids = user.owned_merchants.values_list('id', flat=True)
             qs = qs.filter(merchant_id__in=merchant_ids)
         else:
-            qs = qs.filter(user=user)
+            qs = qs.filter(user=user, parent_order__isnull=True)
 
     status_filter = request.GET.get('status')
     if status_filter:
@@ -78,10 +83,11 @@ def order_list(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def order_detail(request, pk):
-    """订单详情"""
+    """订单详情（拆单主单聚合子单商品与状态）"""
     try:
         order = Order.objects.select_related('merchant', 'channel', 'mall').prefetch_related(
-            'items__product', 'items__sku', 'payments', 'refunds'
+            'items__product', 'items__sku', 'payments', 'refunds',
+            'sub_orders__merchant', 'sub_orders__items__product', 'sub_orders__items__sku',
         ).get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
@@ -281,6 +287,9 @@ def order_cancel(request, pk):
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
+    if order.parent_order_id:
+        return Response({'message': '子订单不可单独取消，请通过主订单取消'}, status=400)
+
     try:
         cancel_order(order, operator=request.user, reason=request.data.get('reason', '取消订单'))
     except ValueError as e:
@@ -333,6 +342,8 @@ def order_pay(request, order_id):
     except Order.DoesNotExist:
         return Response({'message': '订单不存在'}, status=404)
 
+    if order.parent_order_id:
+        return Response({'message': '子订单不可单独支付，请通过主订单支付'}, status=400)
     if order.status != 'pending':
         return Response({'message': '订单状态不允许支付'}, status=400)
 
@@ -418,6 +429,8 @@ def order_pay_sync(request, order_id):
     except Order.DoesNotExist:
         return Response({'message': '订单不存在'}, status=404)
 
+    if order.parent_order_id:
+        return Response({'message': '子订单不可单独支付，请通过主订单同步'}, status=400)
     if order.status != 'pending':
         paid = order.status != 'cancelled'
         return Response({

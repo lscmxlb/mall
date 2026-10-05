@@ -198,6 +198,73 @@ const OrderDetail: React.FC = () => {
     },
   ];
 
+  // 子订单状态标签（P4-3 拆单）
+  const getSubStatusTag = (status: string) => {
+    switch (status) {
+      case 'pending':
+        return <Tag color="blue">待处理</Tag>;
+      case 'confirmed':
+        return <Tag color="cyan">已确认</Tag>;
+      case 'shipped':
+        return <Tag color="orange">已发货</Tag>;
+      case 'delivered':
+        return <Tag color="green">已送达</Tag>;
+      case 'cancelled':
+        return <Tag color="red">已取消</Tag>;
+      case 'refunded':
+        return <Tag color="purple">已退款</Tag>;
+      default:
+        return <Tag>{status}</Tag>;
+    }
+  };
+
+  // 子订单表格列配置（P4-3 拆单：主单按商家拆分后的履约单元）
+  const subOrderColumns = [
+    {
+      title: '子订单号',
+      dataIndex: 'order_number',
+      key: 'order_number',
+      render: (text: string, record: any) => (
+        <a onClick={() => navigate(`/orders/${record.id}`)}>{text}</a>
+      ),
+    },
+    {
+      title: '商家',
+      dataIndex: 'merchant_name',
+      key: 'merchant_name',
+      render: (name: string) => <Tag color={name === '自营' ? 'green' : 'purple'}>{name || '自营'}</Tag>,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string) => getSubStatusTag(status),
+    },
+    {
+      title: '商品数',
+      dataIndex: 'items_count',
+      key: 'items_count',
+    },
+    {
+      title: '总金额',
+      dataIndex: 'total_amount',
+      key: 'total_amount',
+      render: (amount: string) => `¥${amount}`,
+    },
+    {
+      title: '折扣',
+      dataIndex: 'discount_amount',
+      key: 'discount_amount',
+      render: (amount: string) => `¥${amount}`,
+    },
+    {
+      title: '实付金额',
+      dataIndex: 'final_amount',
+      key: 'final_amount',
+      render: (amount: string) => `¥${amount}`,
+    },
+  ];
+
   // 刷新订单数据
   const refreshOrderData = () => {
     fetchOrder(Number(params.id));
@@ -240,6 +307,18 @@ const OrderDetail: React.FC = () => {
                 <div>
                   <strong>状态:</strong> {getStatusTag()}
                 </div>
+                {order.parent_order_id && (
+                  <div>
+                    <Tag color="gold">子单</Tag>
+                    <a onClick={() => navigate(`/orders/${order.parent_order_id}`)}>查看主订单</a>
+                  </div>
+                )}
+                {order.sub_orders && order.sub_orders.length > 0 && (
+                  <div>
+                    <Tag color="blue">{order.sub_orders.length} 子单</Tag>
+                    <span style={{ color: '#999' }}>按商家拆分，见「子订单」页签</span>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
@@ -299,6 +378,20 @@ const OrderDetail: React.FC = () => {
             <OrderOperations order={order} onOrderUpdated={refreshOrderData} />
           </TabPane>
           
+          {order.sub_orders && order.sub_orders.length > 0 && (
+            <TabPane tab={`子订单 (${order.sub_orders.length})`} key="sub_orders">
+              <div style={{ marginBottom: 12, color: '#999' }}>
+                按商家自动拆分：主订单为支付/聚合容器，子订单为各商家履约单元（含自营）。
+              </div>
+              <Table
+                columns={subOrderColumns}
+                dataSource={order.sub_orders}
+                pagination={false}
+                rowKey="id"
+              />
+            </TabPane>
+          )}
+
           <TabPane tab="订单项" key="items">
             <Table
               columns={orderItemColumns}

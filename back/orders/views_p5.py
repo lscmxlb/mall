@@ -147,13 +147,18 @@ def order_repurchase(request, order_id):
     """订单再次购买（将原订单商品加入购物车）"""
     from orders.models import Order
     from cart.models import CartItem
+    from .services import fulfillment_orders
 
     try:
         order = Order.objects.get(id=order_id, user=request.user)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
 
-    items = order.items.select_related('sku').all()
+    items = [
+        item
+        for target in fulfillment_orders(order)
+        for item in target.items.select_related('sku').all()
+    ]
     added = 0
     for item in items:
         CartItem.objects.get_or_create(

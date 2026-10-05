@@ -15,6 +15,9 @@ interface Order {
   discount_amount: string;
   final_amount: string;
   payment_method: string;
+  parent_order_id?: number | null;
+  is_sub_order?: boolean;
+  sub_orders_count?: number;
   user: {
     id: number;
     username: string;
@@ -162,6 +165,19 @@ const OrderList: React.FC = () => {
       render: (name: string, record: any) => (
         <Tag color="purple">{name || record.channel_code || '-'}</Tag>
       ),
+    },
+    {
+      title: '拆单',
+      key: 'split',
+      render: (_: any, record: Order) => {
+        if (record.is_sub_order) {
+          return <Tag color="gold">子单</Tag>;
+        }
+        if (record.sub_orders_count && record.sub_orders_count > 0) {
+          return <Tag color="blue">{record.sub_orders_count} 子单</Tag>;
+        }
+        return '-';
+      },
     },
     {
       title: '类型',

@@ -109,8 +109,12 @@ MIDDLEWARE = [
     'django_project.middleware.security.InputValidationMiddleware',
 ]
 
-# Allow Vite dev server origin for CSRF
-CSRF_TRUSTED_ORIGINS = ['http://localhost:3300', 'http://127.0.0.1:3300']
+# Allow Vite dev server origins for CSRF (3300 admin / 3301 H5 / 3302 uniapp H5)
+CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:3300', 'http://127.0.0.1:3300',
+    'http://localhost:3301', 'http://127.0.0.1:3301',
+    'http://localhost:3302', 'http://127.0.0.1:3302',
+]
 
 ROOT_URLCONF = 'django_project.urls'
 

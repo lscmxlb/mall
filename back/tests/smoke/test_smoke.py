@@ -935,3 +935,46 @@ def test_p4_merchant_category_legacy_removed():
     assert not hasattr(merchants_models, 'MerchantCategory')
     assert not hasattr(merchants_models, 'MerchantApplication')
     assert not hasattr(merchants_models, 'MerchantEmployee')
+
+
+# ============================================================
+# Phase 4 渠道扩展（P4-3 订单自动拆单，D8）
+# ============================================================
+
+def test_p4_split_order_model_contracts():
+    from orders.models import Order
+
+    field = Order._meta.get_field('parent_order')
+    assert field.remote_field.model.__name__ == 'Order'
+    assert field.remote_field.on_delete.__name__ == 'CASCADE'
+    assert field.null is True
+    assert field.remote_field.related_name == 'sub_orders'
+
+
+def test_p4_split_order_services_contract():
+    from orders.services import (
+        _allocate_discount,
+        _group_items_by_merchant,
+        _sync_parent_status,
+        fulfillment_orders,
+    )
+
+    for func in (fulfillment_orders, _group_items_by_merchant, _allocate_discount,
+                 _sync_parent_status):
+        assert callable(func)
+
+
+def test_p4_split_order_serializer_keys():
+    from orders.serializers import OrderDetailSerializer, OrderListSerializer
+
+    detail_fields = set(OrderDetailSerializer().fields)
+    assert {'sub_orders', 'parent_order_id'} <= detail_fields
+    list_fields = set(OrderListSerializer().fields)
+    assert {'parent_order_id', 'is_sub_order', 'sub_orders_count'} <= list_fields
+
+
+def test_p4_split_order_migration_exists():
+    from pathlib import Path
+
+    mig = Path(__file__).resolve().parents[2] / 'orders' / 'migrations' / '0015_order_parent_order.py'
+    assert mig.exists()

@@ -52,6 +52,10 @@ class Order(models.Model):
         related_name='orders', null=True, blank=True,
         verbose_name='所属商户'
     )
+    parent_order = models.ForeignKey(
+        'self', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='sub_orders', verbose_name='主订单'
+    )
     order_number = models.CharField(max_length=50, unique=True, verbose_name='订单号')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='状态')
     order_type = models.CharField(max_length=20, choices=ORDER_TYPES, default='product', verbose_name='订单类型')
