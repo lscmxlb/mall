@@ -1,7 +1,8 @@
+from functools import wraps
+
 from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
-from rest_framework.permissions import IsAdminUser
+from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
 from roles.permissions import require_permission
@@ -31,6 +32,19 @@ from .services import register_payment
 LOCKED_AFTER_OPEN = ('open_date', 'currency', 'costing_method')
 
 
+def require_accounting(view_func):
+    """建账/期初接口权限（D14 三段式）：读 finance:accounting:view，写 finance:accounting:manage。"""
+    read_guard = require_permission('finance:accounting:view')
+    write_guard = require_permission('finance:accounting:manage')
+
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        guard = read_guard if request.method in ('GET', 'HEAD', 'OPTIONS') else write_guard
+        return guard(view_func)(request, *args, **kwargs)
+
+    return _wrapped
+
+
 def _get_profile():
     profile = AccountingProfile.objects.first()
     if profile is None:
@@ -46,7 +60,7 @@ def _opening_locked(profile):
 
 @api_view(['GET', 'PATCH'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def accounting_profile(request):
     """会计档案：查看 / 开账前修改（open_date、currency、costing_method 开账后锁定）。"""
     profile = _get_profile()
@@ -64,7 +78,7 @@ def accounting_profile(request):
 
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def accounting_open(request):
     """确认开账：校验建账日期后置为已开账，锁定关键字段。"""
     profile = _get_profile()
@@ -85,7 +99,7 @@ def accounting_open(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def tax_rate_list(request):
     """适用税率表，可按纳税人身份筛选。"""
     qs = TaxRate.objects.filter(is_active=True)
@@ -98,7 +112,7 @@ def tax_rate_list(request):
 
 @api_view(['GET', 'POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def opening_inventory(request):
     """期初库存：列表 / 新增（开账前）。"""
     if request.method == 'GET':
@@ -117,7 +131,7 @@ def opening_inventory(request):
 
 @api_view(['DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def opening_inventory_delete(request, pk):
     """删除期初库存（开账前）。"""
     locked = _opening_locked(_get_profile())
@@ -131,7 +145,7 @@ def opening_inventory_delete(request, pk):
 
 @api_view(['GET', 'POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def opening_receivable_payable(request):
     """期初应收/应付：列表 / 新增（开账前）。"""
     if request.method == 'GET':
@@ -150,7 +164,7 @@ def opening_receivable_payable(request):
 
 @api_view(['DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def opening_receivable_payable_delete(request, pk):
     """删除期初应收/应付（开账前）。"""
     locked = _opening_locked(_get_profile())
@@ -164,7 +178,7 @@ def opening_receivable_payable_delete(request, pk):
 
 @api_view(['GET', 'POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def opening_fund(request):
     """期初资金：列表 / 新增（开账前）。"""
     if request.method == 'GET':
@@ -183,7 +197,7 @@ def opening_fund(request):
 
 @api_view(['DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAdminUser])
+@require_accounting
 def opening_fund_delete(request, pk):
     """删除期初资金（开账前）。"""
     locked = _opening_locked(_get_profile())

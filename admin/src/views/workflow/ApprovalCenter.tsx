@@ -1,377 +1,266 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Tabs, Table, Button, Space, Tag, message, Modal, Descriptions } from 'antd';
+import { Card, Tabs, Table, Button, Space, Tag, message, Modal, Descriptions, Input, Timeline, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { 
-  CheckCircleOutlined, 
-  CloseCircleOutlined, 
-  ClockCircleOutlined,
-  EyeOutlined,
-  CommentOutlined
-} from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
-import RichTextEditor from '../../components/workflow/RichTextEditor';
+import { CheckCircleOutlined, CloseCircleOutlined, EyeOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { approvalApi } from '../../services/api';
+import Permission from '../../components/auth/Permission';
 
-interface ApprovalItem {
-  id: string;
-  title: string;
-  type: string;
-  applicant: string;
-  department: string;
-  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
-  priority: 'low' | 'medium' | 'high';
-  createdAt: string;
-  updatedAt: string;
-  description: string;
-}
+const STATUS_META: Record<string, { label: string; color: string }> = {
+  pending: { label: '待审批', color: 'processing' },
+  approved: { label: '已通过', color: 'success' },
+  rejected: { label: '已驳回', color: 'error' },
+  cancelled: { label: '已取消', color: 'default' },
+  expired: { label: '已过期', color: 'warning' },
+};
 
-const { TabPane } = Tabs;
+const DOC_TYPES = [{ value: 'purchase_order', label: '采购单' }];
+
+const statusTag = (status: string, display?: string) => {
+  const meta = STATUS_META[status] || { label: status, color: 'default' };
+  return <Tag color={meta.color}>{display || meta.label}</Tag>;
+};
 
 const ApprovalCenter: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'pending' | 'processed'>('pending');
-  const [pendingApprovals, setPendingApprovals] = useState<ApprovalItem[]>([]);
-  const [processedApprovals, setProcessedApprovals] = useState<ApprovalItem[]>([]);
-  const [selectedApproval, setSelectedApproval] = useState<ApprovalItem | null>(null);
-  const [isDetailModalVisible, setIsDetailModalVisible] = useState(false);
+  const [activeTab, setActiveTab] = useState<'mine' | 'all'>('mine');
+  const [mine, setMine] = useState<any[]>([]);
+  const [mineCount, setMineCount] = useState(0);
+  const [minePage, setMinePage] = useState(1);
+  const [all, setAll] = useState<any[]>([]);
+  const [allCount, setAllCount] = useState(0);
+  const [allPage, setAllPage] = useState(1);
+  const [filters, setFilters] = useState<{ status?: string; doc_type?: string }>({});
+  const [loading, setLoading] = useState(false);
+
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [detail, setDetail] = useState<any>(null);
   const [comment, setComment] = useState('');
-  const navigate = useNavigate();
 
-  // 模拟数据加载
-  useEffect(() => {
-    // 待审批列表
-    const mockPending: ApprovalItem[] = [
-      {
-        id: '1',
-        title: '2024年Q1预算申请',
-        type: '财务审批',
-        applicant: '张三',
-        department: '技术部',
-        status: 'pending',
-        priority: 'high',
-        createdAt: '2024-03-08 14:30',
-        updatedAt: '2024-03-08 14:30',
-        description: '申请2024年第一季度项目预算，总金额50万元'
-      },
-      {
-        id: '2',
-        title: '新员工入职审批',
-        type: '人事审批',
-        applicant: '李四',
-        department: 'HR',
-        status: 'pending',
-        priority: 'medium',
-        createdAt: '2024-03-09 09:15',
-        updatedAt: '2024-03-09 09:15',
-        description: '新员工王五入职审批，职位：前端开发工程师'
-      }
-    ];
-
-    // 已处理列表
-    const mockProcessed: ApprovalItem[] = [
-      {
-        id: '3',
-        title: '服务器采购申请',
-        type: 'IT设备审批',
-        applicant: '赵六',
-        department: '运维部',
-        status: 'approved',
-        priority: 'medium',
-        createdAt: '2024-03-05 11:20',
-        updatedAt: '2024-03-06 15:45',
-        description: '采购3台Dell服务器，用于新项目部署'
-      },
-      {
-        id: '4',
-        title: '差旅费用报销',
-        type: '财务审批',
-        applicant: '钱七',
-        department: '市场部',
-        status: 'rejected',
-        priority: 'low',
-        createdAt: '2024-03-04 16:30',
-        updatedAt: '2024-03-07 10:20',
-        description: '上海出差费用报销，总额8500元'
-      }
-    ];
-
-    setPendingApprovals(mockPending);
-    setProcessedApprovals(mockProcessed);
-  }, []);
-
-  const handleViewDetail = (approval: ApprovalItem) => {
-    setSelectedApproval(approval);
-    setIsDetailModalVisible(true);
-  };
-
-  const handleApprove = async (id: string) => {
+  const fetchMine = async (p = 1) => {
+    setLoading(true);
     try {
-      // 这里应该调用API
-      message.success('审批通过成功');
-      // 刷新列表
-      setPendingApprovals(pendingApprovals.filter(item => item.id !== id));
-    } catch (error) {
-      message.error('审批操作失败');
+      const res = await approvalApi.listApprovals({ mine: 1, status: 'pending', page: p, page_size: 10 });
+      setMine(res.data?.results || []);
+      setMineCount(res.data?.count || 0);
+      setMinePage(p);
+    } catch (e: any) {
+      message.error(e?.message || '加载失败');
     }
+    setLoading(false);
   };
 
-  const handleReject = async (id: string) => {
+  const fetchAll = async (p = 1, f = filters) => {
+    setLoading(true);
     try {
-      // 这里应该调用API
-      message.success('审批拒绝成功');
-      // 刷新列表
-      setPendingApprovals(pendingApprovals.filter(item => item.id !== id));
-    } catch (error) {
-      message.error('审批操作失败');
+      const params: Record<string, any> = { page: p, page_size: 10 };
+      if (f.status) params.status = f.status;
+      if (f.doc_type) params.doc_type = f.doc_type;
+      const res = await approvalApi.listApprovals(params);
+      setAll(res.data?.results || []);
+      setAllCount(res.data?.count || 0);
+      setAllPage(p);
+    } catch (e: any) {
+      message.error(e?.message || '加载失败');
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => { fetchMine(1); }, []);
+
+  const refresh = () => {
+    fetchMine(1);
+    if (activeTab === 'all' || all.length) fetchAll(1);
+  };
+
+  const openDetail = async (record: any) => {
+    setDetailVisible(true);
+    setComment('');
+    try {
+      const res = await approvalApi.approvalDetail(record.id);
+      setDetail(res.data);
+    } catch (e: any) {
+      message.error(e?.message || '加载详情失败');
     }
   };
 
-  const getStatusTag = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return <Tag icon={<ClockCircleOutlined />} color="processing">待审批</Tag>;
-      case 'approved':
-        return <Tag icon={<CheckCircleOutlined />} color="success">已通过</Tag>;
-      case 'rejected':
-        return <Tag icon={<CloseCircleOutlined />} color="error">已拒绝</Tag>;
-      case 'cancelled':
-        return <Tag color="default">已取消</Tag>;
-      default:
-        return <Tag>{status}</Tag>;
+  const handleAction = async (action: 'approve' | 'reject') => {
+    if (!detail) return;
+    try {
+      if (action === 'approve') {
+        await approvalApi.approve(detail.id, comment);
+        message.success('已通过');
+      } else {
+        await approvalApi.reject(detail.id, comment);
+        message.success('已驳回');
+      }
+      setDetailVisible(false);
+      refresh();
+    } catch (e: any) {
+      message.error(e?.message || '操作失败');
     }
   };
 
-  const getPriorityTag = (priority: string) => {
-    switch (priority) {
-      case 'high':
-        return <Tag color="red">高</Tag>;
-      case 'medium':
-        return <Tag color="orange">中</Tag>;
-      case 'low':
-        return <Tag color="blue">低</Tag>;
-      default:
-        return <Tag>{priority}</Tag>;
-    }
-  };
-
-  const pendingColumns: ColumnsType<ApprovalItem> = [
+  const columns: ColumnsType<any> = [
+    { title: '单据类型', dataIndex: 'doc_type_display', key: 'doc_type_display', width: 100 },
+    { title: '单据', dataIndex: 'object_repr', key: 'object_repr', render: (v: string, r: any) => <a onClick={() => openDetail(r)}>{v || `#${r.object_id}`}</a> },
+    { title: '审批流', dataIndex: 'flow_name', key: 'flow_name' },
+    { title: '当前节点', dataIndex: 'current_node_name', key: 'current_node_name', render: (v: string) => v || '-' },
+    { title: '状态', dataIndex: 'status', key: 'status', width: 90, render: (v: string, r: any) => statusTag(v, r.status_display) },
+    { title: '发起人', dataIndex: 'created_by_name', key: 'created_by_name', width: 100, render: (v: string) => v || '-' },
+    { title: '创建时间', dataIndex: 'created_at', key: 'created_at', width: 160, render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm') },
     {
-      title: '标题',
-      dataIndex: 'title',
-      key: 'title',
-      render: (text, record) => (
-        <a onClick={() => handleViewDetail(record)}>{text}</a>
-      )
-    },
-    {
-      title: '类型',
-      dataIndex: 'type',
-      key: 'type'
-    },
-    {
-      title: '申请人',
-      dataIndex: 'applicant',
-      key: 'applicant'
-    },
-    {
-      title: '部门',
-      dataIndex: 'department',
-      key: 'department'
-    },
-    {
-      title: '优先级',
-      dataIndex: 'priority',
-      key: 'priority',
-      render: (_, record) => getPriorityTag(record.priority)
-    },
-    {
-      title: '创建时间',
-      dataIndex: 'createdAt',
-      key: 'createdAt'
-    },
-    {
-      title: '操作',
-      key: 'action',
-      render: (_, record) => (
-        <Space size="middle">
-          <Button 
-            type="primary" 
-            size="small"
-            icon={<CheckCircleOutlined />}
-            onClick={() => handleApprove(record.id)}
-          >
-            通过
-          </Button>
-          <Button 
-            type="primary" 
-            danger 
-            size="small"
-            icon={<CloseCircleOutlined />}
-            onClick={() => handleReject(record.id)}
-          >
-            拒绝
-          </Button>
-          <Button 
-            icon={<EyeOutlined />}
-            size="small"
-            onClick={() => handleViewDetail(record)}
-          >
-            查看
-          </Button>
+      title: '操作', key: 'action', width: 200,
+      render: (_: any, record: any) => (
+        <Space size="small">
+          <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => openDetail(record)}>详情</Button>
+          {record.status === 'pending' && (
+            <>
+              <Permission required="workflow:approval:approve">
+                <Button type="link" size="small" icon={<CheckCircleOutlined />} onClick={() => openDetail(record)}>处理</Button>
+              </Permission>
+              <Permission required="workflow:approval:reject">
+                <Button type="link" size="small" danger icon={<CloseCircleOutlined />} onClick={() => openDetail(record)}>驳回</Button>
+              </Permission>
+            </>
+          )}
         </Space>
-      )
-    }
+      ),
+    },
   ];
-
-  const processedColumns: ColumnsType<ApprovalItem> = [
-    {
-      title: '标题',
-      dataIndex: 'title',
-      key: 'title',
-      render: (text, record) => (
-        <a onClick={() => handleViewDetail(record)}>{text}</a>
-      )
-    },
-    {
-      title: '类型',
-      dataIndex: 'type',
-      key: 'type'
-    },
-    {
-      title: '申请人',
-      dataIndex: 'applicant',
-      key: 'applicant'
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      render: (_, record) => getStatusTag(record.status)
-    },
-    {
-      title: '处理时间',
-      dataIndex: 'updatedAt',
-      key: 'updatedAt'
-    },
-    {
-      title: '操作',
-      key: 'action',
-      render: (_, record) => (
-        <Button 
-          icon={<EyeOutlined />}
-          size="small"
-          onClick={() => handleViewDetail(record)}
-        >
-          查看详情
-        </Button>
-      )
-    }
-  ];
-
-  const handleDetailModalOk = () => {
-    setIsDetailModalVisible(false);
-    setSelectedApproval(null);
-    setComment('');
-  };
-
-  const handleDetailModalCancel = () => {
-    setIsDetailModalVisible(false);
-    setSelectedApproval(null);
-    setComment('');
-  };
 
   return (
     <div>
       <Card title="审批中心" style={{ margin: '16px 0' }}>
-        <Tabs 
-          activeKey={activeTab} 
-          onChange={(key) => setActiveTab(key as 'pending' | 'processed')}
-        >
-          <TabPane tab="待审批" key="pending">
-            <Table 
-              columns={pendingColumns} 
-              dataSource={pendingApprovals} 
-              rowKey="id"
-              pagination={{ pageSize: 10 }}
-            />
-          </TabPane>
-          <TabPane tab="已处理" key="processed">
-            <Table 
-              columns={processedColumns} 
-              dataSource={processedApprovals} 
-              rowKey="id"
-              pagination={{ pageSize: 10 }}
-            />
-          </TabPane>
-        </Tabs>
+        <Tabs
+          activeKey={activeTab}
+          onChange={(key) => {
+            const tab = key as 'mine' | 'all';
+            setActiveTab(tab);
+            if (tab === 'all') fetchAll(1);
+          }}
+          items={[
+            {
+              key: 'mine',
+              label: '待我处理',
+              children: (
+                <Table
+                  columns={columns}
+                  dataSource={mine}
+                  rowKey="id"
+                  loading={loading}
+                  pagination={{
+                    current: minePage, pageSize: 10, total: mineCount,
+                    onChange: (p) => fetchMine(p),
+                  }}
+                />
+              ),
+            },
+            {
+              key: 'all',
+              label: '全部审批单',
+              children: (
+                <>
+                  <Space style={{ marginBottom: 16 }} wrap>
+                    <Select
+                      style={{ width: 140 }}
+                      placeholder="状态"
+                      allowClear
+                      value={filters.status}
+                      onChange={(v) => setFilters({ ...filters, status: v })}
+                    >
+                      {Object.entries(STATUS_META).map(([k, m]) => <Select.Option key={k} value={k}>{m.label}</Select.Option>)}
+                    </Select>
+                    <Select
+                      style={{ width: 140 }}
+                      placeholder="单据类型"
+                      allowClear
+                      value={filters.doc_type}
+                      onChange={(v) => setFilters({ ...filters, doc_type: v })}
+                    >
+                      {DOC_TYPES.map((d) => <Select.Option key={d.value} value={d.value}>{d.label}</Select.Option>)}
+                    </Select>
+                    <Button type="primary" onClick={() => fetchAll(1)}>查询</Button>
+                  </Space>
+                  <Table
+                    columns={columns}
+                    dataSource={all}
+                    rowKey="id"
+                    loading={loading}
+                    pagination={{
+                      current: allPage, pageSize: 10, total: allCount,
+                      onChange: (p) => fetchAll(p),
+                    }}
+                  />
+                </>
+              ),
+            },
+          ]}
+        />
       </Card>
 
-      {/* 审批详情模态框 */}
       <Modal
         title="审批详情"
-        open={isDetailModalVisible}
-        onOk={handleDetailModalOk}
-        onCancel={handleDetailModalCancel}
-        width={800}
-        footer={[
-          selectedApproval?.status === 'pending' && (
-            <Space key="actions">
-              <Button 
-                key="reject" 
-                danger 
-                onClick={() => {
-                  if (selectedApproval) {
-                    handleReject(selectedApproval.id);
-                    handleDetailModalOk();
-                  }
-                }}
-              >
-                拒绝
-              </Button>
-              <Button 
-                key="approve" 
-                type="primary" 
-                onClick={() => {
-                  if (selectedApproval) {
-                    handleApprove(selectedApproval.id);
-                    handleDetailModalOk();
-                  }
-                }}
-              >
-                通过
-              </Button>
-            </Space>
-          ),
-          <Button key="close" onClick={handleDetailModalCancel}>
-            关闭
-          </Button>
-        ].filter(Boolean)}
+        open={detailVisible}
+        onCancel={() => setDetailVisible(false)}
+        width={760}
+        footer={
+          detail?.status === 'pending'
+            ? [
+                <Permission key="reject" required="workflow:approval:reject">
+                  <Button danger onClick={() => handleAction('reject')}>驳回</Button>
+                </Permission>,
+                <Permission key="approve" required="workflow:approval:approve">
+                  <Button type="primary" onClick={() => handleAction('approve')}>通过</Button>
+                </Permission>,
+                <Button key="close" onClick={() => setDetailVisible(false)}>关闭</Button>,
+              ]
+            : <Button onClick={() => setDetailVisible(false)}>关闭</Button>
+        }
       >
-        {selectedApproval && (
+        {detail && (
           <div>
-            <Descriptions column={2} bordered>
-              <Descriptions.Item label="标题">{selectedApproval.title}</Descriptions.Item>
-              <Descriptions.Item label="类型">{selectedApproval.type}</Descriptions.Item>
-              <Descriptions.Item label="申请人">{selectedApproval.applicant}</Descriptions.Item>
-              <Descriptions.Item label="部门">{selectedApproval.department}</Descriptions.Item>
-              <Descriptions.Item label="状态">{getStatusTag(selectedApproval.status)}</Descriptions.Item>
-              <Descriptions.Item label="优先级">{getPriorityTag(selectedApproval.priority)}</Descriptions.Item>
-              <Descriptions.Item label="创建时间">{selectedApproval.createdAt}</Descriptions.Item>
-              <Descriptions.Item label="更新时间">{selectedApproval.updatedAt}</Descriptions.Item>
+            <Descriptions column={2} bordered size="small">
+              <Descriptions.Item label="单据类型">{detail.doc_type_display}</Descriptions.Item>
+              <Descriptions.Item label="单据">{detail.object_repr || `#${detail.object_id}`}</Descriptions.Item>
+              <Descriptions.Item label="审批流">{detail.flow_name}</Descriptions.Item>
+              <Descriptions.Item label="当前节点">{detail.current_node_name || '-'}</Descriptions.Item>
+              <Descriptions.Item label="状态">{statusTag(detail.status, detail.status_display)}</Descriptions.Item>
+              <Descriptions.Item label="发起人">{detail.created_by_name || '-'}</Descriptions.Item>
+              {detail.context?.amount !== undefined && (
+                <Descriptions.Item label="单据金额">¥{detail.context.amount}</Descriptions.Item>
+              )}
+              {detail.context?.partner_id !== undefined && (
+                <Descriptions.Item label="供应商 ID">{detail.context.partner_id}</Descriptions.Item>
+              )}
             </Descriptions>
-            
-            <div style={{ marginTop: '16px' }}>
-              <h4>申请描述</h4>
-              <div style={{ padding: '8px', backgroundColor: '#f5f5f5', borderRadius: '4px' }}>
-                {selectedApproval.description}
-              </div>
-            </div>
 
-            {selectedApproval.status === 'pending' && (
-              <div style={{ marginTop: '16px' }}>
-                <h4>审批意见</h4>
-                <RichTextEditor 
-                  value={comment} 
-                  onChange={setComment} 
-                  placeholder="请输入审批意见..." 
+            <div style={{ marginTop: 16, marginBottom: 8, fontWeight: 500 }}>审批日志</div>
+            {(detail.logs || []).length ? (
+              <Timeline
+                items={(detail.logs || []).map((l: any) => ({
+                  color: l.action === 'reject' ? 'red' : l.action === 'approve' ? 'green' : 'blue',
+                  children: (
+                    <div>
+                      <div style={{ fontWeight: 500 }}>
+                        {l.action_display}{l.comment ? `：${l.comment}` : ''}
+                      </div>
+                      <div style={{ color: '#999', fontSize: 12 }}>
+                        {l.username || '-'} · {dayjs(l.created_at).format('YYYY-MM-DD HH:mm')}
+                      </div>
+                    </div>
+                  ),
+                }))}
+              />
+            ) : <div style={{ color: '#999' }}>暂无日志</div>}
+
+            {detail.status === 'pending' && (
+              <div style={{ marginTop: 16 }}>
+                <div style={{ marginBottom: 8, fontWeight: 500 }}>审批意见</div>
+                <Input.TextArea
+                  rows={3}
+                  placeholder="请输入审批意见（可选）"
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
                 />
               </div>
             )}

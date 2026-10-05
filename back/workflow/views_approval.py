@@ -12,11 +12,13 @@ from rest_framework.response import Response
 from roles.permissions import require_permission
 
 from . import services
-from .models import ApprovalPolicy, ApprovalRecord
+from .models import ApprovalFlow, ApprovalNode, ApprovalPolicy, ApprovalRecord
 from .serializers_approval import (
     ApprovalPolicySerializer,
     ApprovalRecordDetailSerializer,
     ApprovalRecordSerializer,
+    FlowSerializer,
+    FlowWriteSerializer,
 )
 
 
@@ -157,3 +159,94 @@ def approval_approve(request, pk):
 @require_permission('workflow:approval:reject')
 def approval_reject(request, pk):
     return _handle_record(request, pk, 'reject')
+
+
+def _replace_nodes(flow, nodes_data):
+    """整体替换节点（order 按数组顺序 1..n 重排）。"""
+    flow.nodes.all().delete()
+    for index, node_data in enumerate(nodes_data, start=1):
+        ApprovalNode.objects.create(flow=flow, order=index, **node_data)
+
+
+def _flow_has_pending(flow):
+    return ApprovalRecord.objects.filter(flow=flow, status='pending').exists()
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:view')
+def flow_list(request):
+    """审批流列表（含节点明细，供策略选择与节点配置）。"""
+    qs = ApprovalFlow.objects.prefetch_related('nodes')
+    is_active = request.GET.get('is_active')
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active.lower() == 'true')
+    serializer = FlowSerializer(qs.order_by('-created_at'), many=True)
+    return Response({'results': serializer.data, 'count': qs.count()})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:create')
+def flow_create(request):
+    serializer = FlowWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    flow = ApprovalFlow.objects.create(
+        name=data['name'],
+        description=data.get('description', ''),
+        is_active=data.get('is_active', True),
+        created_by=request.user,
+    )
+    _replace_nodes(flow, data.get('nodes', []))
+    return Response(FlowSerializer(flow).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:update')
+def flow_update(request, pk):
+    flow = ApprovalFlow.objects.filter(pk=pk).first()
+    if flow is None:
+        return Response({'error': '审批流不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = FlowWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    if data.get('nodes') is not None and _flow_has_pending(flow):
+        return Response(
+            {'error': '该审批流存在进行中的审批单，暂不能修改节点'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    flow.name = data['name']
+    flow.description = data.get('description', '')
+    flow.is_active = data.get('is_active', True)
+    flow.save(update_fields=['name', 'description', 'is_active', 'updated_at'])
+    if data.get('nodes') is not None:
+        _replace_nodes(flow, data['nodes'])
+    return Response(FlowSerializer(flow).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:delete')
+def flow_delete(request, pk):
+    from django.db.models.deletion import ProtectedError
+
+    flow = ApprovalFlow.objects.filter(pk=pk).first()
+    if flow is None:
+        return Response({'error': '审批流不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if flow.policies.exists():
+        return Response(
+            {'error': '该审批流已被审批策略引用，不能删除；请先调整或删除相关策略'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        flow.delete()
+    except ProtectedError:
+        return Response(
+            {'error': '该审批流已有审批记录，不能删除；可将状态改为停用'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return Response(status=status.HTTP_204_NO_CONTENT)

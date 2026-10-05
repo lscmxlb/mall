@@ -105,6 +105,12 @@ import UserManagement from '../views/p5/UserManagement';
 import CategoryManagement from '../views/products/CategoryManagement';
 import SpecManagement from '../views/products/SpecManagement';
 
+// Phase 2 采购与财务 P2-5 - 新增
+import PartnerManagement from '../views/purchase/PartnerManagement';
+import PurchaseOrderManagement from '../views/purchase/PurchaseOrderManagement';
+import PayableManagement from '../views/finance/PayableManagement';
+import PolicyManagement from '../views/workflow/PolicyManagement';
+
 // 平台控制台（D12，独立于租户后台 /platform/*）
 import PlatformLogin from '../platform/PlatformLogin';
 import PlatformLayout from '../platform/PlatformLayout';
@@ -211,6 +217,11 @@ const router = createBrowserRouter([
       // Product Category & Spec
       { path: 'categories', element: <CategoryManagement /> },
       { path: 'specs', element: <SpecManagement /> },
+      // Phase 2 采购与财务 P2-5 - 新增路由
+      { path: 'partners', element: <PartnerManagement /> },
+      { path: 'purchase/orders', element: <PurchaseOrderManagement /> },
+      { path: 'payables', element: <PayableManagement /> },
+      { path: 'workflow/policies', element: <PolicyManagement /> },
     ],
   },
   { path: '/login', element: <Login /> },

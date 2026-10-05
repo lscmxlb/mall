@@ -1,8 +1,43 @@
-"""审批策略与审批单序列化器（D19 / P2-4）。"""
+"""审批策略与审批单序列化器（D19 / P2-4、P2-5）。
+
+flows/ 系列为 P2-5 管理端配置面：审批流（含节点整体替换）由
+`workflow:policy:*` 权限键保护（审批策略配置单元的一部分）。
+"""
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from .models import ApprovalAssignment, ApprovalLog, ApprovalPolicy, ApprovalRecord
+from roles.models import Role
+
+from .models import (
+    ApprovalAssignment,
+    ApprovalFlow,
+    ApprovalLog,
+    ApprovalNode,
+    ApprovalPolicy,
+    ApprovalRecord,
+)
 from .services import CONDITION_KEYS
+
+
+def validate_condition_dict(value):
+    """条件 JSON 白名单校验（策略命中条件与条件节点共用）。"""
+    if value in (None, {}):
+        return value
+    if not isinstance(value, dict):
+        raise serializers.ValidationError('condition 必须是 JSON 对象')
+    unknown = set(value) - CONDITION_KEYS
+    if unknown:
+        supported = '、'.join(sorted(CONDITION_KEYS))
+        raise serializers.ValidationError(
+            f'不支持的条件键：{"、".join(sorted(unknown))}（支持：{supported}）'
+        )
+    for key, val in value.items():
+        if key == 'partner_id':
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise serializers.ValidationError('partner_id 必须是整数')
+        elif isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise serializers.ValidationError(f'{key} 必须是数字')
+    return value
 
 
 class ApprovalPolicySerializer(serializers.ModelSerializer):
@@ -18,23 +53,7 @@ class ApprovalPolicySerializer(serializers.ModelSerializer):
         ]
 
     def validate_condition(self, value):
-        if value in (None, {}):
-            return value
-        if not isinstance(value, dict):
-            raise serializers.ValidationError('condition 必须是 JSON 对象')
-        unknown = set(value) - CONDITION_KEYS
-        if unknown:
-            supported = '、'.join(sorted(CONDITION_KEYS))
-            raise serializers.ValidationError(
-                f'不支持的条件键：{"、".join(sorted(unknown))}（支持：{supported}）'
-            )
-        for key, val in value.items():
-            if key == 'partner_id':
-                if isinstance(val, bool) or not isinstance(val, int):
-                    raise serializers.ValidationError('partner_id 必须是整数')
-            elif isinstance(val, bool) or not isinstance(val, (int, float)):
-                raise serializers.ValidationError(f'{key} 必须是数字')
-        return value
+        return validate_condition_dict(value)
 
 
 class ApprovalLogSerializer(serializers.ModelSerializer):
@@ -97,3 +116,81 @@ class ApprovalRecordDetailSerializer(ApprovalRecordSerializer):
 
     class Meta(ApprovalRecordSerializer.Meta):
         fields = ApprovalRecordSerializer.Meta.fields + ['logs', 'assignments']
+
+
+class FlowNodeSerializer(serializers.ModelSerializer):
+    node_type_display = serializers.CharField(source='get_node_type_display', read_only=True)
+    user_name = serializers.SerializerMethodField()
+    role_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ApprovalNode
+        fields = [
+            'id', 'name', 'order', 'node_type', 'node_type_display',
+            'user_id', 'user_name', 'role_id', 'role_name',
+            'condition_rules', 'timeout_days', 'comments_required',
+        ]
+
+    def get_user_name(self, obj):
+        if not obj.user_id:
+            return ''
+        user = get_user_model().objects.filter(pk=obj.user_id).first()
+        return user.get_username() if user else ''
+
+    def get_role_name(self, obj):
+        if not obj.role_id:
+            return ''
+        role = Role.objects.filter(pk=obj.role_id).first()
+        return role.name if role else ''
+
+
+class FlowSerializer(serializers.ModelSerializer):
+    node_count = serializers.SerializerMethodField()
+    nodes = FlowNodeSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ApprovalFlow
+        fields = [
+            'id', 'name', 'description', 'is_active',
+            'node_count', 'nodes', 'created_at', 'updated_at',
+        ]
+
+    def get_node_count(self, obj):
+        return len(obj.nodes.all())
+
+
+class FlowNodeWriteSerializer(serializers.Serializer):
+    """节点入参（order 由节点在列表中的位置决定）。"""
+
+    name = serializers.CharField(max_length=100)
+    node_type = serializers.ChoiceField(choices=['user', 'role', 'auto', 'conditional'])
+    user_id = serializers.IntegerField(required=False, allow_null=True)
+    role_id = serializers.IntegerField(required=False, allow_null=True)
+    condition_rules = serializers.JSONField(required=False, allow_null=True)
+    timeout_days = serializers.IntegerField(required=False, min_value=0, default=7)
+    comments_required = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        node_type = attrs['node_type']
+        if node_type == 'user':
+            if not attrs.get('user_id'):
+                raise serializers.ValidationError('指定用户节点必须设置 user_id')
+            if not get_user_model().objects.filter(pk=attrs['user_id']).exists():
+                raise serializers.ValidationError('指定用户不存在')
+        if node_type == 'role':
+            if not attrs.get('role_id'):
+                raise serializers.ValidationError('角色节点必须设置 role_id')
+            if not Role.objects.filter(pk=attrs['role_id']).exists():
+                raise serializers.ValidationError('角色不存在')
+        if node_type == 'conditional':
+            attrs['condition_rules'] = validate_condition_dict(attrs.get('condition_rules'))
+        return attrs
+
+
+class FlowWriteSerializer(serializers.Serializer):
+    """审批流创建/编辑：nodes 提供时整体替换（order 按数组顺序重排）。"""
+
+    name = serializers.CharField(max_length=100)
+    description = serializers.CharField(required=False, allow_blank=True, default='')
+    is_active = serializers.BooleanField(required=False, default=True)
+    nodes = FlowNodeWriteSerializer(many=True, required=False)

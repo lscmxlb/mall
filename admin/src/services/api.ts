@@ -447,3 +447,53 @@ export const tagApi = {
   create: (data: any) => apiClient.post('/content/tags/create/', data),
   delete: (id: number) => apiClient.delete(`/content/tags/${id}/delete/`),
 };
+
+// --- Phase 2 采购（P2-5）---
+
+// 往来单位 API（D18：供应商/客户/既供又客）
+export const partnerApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/partners/', params),
+  detail: (id: number) => apiClient.get(`/partners/${id}/`),
+  create: (data: any) => apiClient.post('/partners/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/partners/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/partners/${id}/delete/`),
+};
+
+// 采购单 API（状态机 draft→confirmed→received/cancelled）
+export const purchaseApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/purchase/orders/', params),
+  detail: (id: number) => apiClient.get(`/purchase/orders/${id}/`),
+  create: (data: any) => apiClient.post('/purchase/orders/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/purchase/orders/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/purchase/orders/${id}/delete/`),
+  confirm: (id: number) => apiClient.put(`/purchase/orders/${id}/confirm/`),
+  receive: (id: number, data: { items: { item_id: number; quantity: number }[] }) =>
+    apiClient.post(`/purchase/orders/${id}/receive/`, data),
+  cancel: (id: number, reason?: string) => apiClient.put(`/purchase/orders/${id}/cancel/`, { reason }),
+  logs: (id: number) => apiClient.get(`/purchase/orders/${id}/logs/`),
+};
+
+// 应付与付款 API（D9）
+export const payableApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/payables/', params),
+  detail: (id: number) => apiClient.get(`/finance/payables/${id}/`),
+  pay: (id: number, data: any) => apiClient.post(`/finance/payables/${id}/pay/`, data),
+  payments: (id: number) => apiClient.get(`/finance/payables/${id}/payments/`),
+  paymentList: (params?: Record<string, any>) => apiClient.get('/finance/payments/', params),
+};
+
+// 审批 API（D19：策略 + 审批流 + 审批单）
+export const approvalApi = {
+  listPolicies: (params?: Record<string, any>) => apiClient.get('/workflow/approval-policies/', params),
+  createPolicy: (data: any) => apiClient.post('/workflow/approval-policies/create/', data),
+  updatePolicy: (id: number, data: any) => apiClient.put(`/workflow/approval-policies/${id}/update/`, data),
+  deletePolicy: (id: number) => apiClient.delete(`/workflow/approval-policies/${id}/delete/`),
+  listFlows: (params?: Record<string, any>) => apiClient.get('/workflow/flows/', params),
+  createFlow: (data: any) => apiClient.post('/workflow/flows/create/', data),
+  updateFlow: (id: number, data: any) => apiClient.put(`/workflow/flows/${id}/update/`, data),
+  deleteFlow: (id: number) => apiClient.delete(`/workflow/flows/${id}/delete/`),
+  listApprovals: (params?: Record<string, any>) => apiClient.get('/workflow/approvals/', params),
+  approvalDetail: (id: number) => apiClient.get(`/workflow/approvals/${id}/`),
+  approve: (id: number, comment?: string) => apiClient.post(`/workflow/approvals/${id}/approve/`, { comment }),
+  reject: (id: number, comment?: string) => apiClient.post(`/workflow/approvals/${id}/reject/`, { comment }),
+};
