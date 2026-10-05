@@ -29,6 +29,7 @@ urlpatterns = [
     path('payments/create/', views.payment_create, name='payment_create'),
     path('<int:order_id>/payments/', views.order_payments, name='order_payments'),
     path('<int:order_id>/pay/', views.order_pay, name='order_pay'),
+    path('<int:order_id>/pay/sync/', views.order_pay_sync, name='order_pay_sync'),
 
     # 退款
     path('refunds/', views.refund_list, name='refund_list'),

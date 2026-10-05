@@ -336,11 +336,32 @@ def order_pay(request, order_id):
 
     payment_method = request.data.get('payment_method', 'alipay')
 
-    # 微信支付：调用微信支付服务（回调后确认支付）
+    # 微信支付：优先走插件通道（服务商子商户），未开通插件回退旧通道（回调/查单后确认）
     if payment_method == 'wechat':
+        scene = (request.data.get('scene') or 'mp').lower()
+        from service_plugins.protocol import ServicePluginError
+        from .payment_gateway import create_wechat_payment
+        try:
+            plugin_result = create_wechat_payment(order, request, scene=scene)
+        except ServicePluginError as e:
+            return Response({'message': f'微信支付失败：{e}'}, status=400)
+        if plugin_result is not None:
+            return Response({
+                'message': '请完成支付',
+                'pay_method': 'jsapi' if plugin_result.get('scene', scene) != 'h5' else 'h5',
+                'pay_params': plugin_result.get('pay_params'),
+                'mweb_url': plugin_result.get('h5_url'),
+                'order_id': order.id,
+                'debug': plugin_result.get('debug', False),
+                'channel': 'plugin',
+            })
+
         from .wechat_pay import WechatPayService
         try:
-            pay_result = WechatPayService.jsapi_prepay(order)
+            if scene == 'h5':
+                pay_result = WechatPayService.h5_prepay(order)
+            else:
+                pay_result = WechatPayService.jsapi_prepay(order)
             return Response({
                 'message': '请完成支付',
                 'pay_method': pay_result.get('pay_method', 'jsapi'),
@@ -348,6 +369,7 @@ def order_pay(request, order_id):
                 'mweb_url': pay_result.get('mweb_url'),
                 'order_id': order.id,
                 'debug': pay_result.get('debug', False),
+                'channel': 'legacy',
             })
         except RuntimeError as e:
             return Response({'message': str(e)}, status=500)
@@ -359,6 +381,60 @@ def order_pay(request, order_id):
         return Response({'message': str(e)}, status=400)
 
     return Response({'message': '支付成功', 'status': order.status})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def order_pay_sync(request, order_id):
+    """支付结果同步：插件通道查单落账；未开通插件时调试环境确认式回退。
+
+    幂等：订单已落账/已取消直接返回当前状态；重复查单落账由 pay_order_if_pending 兜底。
+    """
+    try:
+        order = Order.objects.get(id=order_id, user=request.user)
+    except Order.DoesNotExist:
+        return Response({'message': '订单不存在'}, status=404)
+
+    if order.status != 'pending':
+        paid = order.status != 'cancelled'
+        return Response({
+            'message': '订单已支付' if paid else '订单已取消',
+            'paid': paid,
+            'status': order.status,
+        })
+
+    from service_plugins.protocol import ServicePluginError, debug_fallback_enabled
+    from .payment_gateway import sync_wechat_payment
+    try:
+        result = sync_wechat_payment(order, request)
+    except ServicePluginError as e:
+        return Response({'message': f'微信支付查询失败：{e}'}, status=400)
+
+    if result is None:
+        # 插件未开通：调试环境按旧确认式通道落账；生产拒绝
+        if debug_fallback_enabled():
+            try:
+                pay_order(
+                    order, payment_method='wechat',
+                    transaction_id=f'WX{order.order_number}', operator=request.user,
+                    remark='确认式支付（调试回退）',
+                )
+            except ValueError as e:
+                return Response({'message': str(e)}, status=400)
+            return Response({
+                'message': '支付成功', 'paid': True,
+                'status': order.status, 'debug': True,
+            })
+        return Response({'message': '该店铺未开通微信支付'}, status=400)
+
+    order.refresh_from_db()
+    return Response({
+        'message': '支付成功' if result['paid'] else '支付未完成',
+        'paid': result['paid'],
+        'status': order.status,
+        'trade_state': result['trade_state'],
+        'debug': result.get('debug', False),
+    })
 
 
 # ========== 退款 ==========
@@ -434,6 +510,14 @@ def refund_approve(request, pk):
     if refund.status != 'pending':
         return Response({'error': '退款已处理'}, status=400)
 
+    # 微信支付插件退款：失败则不批准（资金未退不推进业务状态）
+    from service_plugins.protocol import ServicePluginError
+    from .payment_gateway import refund_wechat_payment
+    try:
+        wechat_refund = refund_wechat_payment(refund.order, request, reason=f'退款#{refund.id}批准')
+    except ServicePluginError as e:
+        return Response({'error': f'微信退款失败：{e}'}, status=400)
+
     refund.status = 'approved'
     refund.handled_at = timezone.now()
     refund.handled_by = request.user
@@ -446,7 +530,11 @@ def refund_approve(request, pk):
         refund.order.status = 'refunded'
         refund.order.save(update_fields=['status'])
 
-    return Response({'message': '退款已批准', 'status': 'approved'})
+    return Response({
+        'message': '退款已批准',
+        'status': 'approved',
+        'wechat_refund': wechat_refund or None,
+    })
 
 
 @api_view(['PUT'])

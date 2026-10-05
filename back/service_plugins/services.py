@@ -129,6 +129,17 @@ def get_tenant_plugin(tenant, plugin):
     return TenantPlugin.objects.filter(tenant=tenant, plugin=plugin).first()
 
 
+def tenant_plugin_status(tenant, plugin_code):
+    """租户插件开通状态字符串；未申请或未识别租户返回 None。"""
+    if tenant is None:
+        return None
+    return (
+        TenantPlugin.objects.filter(tenant=tenant, plugin__code=plugin_code)
+        .values_list('status', flat=True)
+        .first()
+    )
+
+
 def apply_plugin(tenant, plugin, credential_mode=None, note=''):
     if not plugin.is_active:
         raise ServicePluginError('该插件已停用，暂不可申请')

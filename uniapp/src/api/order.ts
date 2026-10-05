@@ -87,6 +87,15 @@ export interface PayResult {
   mweb_url?: string;
   order_id?: number;
   debug?: boolean;
+  channel?: 'plugin' | 'legacy';
+}
+
+export interface SyncPayResult {
+  message: string;
+  paid: boolean;
+  status?: string;
+  trade_state?: string;
+  debug?: boolean;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -124,11 +133,18 @@ export const orderApi = {
   /** 确认收货（已发货 → 已完成） */
   complete: (id: number) => http.put(`/api/orders/${id}/complete/`),
 
-  /** 发起支付（微信支付初始化；DEBUG 环境返回模拟参数） */
-  pay: (orderId: number, paymentMethod: string) =>
-    http.post<PayResult>(`/api/orders/${orderId}/pay/`, { payment_method: paymentMethod }),
+  /** 发起支付（scene：mp=小程序 / h5=外部浏览器；DEBUG 环境返回模拟参数） */
+  pay: (orderId: number, paymentMethod: string, scene: 'mp' | 'h5' = 'mp') =>
+    http.post<PayResult>(`/api/orders/${orderId}/pay/`, {
+      payment_method: paymentMethod,
+      scene,
+    }),
 
-  /** 确认支付完成（pending → confirmed，库存销售出库） */
+  /** 支付结果同步（插件通道查单落账；未开通插件时调试环境确认式回退） */
+  syncPay: (orderId: number) =>
+    http.post<SyncPayResult>(`/api/orders/${orderId}/pay/sync/`),
+
+  /** 确认支付完成（旧确认式通道；插件通道请使用 syncPay） */
   confirmPay: (orderId: number) =>
     http.post<{ message: string; status?: string; payment_id?: number }>(
       `/api/orders/${orderId}/pay/confirm/`,
@@ -136,19 +152,29 @@ export const orderApi = {
 };
 
 /**
- * 一期确认式支付：微信支付初始化后确认支付完成。
- * DEBUG 环境 pay 返回模拟参数（debug=true）直接确认；
- * 真实微信支付（uni.requestPayment）待商户资质就绪后在小程序端启用。
+ * 确认式支付：发起支付 → （小程序/H5 调起微信支付）→ sync 查单落账。
+ * DEBUG 环境 pay 返回模拟参数（debug=true），sync 走插件 mock 或旧通道确认式回退，直接落账；
+ * 真实微信支付（uni.requestPayment / H5 跳转）在商户资质就绪后启用。
  */
 export async function payOrderConfirm(orderId: number): Promise<string> {
-  const result = await orderApi.pay(orderId, 'wechat');
+  let scene: 'mp' | 'h5' = 'mp';
+  // #ifdef H5
+  scene = 'h5';
+  // #endif
+  const result = await orderApi.pay(orderId, 'wechat', scene);
   // #ifdef MP-WEIXIN
   if (!result.debug && result.pay_params) {
     await requestWechatPayment(result.pay_params);
   }
   // #endif
-  const confirm = await orderApi.confirmPay(orderId);
-  return confirm.message || '支付成功';
+  // #ifdef H5
+  if (!result.debug && result.mweb_url) {
+    window.location.href = result.mweb_url;
+    return '已跳转微信完成支付';
+  }
+  // #endif
+  const sync = await orderApi.syncPay(orderId);
+  return sync.message || '支付成功';
 }
 
 // #ifdef MP-WEIXIN

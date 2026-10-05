@@ -219,6 +219,20 @@ def pay_order(order, *, payment_method=None, operator=None, transaction_id='', r
     return payment
 
 
+def pay_order_if_pending(order_id, *, payment_method=None, operator=None, transaction_id='', remark=''):
+    """幂等落账：仅 pending 时执行支付，已处理返回 None（防回调/查单并发双落账）。"""
+    with transaction.atomic():
+        order = Order.objects.select_for_update().filter(id=order_id).first()
+        if order is None:
+            raise ValueError(f'订单不存在：{order_id}')
+        if order.status != 'pending':
+            return None
+        return pay_order(
+            order, payment_method=payment_method, operator=operator,
+            transaction_id=transaction_id, remark=remark,
+        )
+
+
 def cancel_order(order, *, operator=None, reason=''):
     """取消订单（仅待支付）：释放锁定库存（sale_unlock）。"""
     if order.status != 'pending':

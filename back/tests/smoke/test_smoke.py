@@ -372,6 +372,7 @@ def test_plg_urls_resolve():
         '/console/api/tenants/demo/service-plugins/action/': 'console_tenant_service_plugin_action',
         '/console/api/tenants/demo/service-plugins/config/': 'console_tenant_service_plugin_config',
         '/api/service-plugins/callback/wechat_pay/': 'service_plugin_callback',
+        '/api/orders/1/pay/sync/': 'order_pay_sync',
     }
     for path, name in expected.items():
         assert resolve(path).url_name == name, path
@@ -397,8 +398,10 @@ def test_plg_domain_contracts():
     # 插件层为平台基础能力：路径不参与租户模块开关
     assert module_for_path('/api/service-plugins/callback/wechat_pay/') is None
 
-    # PLG-1 尚无适配器：未注册返回 None；DEBUG/TESTING 允许调试回退
-    assert get_adapter('wechat_pay') is None
+    # PLG-2 起 wechat_pay 适配器已注册；未注册编码仍返回 None；DEBUG/TESTING 允许调试回退
+    adapter = get_adapter('wechat_pay')
+    assert adapter is not None and adapter.code == 'wechat_pay'
+    assert get_adapter('aliyun_sms') is None
     assert debug_fallback_enabled() is True
     assert issubclass(ServicePluginError, Exception)
     for method in ('invoke', 'callback', 'reconcile'):
@@ -410,6 +413,54 @@ def test_plg_domain_contracts():
                services.mask_platform_config, services.config_ready, services.missing_config_keys,
                services.invoke_plugin, services.dispatch_callback):
         assert callable(fn)
+
+
+def test_plg2_wechat_pay_contracts():
+    from types import SimpleNamespace
+
+    from orders import payment_gateway
+    from orders.services import pay_order_if_pending
+    from service_plugins import wechatpay
+    from service_plugins.adapters import wechat_pay as adapter_module
+    from service_plugins.protocol import ServicePluginError, get_adapter
+
+    adapter = get_adapter('wechat_pay')
+    assert adapter is not None and adapter.code == 'wechat_pay'
+
+    for fn in (payment_gateway.plugin_enabled, payment_gateway.create_wechat_payment,
+               payment_gateway.sync_wechat_payment, payment_gateway.refund_wechat_payment,
+               pay_order_if_pending):
+        assert callable(fn)
+    for fn in (wechatpay.get_partner_core, wechatpay.partner_jsapi_prepay, wechatpay.partner_h5_prepay,
+               wechatpay.jsapi_pay_params, wechatpay.partner_query_order, wechatpay.partner_refund,
+               wechatpay.verify_callback):
+        assert callable(fn)
+
+    # 调试 mock：确定性前缀，不发真实网络请求
+    tp = SimpleNamespace(tenant=SimpleNamespace(wx_appid=''))
+    created = adapter.invoke(tp, 'create_payment',
+                             {'out_trade_no': 'PLG2NO1', 'amount_fen': 3000, 'scene': 'mp'}, {})
+    assert created['debug'] is True
+    assert created['pay_params']['package'] == 'prepay_id=mock_prepay_PLG2NO1'
+    h5 = adapter.invoke(tp, 'create_payment',
+                        {'out_trade_no': 'PLG2NO1', 'amount_fen': 3000, 'scene': 'h5'}, {})
+    assert h5['h5_url'] == 'https://mock.wxpay.local/h5/PLG2NO1'
+    queried = adapter.invoke(tp, 'query_order', {'out_trade_no': 'PLG2NO1', 'amount_fen': 3000}, {})
+    assert queried['trade_state'] == 'SUCCESS'
+    assert queried['transaction_id'] == 'mock_wxtxn_PLG2NO1'
+    assert queried['amount']['total'] == 3000
+    refunded = adapter.invoke(tp, 'refund', {'out_trade_no': 'PLG2NO1', 'out_refund_no': 'RFPLG2NO1'}, {})
+    assert refunded['refund_id'] == 'mock_refund_RFPLG2NO1'
+    try:
+        adapter.invoke(tp, 'unknown_action', {}, {})
+    except ServicePluginError:
+        pass
+    else:
+        raise AssertionError('未知动作应抛 ServicePluginError')
+
+    assert adapter_module.MOCK_PREPAY_PREFIX == 'mock_prepay_'
+    assert adapter_module.MOCK_TXN_PREFIX == 'mock_wxtxn_'
+    assert adapter_module.MOCK_REFUND_PREFIX == 'mock_refund_'
 
 
 def test_plg_router_control_plane():
