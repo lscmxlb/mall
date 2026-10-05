@@ -96,6 +96,7 @@ urlpatterns = [
     path('api/finance/', include('finance.urls')),
     # Phase 2 URLs
     path('api/partners/', include('partners.urls')),
+    path('api/purchase/', include('purchase.urls')),
     # Platform console (control plane)
     path('console/api/', include('console.urls')),
 ]

@@ -83,6 +83,7 @@ INSTALLED_APPS = [
     'core',
     # Phase 2 apps
     'partners',
+    'purchase',
 ]
 
 MIDDLEWARE = [
