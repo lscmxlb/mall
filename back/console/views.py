@@ -46,6 +46,8 @@ def _tenant_brief(tenant):
         'status_label': tenant.get_status_display(),
         'db_name': tenant.db_name,
         'domains': [d.domain for d in tenant.domains.all()],
+        'wx_appid': tenant.wx_appid,
+        'has_wx_secret': bool(tenant.wx_secret_encrypted),
         'created_at': _fmt_dt(tenant.created_at),
     }
 
@@ -187,6 +189,27 @@ def tenant_set_status(request, code):
     if tenant is None:
         return Response({'detail': '租户不存在'}, status=404)
     tenant_services.set_tenant_status(tenant, target)
+    return Response(_tenant_brief(tenant))
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@require_permission('platform:tenant:update')
+def tenant_set_wechat(request, code):
+    """配置租户微信小程序凭证：wx_appid 直接覆盖；wx_secret 为空表示保持不变，clear_secret=true 清空。"""
+    tenant = Tenant.objects.filter(code=code).first()
+    if tenant is None:
+        return Response({'detail': '租户不存在'}, status=404)
+    if 'wx_appid' in request.data:
+        tenant.wx_appid = str(request.data.get('wx_appid') or '').strip()
+    if str(request.data.get('clear_secret', '')).lower() in ('1', 'true', 'yes'):
+        tenant.wx_secret = ''
+    else:
+        secret = str(request.data.get('wx_secret') or '')
+        if secret:
+            tenant.wx_secret = secret
+    tenant.save(update_fields=['wx_appid', 'wx_secret_encrypted', 'updated_at'])
+    tenant_services.invalidate_tenant_cache(tenant)
     return Response(_tenant_brief(tenant))
 
 

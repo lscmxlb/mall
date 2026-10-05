@@ -37,6 +37,8 @@ export interface TenantBrief {
   status_label: string;
   db_name: string;
   domains: string[];
+  wx_appid?: string;
+  has_wx_secret?: boolean;
   created_at: string;
   module_overrides?: number;
 }
@@ -205,6 +207,11 @@ export const consoleApi = {
 
   setTenantStatus: (code: string, status: string) =>
     request<TenantBrief>(`/tenants/${code}/status/`, { method: 'POST', body: { status } }),
+
+  tenantSetWechat: (
+    code: string,
+    payload: { wx_appid?: string; wx_secret?: string; clear_secret?: boolean },
+  ) => request<TenantBrief>(`/tenants/${code}/wechat/`, { method: 'POST', body: payload }),
 
   tenantModules: (code: string) =>
     request<{ tenant: { code: string; name: string }; results: TenantModuleInfo[] }>(

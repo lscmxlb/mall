@@ -11,6 +11,7 @@ urlpatterns = [
     path('tenants/', views.tenant_list, name='console_tenant_list'),
     path('tenants/create/', views.tenant_create, name='console_tenant_create'),
     path('tenants/<str:code>/status/', views.tenant_set_status, name='console_tenant_status'),
+    path('tenants/<str:code>/wechat/', views.tenant_set_wechat, name='console_tenant_wechat'),
     path('tenants/<str:code>/modules/', views.tenant_modules_list, name='console_tenant_modules'),
     path('tenants/<str:code>/modules/toggle/', views.tenant_module_toggle, name='console_tenant_module_toggle'),
     path('modules/', views.module_list, name='console_module_list'),

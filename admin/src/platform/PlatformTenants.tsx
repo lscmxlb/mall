@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
   Button,
   Card,
+  Checkbox,
   Dropdown,
   Form,
   Input,
@@ -60,6 +62,10 @@ const PlatformTenants: React.FC = () => {
   const [modulesFor, setModulesFor] = useState<TenantBrief | null>(null);
   const [moduleRows, setModuleRows] = useState<TenantModuleInfo[]>([]);
   const [modulesLoading, setModulesLoading] = useState(false);
+
+  const [wechatFor, setWechatFor] = useState<TenantBrief | null>(null);
+  const [wechatSaving, setWechatSaving] = useState(false);
+  const [wechatForm] = Form.useForm();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -139,6 +145,30 @@ const PlatformTenants: React.FC = () => {
     }
   };
 
+  const openWechat = (tenant: TenantBrief) => {
+    setWechatFor(tenant);
+  };
+
+  const handleSaveWechat = async () => {
+    if (!wechatFor) return;
+    const values = await wechatForm.validateFields();
+    setWechatSaving(true);
+    try {
+      await consoleApi.tenantSetWechat(wechatFor.code, {
+        wx_appid: values.wx_appid || '',
+        wx_secret: values.wx_secret || '',
+        clear_secret: !!values.clear_secret,
+      });
+      message.success('小程序配置已保存');
+      setWechatFor(null);
+      load();
+    } catch (err: any) {
+      message.error(err.message);
+    } finally {
+      setWechatSaving(false);
+    }
+  };
+
   const columns: ColumnsType<TenantBrief> = [
     { title: '编码', dataIndex: 'code', width: 110 },
     { title: '名称', dataIndex: 'name', width: 160 },
@@ -167,20 +197,36 @@ const PlatformTenants: React.FC = () => {
     },
     { title: '创建时间', dataIndex: 'created_at', width: 165 },
     {
+      title: '小程序',
+      key: 'wechat',
+      width: 110,
+      render: (_, record) =>
+        record.has_wx_secret ? (
+          <Tag color="green">已配置</Tag>
+        ) : (
+          <Tag>未配置</Tag>
+        ),
+    },
+    {
       title: '操作',
       key: 'actions',
-      width: 90,
+      width: 180,
       render: (_, record) => (
-        <Dropdown
-          menu={{
-            items: statusActions(record),
-            onClick: ({ key }) => handleStatus(record.code, key),
-          }}
-        >
-          <Button type="link" size="small">
-            状态管理
+        <Space size={0}>
+          <Dropdown
+            menu={{
+              items: statusActions(record),
+              onClick: ({ key }) => handleStatus(record.code, key),
+            }}
+          >
+            <Button type="link" size="small">
+              状态管理
+            </Button>
+          </Dropdown>
+          <Button type="link" size="small" onClick={() => openWechat(record)}>
+            小程序配置
           </Button>
-        </Dropdown>
+        </Space>
       ),
     },
   ];
@@ -301,6 +347,58 @@ const PlatformTenants: React.FC = () => {
             },
           ]}
         />
+      </Modal>
+
+      <Modal
+        title={wechatFor ? `小程序配置 · ${wechatFor.name}（${wechatFor.code}）` : '小程序配置'}
+        open={!!wechatFor}
+        onCancel={() => setWechatFor(null)}
+        onOk={handleSaveWechat}
+        okText="保存"
+        confirmLoading={wechatSaving}
+        destroyOnClose
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="凭证加密存储于控制平面；单独发布该租户小程序时构建注入 AppID。"
+          description="本地开发（DEBUG）未配置时走模拟登录；生产环境未配置将拒绝微信登录。"
+        />
+        <Form
+          form={wechatForm}
+          layout="vertical"
+          preserve={false}
+          initialValues={{
+            wx_appid: wechatFor?.wx_appid || '',
+            wx_secret: '',
+            clear_secret: false,
+          }}
+        >
+          <Form.Item
+            name="wx_appid"
+            label="小程序 AppID"
+            extra="留空表示不启用微信登录（该租户小程序不可用）"
+          >
+            <Input placeholder="wx 开头的微信小程序 AppID" allowClear />
+          </Form.Item>
+          <Form.Item
+            name="wx_secret"
+            label={
+              wechatFor?.has_wx_secret ? '小程序 Secret（当前已配置）' : '小程序 Secret'
+            }
+            extra="Secret 只写不读；留空表示保持不变"
+          >
+            <Input.Password placeholder="留空保持不变" autoComplete="new-password" />
+          </Form.Item>
+          <Form.Item
+            name="clear_secret"
+            valuePropName="checked"
+            extra="勾选后保存将清空已存 Secret（调试用）"
+          >
+            <Checkbox disabled={!wechatFor?.has_wx_secret}>清空已保存的 Secret</Checkbox>
+          </Form.Item>
+        </Form>
       </Modal>
     </Card>
   );

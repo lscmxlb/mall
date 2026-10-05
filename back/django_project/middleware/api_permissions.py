@@ -199,6 +199,7 @@ class GlobalAPIPermissionMiddleware:
             '/api/auth/status/',
             '/api/auth/sms/send/',
             '/api/auth/sms/login/',
+            '/api/auth/wechat/login/',  # 微信小程序一键登录（code2session）
             '/api/auth/logout/',
             '/api/users/create/',
             '/api/search/',  # Product filter (public search)

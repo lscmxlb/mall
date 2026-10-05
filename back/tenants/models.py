@@ -14,6 +14,8 @@ class Tenant(models.Model):
     name = models.CharField(max_length=128, verbose_name='租户名称')
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PROVISIONING, verbose_name='状态')
     db_name = models.CharField(max_length=128, unique=True, verbose_name='租户库名')
+    wx_appid = models.CharField(max_length=64, blank=True, default='', verbose_name='微信小程序 AppID')
+    wx_secret_encrypted = models.TextField(blank=True, default='', verbose_name='微信小程序 Secret（加密）')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
 
@@ -24,6 +26,20 @@ class Tenant(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.code})'
+
+    @property
+    def wx_secret(self):
+        from .security import decrypt_secret
+        return decrypt_secret(self.wx_secret_encrypted)
+
+    @wx_secret.setter
+    def wx_secret(self, raw):
+        from .security import encrypt_secret
+        self.wx_secret_encrypted = encrypt_secret(raw or '')
+
+    @property
+    def wechat_configured(self):
+        return bool(self.wx_appid and self.wx_secret_encrypted)
 
 
 class DomainBinding(models.Model):

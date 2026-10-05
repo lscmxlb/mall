@@ -1,8 +1,8 @@
 # 开发进度（progress.md）
 
 > 多人协作文档：所有开发内容与进度记录于此，每完成一个工作项请补充日期、内容、commit 哈希。
-> 产品与架构决策以 `back/docs/SAAS_ARCHITECTURE_BASELINE.md`（当前 v7，决策 D1–D23 + D14 权限定稿）为准，本文档不重复决策内容，只引用编号。
-> 目录规范：`back/`=后端、`front/`=H5 商城前端、`admin/`=管理后台；文档一律放 `back/docs/`，测试文档与测试案例放 `back/docs/test/`。
+> 产品与架构决策以 `back/docs/SAAS_ARCHITECTURE_BASELINE.md`（当前 v8，决策 D1–D23 + D14 权限定稿）为准，本文档不重复决策内容，只引用编号。
+> 目录规范：`back/`=后端、`front/`=H5 商城前端、`admin/`=管理后台、`uniapp/`=微信小程序（uni-app）；文档一律放 `back/docs/`，测试文档与测试案例放 `back/docs/test/`。
 
 ---
 
@@ -15,7 +15,8 @@ mall/
 │   │   └── test/  测试文档与测试案例
 │   └── tests/     集成测试代码
 ├── front/   H5 商城前端（独立 Vite 工程，dev 端口 3301，路由前缀 /h5）
-└── admin/   管理后台（独立 Vite 工程，dev 端口 3300）
+├── admin/   管理后台（独立 Vite 工程，dev 端口 3300）
+└── uniapp/  微信小程序（uni-app Vue3+Vite+TS 独立工程，H5 dev 端口 3302）
 ```
 
 本地运行（macOS 已验证）：
@@ -24,6 +25,8 @@ mall/
 cd back && .venv/bin/python manage.py migrate && .venv/bin/python manage.py migrate --database=control && .venv/bin/python manage.py runserver 8020
 cd admin && npm install && npm run dev   # http://127.0.0.1:3300
 cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
+cd uniapp && npm install && npm run dev:h5        # http://127.0.0.1:3302（浏览器调 H5 端）
+cd uniapp && WX_APPID=wx... VITE_API_BASE_URL=https://<租户域名> npm run build:mp-weixin:tenant  # 租户小程序构建（appid 注入后还原 manifest）
 ```
 
 - 双库：`db.sqlite3`=租户平面（租户 #1）、`db_control.sqlite3`=控制平面；两条 migrate 都要执行（Django 会在各库记录全量迁移历史，实际建表由 `ControlPlaneRouter` 按平面分流）
@@ -31,7 +34,7 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 - 本地超级管理员：admin（本地约定密码，不入库）
 - 平台超管：platform_admin（本地约定密码；`manage.py create_platform_admin` 重建；控制台入口 http://127.0.0.1:3300/platform/login）
 - 本地测试租户：demo（`db_tenant_demo.sqlite3`/demo.localhost）、acme（`db_tenant_acme.sqlite3`/acme.localhost）、globex（`db_tenant_globex.sqlite3`/globex.localhost，开通向导生成）
-- 回归脚本：`back/docs/test/phase0_e2e.sh`（12 组 49 断言，可重复执行；密码经环境变量传入：`PLATFORM_PWD`/`T1_PWD`/`DEMO_PWD`/`ACME_PWD`/`GLOBEX_PWD`，先起后端 8020 后 `bash back/docs/test/phase0_e2e.sh`）；`back/docs/test/phase1_e2e.sh`（10 组 87 断言，租户 #1 商城主链路 + 库存四段语义，测试数据 `P1E2E-` 前缀双清理、双跑幂等；仅需 `T1_PWD`）；`back/docs/test/phase2_e2e.sh`（45 组 294 断言，Phase 2 全链路 P2-1~P2-5 合并：往来单位 → 采购单核心 → 应付与付款 → 审批策略 → 采购前端与菜单种子，测试数据 `P2E2E-` 前缀分组边界清理、双跑幂等；仅需 `T1_PWD`）
+- 回归脚本：`back/docs/test/phase0_e2e.sh`（12 组 49 断言，可重复执行；密码经环境变量传入：`PLATFORM_PWD`/`T1_PWD`/`DEMO_PWD`/`ACME_PWD`/`GLOBEX_PWD`，先起后端 8020 后 `bash back/docs/test/phase0_e2e.sh`）；`back/docs/test/phase1_e2e.sh`（10 组 87 断言，租户 #1 商城主链路 + 库存四段语义，测试数据 `P1E2E-` 前缀双清理、双跑幂等；仅需 `T1_PWD`）；`back/docs/test/phase2_e2e.sh`（45 组 294 断言，Phase 2 全链路 P2-1~P2-5 合并：往来单位 → 采购单核心 → 应付与付款 → 审批策略 → 采购前端与菜单种子，测试数据 `P2E2E-` 前缀分组边界清理、双跑幂等；仅需 `T1_PWD`）；`back/docs/test/m1_wechat_e2e.sh`（6 组 41 断言，小程序 M1 Token 链路与微信双通道登录：账密 Token/控制台凭证配置与密文断言/mock 首复登/已配置 502/清空恢复，测试数据 `wx_dev_m1e2e` 前缀清理、双跑幂等；需 `T1_PWD` + `PLATFORM_PWD`）
 - Redis 可选：不启动仅缓存降级，不影响运行
 - 前端 /api 请求代理到 127.0.0.1:8020（admin 另代理 /console 控制平面 API）
 - 一键启动：`bash scripts/dev.sh`（自动补齐 back/.venv 与前端 node_modules → 双库迁移 → 拉起后端 8020/管理后台 3300/H5 3301，Ctrl+C 统一停止；`BACK_PORT` 可覆写后端端口）
@@ -91,12 +94,14 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 
 - **Phase 2 · 采购前端（任务 5/6）**：采购域全栈管理界面落地。**后端配套**：`workflow` 新增审批流管理端点——`GET /api/workflow/flows/`（列表含 node_count 与 nodes 回显）、`POST flows/create/`（201）、`PUT flows/<pk>/update/`（200，nodes 提供即整体替换、存在待审批时 400）、`DELETE flows/<pk>/delete/`（204，被策略引用或存在审批记录返回 400）；`serializers_approval.py` 写序列化器（节点类型 user/role/auto/conditional、条件键白名单与 `validate_condition_dict` 共用、user_id/role_id 存在性校验）；`finance` 9 处 `IsAdminUser` 统一替换为方法感知装饰器 `require_accounting`（读 GET/HEAD/OPTIONS→`finance:accounting:view`，写→`finance:accounting:manage`）；`roles.0005_p2_menu_seed` P2 菜单种子——26 个顶层重排 10 步长（采购管理 sort=10、财务管理 120、工作流 220、系统设置 900），新增采购管理目录（供应商 4310 / 采购订单 4320 含按钮动作）、财务管理应付账款 2940、工作流目录下审批中心 3910 / 审批策略 3920，会计初始化菜单 30 挂靠财务管理（暂 hidden），tenant_admin 角色 FULL_CRUD_IDS/SPECIAL_ACTIONS 动作重建，四租户库应用。**admin 前端**：`services/api.ts` 新增 partnerApi/purchaseApi/payableApi/approvalApi 四组；新增 5 页面——PartnerManagement（供应商列表/新建编辑 Modal/停用/删除）、PurchaseOrderManagement（列表筛选 + 建单（SkuSelect 搜索选 SKU 回填单价、明细行编辑）+ 确认/收货/取消 + 详情日志抽屉）、PayableManagement（应付列表/详情抽屉/付款登记 Modal/付款流水）、ApprovalCenter 重写（待办/已办/全部筛选 + 通过/驳回操作）、PolicyManagement（策略 + 审批流双 Tab、节点动态表单 user/role/auto/conditional）；`router/index.tsx` 挂载 `/partners`、`/purchase/orders`、`/payables`、`/workflow/policies` 四路由。**验证**：admin `vite build` 通过（3695 模块）；HTTP E2E `/tmp/p2_5_e2e.sh` 10 组 83 断言全绿（菜单种子 20 权限键与顶层结构断言、审批流 CRUD 与非法条件/缺 user_id 400、用户选项、小额免审 confirm 200 直通→收货→应付→付款→付清链路、大额审批 confirm 202→待办 approve→confirmed→收货→部分付/付清链路、删除守卫 400×3、匿名 401、双端清理）；P2-2/P2-3/P2-4 回归 66/42/82 断言全绿；浏览器冒烟 5 页面全通过（登录/菜单结构/供应商 CRUD/采购单全流程含 SkuSelect 搜索与详情抽屉/应付页/审批策略双节点表单/审批中心），冒烟数据清理完毕。`05e4377`
 
-- **Phase 2 · 回归与收口（任务 6/6）**：测试基建扩展 + Phase 2 全量回归。**冒烟扩展**：pytest 冒烟 11 → 13 项——新增 Phase 2 十条路由解析（partners/purchase/finance 应付/workflow 策略·审批·审批流）与领域契约断言（采购单五态枚举、应付三态、往来单位三类、策略单据类型 purchase_order、模块路径映射 `/api/partners/` 与 `/api/purchase/`→purchase、`/api/finance/payables/`→finance）。**phase2 E2E 脚本**：新增 `back/docs/test/phase2_e2e.sh`——P2-1~P2-5 五个阶段脚本合并为 45 组 294 断言（登录/CSRF 仅计一次；往来单位 → 采购单核心 → 应付与付款 → 审批策略 → 采购前端与菜单种子全链），测试数据 `P2E2E-` 前缀在脚本开始与分组边界共 5 次清理（审批记录先终止避免 PROTECT），双跑幂等全绿，密码仅经 `T1_PWD` 环境变量。**CI**：回归标签集 22 → 24（补 partners/purchase）。**回归结果**：`migrate_all_tenants` 四租户迁移全绿（含 Phase 2 全部迁移）；`manage.py check` 0 issues、`makemigrations --check` 干净；24 标签 144 项测试全绿；admin/front 双 `vite build` 通过；§1 回归脚本清单补 phase2。本任务提交哈希待下个任务回填。
+- **Phase 2 · 回归与收口（任务 6/6）**：测试基建扩展 + Phase 2 全量回归。**冒烟扩展**：pytest 冒烟 11 → 13 项——新增 Phase 2 十条路由解析（partners/purchase/finance 应付/workflow 策略·审批·审批流）与领域契约断言（采购单五态枚举、应付三态、往来单位三类、策略单据类型 purchase_order、模块路径映射 `/api/partners/` 与 `/api/purchase/`→purchase、`/api/finance/payables/`→finance）。**phase2 E2E 脚本**：新增 `back/docs/test/phase2_e2e.sh`——P2-1~P2-5 五个阶段脚本合并为 45 组 294 断言（登录/CSRF 仅计一次；往来单位 → 采购单核心 → 应付与付款 → 审批策略 → 采购前端与菜单种子全链），测试数据 `P2E2E-` 前缀在脚本开始与分组边界共 5 次清理（审批记录先终止避免 PROTECT），双跑幂等全绿，密码仅经 `T1_PWD` 环境变量。**CI**：回归标签集 22 → 24（补 partners/purchase）。**回归结果**：`migrate_all_tenants` 四租户迁移全绿（含 Phase 2 全部迁移）；`manage.py check` 0 issues、`makemigrations --check` 干净；24 标签 144 项测试全绿；admin/front 双 `vite build` 通过；§1 回归脚本清单补 phase2。`0d6838e`
+
+- **小程序 M1 · 工程骨架与双通道登录（D23 一期，任务 1/4）**：小程序阶段开工。**后端（双通道登录）**：① 控制平面 `Tenant` 扩展 `wx_appid` + `wx_secret_encrypted`（Fernet 加密，密钥派生自 `DJANGO_SECRET_KEY`，`tenants/security.py` + `wx_secret`/`wechat_configured` 属性；`tenants.0003` 迁移）；② 租户平面新增 `authentication` app——`WechatBinding`（user FK / openid unique / unionid / session_key / last_login_at；`authentication.0001` 建在四租户库）；③ `authentication/wechat.py`：`tenant_wechat_config` + `code2session`（未配置凭证且 DEBUG/TESTING → 确定性 mock `dev_{code}`；未配置生产 → 拒绝防伪造通道；已配置 → 真实 jscode2session 调用 5s 超时，错误统一 `WechatError`）；④ `POST /api/auth/wechat/login/`（csrf_exempt 公开端点：code 换 openid → 事务内查/建 binding+用户 `wx_{openid[:20]}`，返回 Token 与 is_new_user；权限中间件公开白名单同步添加）；⑤ `api_login` 响应增发 `token`（DRF Token，非破坏）、`api_user` 转 DRF 视图兼容 Token/Session——小程序全链走 `Authorization: Token`。**控制台（admin）**：`console` 新增 `POST /console/api/tenants/<code>/wechat/`（appid 覆盖 / secret 只写不读 / clear_secret 清空，保存即失效租户路由缓存）；PlatformTenants 新增「小程序」状态列与「小程序配置」Modal（appid/secret/清空 Checkbox，initialValues 随租户回显）。**小程序工程（uniapp/）**：uni-app Vue3+Vite+TS 独立工程（依赖线 3.0.0-5020420260813003，dev H5 端口 3302）；请求层（`api/client.ts`：Token 存取、401 统一登出跳转、uni.request Promise 封装）+ auth store（启动静默校验）+ `api/auth.ts`；5 页面壳：首页（登录态欢迎卡 + 三宫格）、分类/购物车占位、我的（登录态展示/退出）、登录页（微信一键登录按钮仅 `#ifdef MP-WEIXIN`，H5 端账密表单；成功后 navigateBack/switchTab 兜底）；tabBar 4 项（首页/分类/购物车/我的，纯文本）；租户构建注入脚本 `scripts/build-mp-weixin.mjs`（`WX_APPID` 注入 manifest→构建→还原，`build:mp-weixin:tenant`）；.env.development/production 的 `VITE_API_BASE_URL`。**验证**：`migrate_all_tenants` 四租户 + 控制库全绿（平面隔离核验：控制库有 wx 字段无 wechatbinding 表、租户库有 binding 表）；`manage.py check` 0 issues；pytest 冒烟 13→18（M1 路由解析/模型字段/加密往返/绑定契约/凭证契约）；**M1 E2E 脚本 `back/docs/test/m1_wechat_e2e.sh`（6 组 41 断言，双跑幂等全绿）**：账密 Token → 控制台凭证配置（密文入库断言 encrypted_at_rest+roundtrip）→ mock 首/复登同 token → 已配置真实调用 502 → 清空恢复；**构建验证**：`build:mp-weixin` 产物生成 + 租户注入脚本实测（appid 进产物、manifest 还原）、`build:h5` 通过、`type-check` 零错误；**浏览器冒烟**：uni H5（3302）账密登录→Token 落库→自动跳「我的」→登录态渲染→退出登录清态；admin 控制台「小程序配置」全流程（配置→已配置标记→回显→清空恢复，测试后已复位）。本任务提交哈希待下个任务回填。
 
 ## 3. 当前状态（2026-10-05）
 
 - 代码库：结构整理完毕，本地可运行，远程 main 同步；控制平面骨架（`tenants` + `control` 库 + DB 路由）、域名路由中间件（Host→租户解析、按请求切换租户库连接）、租户生命周期（开通/迁移编排/停服归档）、模块注册表运行时开关（路径映射 403 拦截、即时生效）、会计初始化骨架（建账向导/期初余额/税率表）、权限体系（RBAC 六表、三段式权限键、四档数据范围、版本化缓存即时生效）、菜单后端驱动（完整业务树 26 顶层下发、模块开关∩角色权限、按钮级权限组件）、平台超管后台（`/console/api/` 控制平面 API + admin `/platform/*` 控制台：租户开通/状态机/模块覆盖/域名/订阅，双平面 Token 与会话彻底隔离）、租户 #1 全链路回归（12 组 49 断言 E2E 脚本 `back/docs/test/phase0_e2e.sh`，双跑幂等全绿）、工程化（GitHub Actions CI、pytest 冒烟、.env 模板、`scripts/dev.sh` 一键启动）已落地。
-- 架构：基线 v7 生效（D1–D23 + D14 权限定稿）；Phase 2 已完成（6/6：往来单位主数据、采购单核心、应付与付款、审批策略、采购前端（admin）、回归与收口完成，见 §2）；商城小程序（uni-app，D23）已拍板排在 Phase 2 之后；无未拍板阻塞项；Phase 0 已完成（10/10）；Phase 1 已完成（6/6）——统一编号服务（core.NumberRule）、物料主数据 + SKU 粒度（Product.material_type、价格/成本挂 Sku、默认 SKU 机制、商城/订单 SKU 口径计价与扣减）、库存流水账（StockMovement 单一写入口、WarehouseGoods 数量/锁定转缓存禁直改、GoodsInventoryLog 退役）、订单核心重建（Channel 注册表、Order.channel + MallOrder 收货快照、OrderItem 挂 SKU、状态机服务层、库存四段语义 锁定→出库→释放→回库）、商城主链路切换（H5 加购/结算/订单切 sku_id 与 receiver 契约、admin 商品/订单/仓库/流水页新模型适配，配套修复商品状态可见性/编辑免价/删除保护/slug 唯一化四处后端缺陷）、回归与工程收口（测试环境租户路由豁免根治 DatabaseOperationForbidden、pytest 冒烟 11 项、phase1 E2E 脚本 87 断言双跑幂等、22 标签 144 项测试与双前端 build 全绿、CI 增加标签回归）已落地。
+- 架构：基线 v8 生效（D1–D23 + D14 权限定稿；D23 一期细化已拍板：支付主链路先行、凭证存控制平面 Tenant 表加密、页面范围对齐 H5 主链路）；Phase 2 已完成（6/6：往来单位主数据、采购单核心、应付与付款、审批策略、采购前端（admin）、回归与收口完成，见 §2）；商城小程序（uni-app，D23）进行中——M1 工程骨架与双通道登录已完成（微信 mock/真实双通道 + Token 链路 + 控制台凭证配置 + uniapp 工程与构建注入 + E2E 41 断言），M2–M4 待推进；无未拍板阻塞项；Phase 0 已完成（10/10）；Phase 1 已完成（6/6）——统一编号服务（core.NumberRule）、物料主数据 + SKU 粒度（Product.material_type、价格/成本挂 Sku、默认 SKU 机制、商城/订单 SKU 口径计价与扣减）、库存流水账（StockMovement 单一写入口、WarehouseGoods 数量/锁定转缓存禁直改、GoodsInventoryLog 退役）、订单核心重建（Channel 注册表、Order.channel + MallOrder 收货快照、OrderItem 挂 SKU、状态机服务层、库存四段语义 锁定→出库→释放→回库）、商城主链路切换（H5 加购/结算/订单切 sku_id 与 receiver 契约、admin 商品/订单/仓库/流水页新模型适配，配套修复商品状态可见性/编辑免价/删除保护/slug 唯一化四处后端缺陷）、回归与工程收口（测试环境租户路由豁免根治 DatabaseOperationForbidden、pytest 冒烟 11 项、phase1 E2E 脚本 87 断言双跑幂等、22 标签 144 项测试与双前端 build 全绿、CI 增加标签回归）已落地。
 - 已知遗留：
   - workflow 遗留审批测试 76 项中 32 项为陈旧断言（旧 401/403 语义与 HTML 响应），未纳入 CI 回归范围，待专项清理；
   - `manage.py test` 裸跑（不带标签）会遍历仓库根目录历史独立脚本，存在导入副作用（建议一律用显式标签集，CI 已按此约定）；
@@ -114,7 +119,7 @@ cd front && npm install && npm run dev   # http://127.0.0.1:3301/h5
 | 0 | 控制平面 + 域名路由 + 迁移编排器 + 模块开关 + 会计初始化骨架 + 权限/菜单/平台后台；现有库转为租户 #1（细化见下方清单） | ✅ 完成（10/10） |
 | 1 | SKU 粒度落地（物料主数据 material_type）+ 库存流水账 StockMovement + 订单 channel 化 | ✅ 完成（6/6，清单见下方） |
 | 2 | 采购模块：供应商往来单位、采购单、应付；税率商品级覆盖粒度在此定 | ✅ 完成（6/6，清单见下方） |
-| 小程序 | 商城小程序（uni-app，D23）：`uniapp/` 独立工程、微信小程序主链路、双通道登录、每租户独立小程序 | 未开始（Phase 2 已完成，下一步开工） |
+| 小程序 | 商城小程序（uni-app，D23）：`uniapp/` 独立工程、微信小程序主链路、双通道登录、每租户独立小程序 | 🔄 进行中（M1 完成，清单见下方） |
 | 3 | 生产模块：BOM、生产单、成本归集（计价方法读租户会计配置） | 未开始 |
 | 4 | 渠道扩展：租户内入驻模式（D8）、自媒体渠道、多渠道库存分配 | 未开始 |
 | 并行 | 外部服务插件层：阿里云短信/OSS、微信支付（服务商子商户）、银盛支付、大鸿签电子签 | 未开始 |
@@ -149,6 +154,13 @@ Phase 2 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录�
 4. 审批策略（D19）：ApprovalPolicy 配置表 + 采购单接入 workflow（出厂默认免审） —— ✅ 已完成（§2；服务层 44 断言 + HTTP E2E 82 断言双跑全绿，P2-2/P2-3 回归 66/42 全绿）
 5. 采购前端（admin）：供应商/采购单/应付页面 + 菜单种子 —— ✅ 已完成（§2；后端 workflow flows 端点 + finance 权限键统一 + roles.0005 P2 菜单种子（四租户库应用）；admin 4 组 API + 5 页面 + 4 路由；vite build 通过；E2E 83 断言 + P2-2/P2-3/P2-4 回归 66/42/82 全绿 + 浏览器冒烟 5 页面）
 6. 回归与收口：冒烟扩展、phase2 E2E 脚本、migrate_all_tenants、双前端 build、progress 同步 —— ✅ 已完成（§2；phase2 E2E 45 组 294 断言双跑幂等 + 冒烟 11→13 + 24 标签 144 项测试 + migrate_all_tenants 四租户全绿 + 双前端 build；CI 标签集补 partners/purchase）
+
+小程序任务清单（4 项，按依赖推进；开工后逐项在 §2 记录）：
+
+1. M1 工程骨架与双通道登录（uni-app）：`uniapp/` 工程（请求层 Token 认证、tabBar 与页面壳、登录页微信一键+账密兜底）；控制平面 Tenant 扩展 wx_appid/wx_secret 加密 + 控制台配置端点与前端；租户平面 WechatBinding + `/api/auth/wechat/login/`（code2session，无凭证 DEBUG 模拟）；api_login 签发 Token、api_user 兼容 Token —— ✅ 已完成（§2；E2E 41 断言双跑幂等 + 构建/浏览器冒烟全绿）
+2. M2 商品浏览主链路：首页（轮播/推荐）、分类/搜索列表、商品详情（SKU 选择）、加购 —— 未开始
+3. M3 交易主链路：购物车、结算（含收货地址）、订单列表/详情（含确认式支付，真实微信支付后接）—— 未开始
+4. M4 收口回归：租户构建注入定型、E2E 落库 `back/docs/test/`、CI 加 uniapp 构建、全量回归与文档 —— 未开始
 
 范围说明：MallListing（基线 §7.2）不随本阶段落地，随 Phase 4 渠道扩展迁移；库存语义统一下单锁定 → 支付出库（sale_out）→ 取消释放 → 售后退货回库（refund_in）；Phase 1 内 API 路径保持 `/api/...` 稳定不迁移（`/api/v1/` 前缀上线前统一切换，D21）。
 
@@ -189,3 +201,4 @@ Phase 2 任务清单（6 项，按依赖推进；开工后逐项在 §2 记录�
 - 2026-10-05：审批策略（任务 4/6，D19）完成；workflow 新增 ApprovalPolicy（单据类型 + 条件 JSON → 审批流，优先级排序，出厂无策略 = 免审直通）与 services 审批引擎（条件判定/策略匹配/节点流转 auto·conditional·user·role/分派校验/结果回调注册/取消与删除连带清理），ApprovalRecord 扩展 doc_type + context 快照、ApprovalLog 增 cancel 枚举；采购 confirm 接入（命中 → 202 待审批保持草稿，通过回调确认、驳回留痕可重提），cancel/delete 连带终止清理；`/api/workflow/` 策略 CRUD 与审批处理端点（权限键 `workflow:policy:*`、`workflow:approval:*`）；workflow.0002 四租户库 + 控制库应用；服务层 44 断言 + HTTP E2E 82 断言双跑全绿（P2-2/P2-3 回归 66/42 全绿）；回填任务 3 提交哈希（`8efb3ab`）。
 - 2026-10-05：采购前端（任务 5/6）完成；workflow 新增审批流管理端点（flows 列表/创建/更新（nodes 整体替换、待审批 400）/删除（被策略引用或存在审批记录 400））与写序列化器（节点四类型、条件键白名单、user/role 存在性校验）；finance 权限键统一（require_accounting 方法感知装饰器替换 9 处 IsAdminUser）；roles.0005 P2 菜单种子（采购管理/应付账款/审批中心/审批策略节点 + 26 顶层 10 步长重排 + 角色动作重建，四租户库应用）；admin 新增 4 组 API 与 5 页面（供应商/采购单/应付/审批中心重写/审批策略双 Tab）并挂载 4 路由；vite build 通过、E2E 83 断言 + P2-2/P2-3/P2-4 回归 66/42/82 全绿 + 浏览器冒烟 5 页面；回填任务 4 提交哈希（`7ac2510`）。
 - 2026-10-05：回归与收口（任务 6/6）完成；pytest 冒烟 11→13（Phase 2 十条路由解析 + 领域契约：采购五态/应付三态/往来单位三类/策略单据类型/模块路径映射）；新增 `back/docs/test/phase2_e2e.sh`（45 组 294 断言，合并 P2-1~P2-5 脚本、登录/CSRF 仅计一次、`P2E2E-` 前缀分组边界清理、双跑幂等全绿，密码仅经 `T1_PWD`）；CI 回归标签集 22→24（补 partners/purchase）；`migrate_all_tenants` 四租户全绿、`manage.py check` 0 issues、`makemigrations --check` 干净、24 标签 144 项测试全绿、admin/front 双 `vite build` 通过；§1 回归脚本清单补 phase2；回填任务 5 提交哈希（`05e4377`）。Phase 2 六项全部完成。
+- 2026-10-05：小程序阶段开工——D23 一期细化拍板（支付主链路先行/凭证存控制平面 Tenant 表加密/页面范围对齐 H5），基线升 v8；M1 工程骨架与双通道登录（任务 1/4）完成：后端微信 code2session 双通道（mock/真实）+ WechatBinding + Token 链路（api_login 签发、api_user 兼容）+ 控制平面 wx 凭证加密字段与控制台配置端点/Modal；`uniapp/` uni-app 工程（请求层/登录态/5 页面壳/微信一键+账密登录、租户构建注入脚本）；四租户库 + 控制库迁移全绿、pytest 冒烟 13→18、M1 E2E 41 断言双跑幂等、build:mp-weixin/build:h5/type-check + 双端浏览器冒烟全绿；§4 小程序任务清单 M1–M4 立项；回填 P2-6 提交哈希（`0d6838e`）。

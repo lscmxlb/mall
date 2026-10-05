@@ -67,3 +67,48 @@ def test_phase2_domain_contracts():
     assert module_for_path('/api/partners/') == 'purchase'
     assert module_for_path('/api/purchase/orders/') == 'purchase'
     assert module_for_path('/api/finance/payables/') == 'finance'
+
+
+def test_m1_urls_resolve():
+    from django.urls import resolve
+
+    assert resolve('/api/auth/wechat/login/').view_name == 'wechat_login'
+    assert resolve('/console/api/tenants/local/wechat/').view_name == 'console_tenant_wechat'
+
+
+def test_m1_tenant_wechat_fields():
+    from tenants.models import Tenant
+
+    field_names = {f.name for f in Tenant._meta.get_fields()}
+    assert 'wx_appid' in field_names
+    assert 'wx_secret_encrypted' in field_names
+    assert isinstance(Tenant.wx_secret, property)
+    assert isinstance(Tenant.wechat_configured, property)
+
+
+def test_m1_secret_encryption_roundtrip():
+    from tenants.security import encrypt_secret, decrypt_secret
+
+    assert encrypt_secret('') == ''
+    token = encrypt_secret('m1-smoke-secret')
+    assert token and token != 'm1-smoke-secret'
+    assert decrypt_secret(token) == 'm1-smoke-secret'
+    assert decrypt_secret('not-a-valid-token') == ''
+
+
+def test_m1_wechat_binding_contract():
+    from authentication.models import WechatBinding
+
+    assert WechatBinding._meta.get_field('openid').unique is True
+    assert WechatBinding._meta.get_field('user').remote_field.related_name == 'wechat_bindings'
+
+
+def test_m1_wechat_config_contract():
+    from types import SimpleNamespace
+
+    from authentication.wechat import tenant_wechat_config
+
+    assert tenant_wechat_config(None) is None
+    assert tenant_wechat_config(SimpleNamespace(wx_appid='', wx_secret='')) is None
+    assert tenant_wechat_config(SimpleNamespace(wx_appid='wx1', wx_secret='s1')) == {
+        'appid': 'wx1', 'secret': 's1'}
