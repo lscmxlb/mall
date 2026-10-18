@@ -4,7 +4,7 @@
     <view class="search-bar">
       <view class="search-input" @click="goSearch">
         <text class="search-icon">🔍</text>
-        <text class="search-placeholder">搜索商品</text>
+        <text class="search-placeholder">{{ $t("搜索商品") }}</text>
       </view>
     </view>
 
@@ -16,7 +16,7 @@
           :class="{ active: activeCategoryId === null }"
           @click="selectCategory(null)"
         >
-          <text>全部</text>
+          <text>{{ $t("全部") }}</text>
         </view>
         <view
           v-for="cat in flatCategories"
@@ -32,10 +32,10 @@
 
     <!-- 商品网格 -->
     <view v-if="loading && !products.length" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
     <view v-else-if="!products.length" class="state-tip">
-      <text>该分类下暂无商品</text>
+      <text>{{ $t("该分类下暂无商品") }}</text>
     </view>
     <view v-else class="product-grid">
       <view v-for="product in products" :key="product.id" class="product-grid-item">
@@ -43,10 +43,10 @@
       </view>
     </view>
     <view v-if="products.length && !hasMore" class="state-tip">
-      <text>没有更多了</text>
+      <text>{{ $t("没有更多了") }}</text>
     </view>
     <view v-if="products.length && loading" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
   </view>
 </template>

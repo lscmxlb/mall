@@ -5,23 +5,23 @@
         <view class="row1">
           <text class="name">{{ addr.name }}</text>
           <text class="phone">{{ addr.phone }}</text>
-          <text v-if="addr.is_default" class="tag">默认</text>
+          <text v-if="addr.is_default" class="tag">{{ $t("默认") }}</text>
         </view>
         <view class="detail">{{ fullAddress(addr) }}</view>
         <view v-if="!isSelect" class="actions">
-          <text class="action" @click.stop="edit(addr)">编辑</text>
-          <text class="action danger" @click.stop="remove(addr)">删除</text>
+          <text class="action" @click.stop="edit(addr)">{{ $t("编辑") }}</text>
+          <text class="action danger" @click.stop="remove(addr)">{{ $t("删除") }}</text>
         </view>
       </view>
     </view>
 
     <view v-else-if="!loading" class="placeholder">
       <text class="ph-icon">📍</text>
-      <text class="ph-title">暂无收货地址</text>
+      <text class="ph-title">{{ $t("暂无收货地址") }}</text>
     </view>
 
     <view class="bottom-bar">
-      <view class="bottom-btn" @click="add">+ 新增收货地址</view>
+      <view class="bottom-btn" @click="add">{{ $t("+ 新增收货地址") }}</view>
     </view>
   </view>
 </template>
@@ -32,6 +32,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app';
 import { requireLogin } from '@/store/auth';
 import { pickedAddress } from '@/store/address';
 import { addressApi, fullAddress, type UserAddress } from '@/api/address';
+import { t } from '@/i18n';
 
 const items = ref<UserAddress[]>([]);
 const loading = ref(false);
@@ -77,13 +78,13 @@ function edit(addr: UserAddress) {
 
 function remove(addr: UserAddress) {
   uni.showModal({
-    title: '删除地址',
-    content: `确定删除「${addr.name}」的收货地址吗？`,
+    title: t('删除地址'),
+    content: `${t('确定删除')}「${addr.name}」${t('的收货地址吗？')}`,
     success: async (res) => {
       if (!res.confirm) return;
       try {
         await addressApi.remove(addr.id);
-        uni.showToast({ title: '已删除', icon: 'success' });
+        uni.showToast({ title: t('已删除'), icon: 'success' });
         load();
       } catch (e) {
         uni.showToast({ title: (e as Error).message, icon: 'none' });

@@ -1,169 +1,381 @@
-import React, { useState, useEffect } from 'react';
-import { Table, Button, Modal, Form, Input, Select, Tag, Space, message, Popconfirm, Card, Row, Col } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined, PoweroffOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { pluginApi } from '../../services/api';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Alert, Button, Card, Col, Empty, Form, Input, Modal, Popconfirm, Row, Segmented, Space, Tag, Tooltip,
+  message,
+} from 'antd';
+import {
+  ApiOutlined, CloudServerOutlined, CreditCardOutlined, MessageOutlined, ReloadOutlined, SafetyOutlined,
+  ShopOutlined, ThunderboltOutlined,
+} from '@ant-design/icons';
+import { pluginMarketApi } from '../../services/api';
+import { useI18n } from '../../i18n';
 
-const { TextArea } = Input;
+interface ConfigField {
+  key: string;
+  label: string;
+  required?: boolean;
+  secret?: boolean;
+  modes?: string[];
+}
+
+interface MarketplacePlugin {
+  code: string;
+  name: string;
+  category: string;
+  category_label: string;
+  description: string;
+  credential_modes: string[];
+  credential_mode: string;
+  adapter_registered: boolean;
+  status: 'none' | 'applied' | 'approved' | 'enabled' | 'disabled' | 'rejected';
+  status_label: string;
+  config: Record<string, any>;
+  config_schema: { fields: ConfigField[] };
+  config_ready: boolean;
+  platform_config_ready: boolean;
+  missing_config_keys: string[];
+  apply_note: string;
+  review_note: string;
+  can_apply: boolean;
+  can_config: boolean;
+  can_enable: boolean;
+  can_disable: boolean;
+}
+
+const STATUS_META: Record<string, { color: string; text: string }> = {
+  none: { color: 'default', text: '未开通' },
+  applied: { color: 'processing', text: '待平台审核' },
+  approved: { color: 'blue', text: '已通过' },
+  enabled: { color: 'success', text: '已启用' },
+  disabled: { color: 'warning', text: '已停用' },
+  rejected: { color: 'error', text: '已驳回' },
+};
+
+const CATEGORY_OPTIONS = [
+  { label: '全部', value: 'all' },
+  { label: '支付', value: 'payment' },
+  { label: '短信', value: 'sms' },
+  { label: '存储', value: 'storage' },
+  { label: '电子签', value: 'sign' },
+  { label: '渠道', value: 'channel' },
+  { label: '其他', value: 'other' },
+];
+
+const CATEGORY_ICON: Record<string, React.ReactNode> = {
+  payment: <CreditCardOutlined />,
+  sms: <MessageOutlined />,
+  storage: <CloudServerOutlined />,
+  sign: <SafetyOutlined />,
+  channel: <ShopOutlined />,
+  other: <ApiOutlined />,
+};
+
+const MODE_LABEL: Record<string, string> = {
+  platform_provider: '平台服务商',
+  tenant_own: '租户自有凭证',
+};
 
 const PluginMarket: React.FC = () => {
-  const [data, setData] = useState<any[]>([]);
+  const { t } = useI18n();
+  const [data, setData] = useState<MarketplacePlugin[]>([]);
   const [loading, setLoading] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editing, setEditing] = useState<any>(null);
-  const [form] = Form.useForm();
+  const [category, setCategory] = useState('all');
+
+  const [applyTarget, setApplyTarget] = useState<MarketplacePlugin | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [applyForm] = Form.useForm();
+
+  const [configTarget, setConfigTarget] = useState<MarketplacePlugin | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configForm] = Form.useForm();
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await pluginApi.listPluginsAdmin();
-      setData(res.results || []);
-    } catch { message.error('获取数据失败'); }
-    finally { setLoading(false); }
+      const res = await pluginMarketApi.list();
+      setData(res.data?.results || []);
+    } catch (err: any) {
+      message.error(err?.message || '获取插件市场失败');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => {
+    fetchData();
+  }, []);
 
-  const handleSave = async (values: any) => {
+  const visible = useMemo(
+    () => (category === 'all' ? data : data.filter((item) => item.category === category)),
+    [data, category],
+  );
+
+  const stats = useMemo(() => ({
+    total: data.length,
+    applied: data.filter((item) => item.status === 'applied').length,
+    enabled: data.filter((item) => item.status === 'enabled').length,
+  }), [data]);
+
+  const openApply = (plugin: MarketplacePlugin) => {
+    setApplyTarget(plugin);
+    applyForm.setFieldsValue({
+      credential_mode: plugin.credential_mode || plugin.credential_modes[0],
+      note: '',
+    });
+  };
+
+  const handleApply = async (values: any) => {
+    if (!applyTarget) return;
+    setApplying(true);
     try {
-      if (editing) {
-        await pluginApi.updatePlugin(editing.id, values);
-        message.success('更新成功');
-      } else {
-        await pluginApi.createPlugin(values);
-        message.success('创建成功');
-      }
-      setModalVisible(false);
-      form.resetFields();
+      await pluginMarketApi.apply(applyTarget.code, values);
+      message.success('申请已提交，等待平台审核');
+      setApplyTarget(null);
       fetchData();
-    } catch { message.error('保存失败'); }
+    } catch (err: any) {
+      message.error(err?.message || '申请失败');
+    } finally {
+      setApplying(false);
+    }
   };
 
-  const handleDelete = async (id: number) => {
+  const openConfig = (plugin: MarketplacePlugin) => {
+    setConfigTarget(plugin);
+    const initials: Record<string, any> = {};
+    (plugin.config_schema.fields || []).forEach((field) => {
+      initials[field.key] = plugin.config?.[field.key] ?? '';
+    });
+    configForm.setFieldsValue(initials);
+  };
+
+  const handleSaveConfig = async (values: any) => {
+    if (!configTarget) return;
+    setSavingConfig(true);
     try {
-      await pluginApi.deletePlugin(id);
-      message.success('删除成功');
+      await pluginMarketApi.saveConfig(configTarget.code, values);
+      message.success('配置已保存');
+      setConfigTarget(null);
       fetchData();
-    } catch { message.error('删除失败'); }
+    } catch (err: any) {
+      message.error(err?.message || '保存配置失败');
+    } finally {
+      setSavingConfig(false);
+    }
   };
 
-  const handleInstall = async (id: number) => {
+  const handleToggle = async (plugin: MarketplacePlugin, enabled: boolean) => {
     try {
-      await pluginApi.installPlugin(id);
-      message.success('安装成功');
+      await pluginMarketApi.toggle(plugin.code, enabled);
+      message.success(enabled ? '插件已启用' : '插件已停用');
       fetchData();
-    } catch { message.error('安装失败'); }
+    } catch (err: any) {
+      message.error(err?.message || (enabled ? '启用失败' : '停用失败'));
+    }
   };
 
-  const handleEnable = async (id: number) => {
-    try {
-      await pluginApi.enablePlugin(id);
-      message.success('启用成功');
-      fetchData();
-    } catch { message.error('启用失败'); }
+  const renderActions = (plugin: MarketplacePlugin) => {
+    const actions: React.ReactNode[] = [];
+    if (plugin.can_apply) {
+      actions.push(
+        <Button key="apply" type="primary" icon={<ThunderboltOutlined />} onClick={() => openApply(plugin)}>
+          {t('申请开通')}
+        </Button>,
+      );
+    }
+    if (plugin.can_config) {
+      actions.push(
+        <Button key="config" onClick={() => openConfig(plugin)}>
+          {t('配置凭证')}
+        </Button>,
+      );
+    }
+    if (plugin.can_enable) {
+      actions.push(
+        <Button key="enable" type="primary" ghost onClick={() => handleToggle(plugin, true)}>
+          启用
+        </Button>,
+      );
+    }
+    if (plugin.can_disable) {
+      actions.push(
+        <Popconfirm
+          key="disable"
+          title="停用后将无法调用该插件能力，确认停用？"
+          onConfirm={() => handleToggle(plugin, false)}
+        >
+          <Button danger>停用</Button>
+        </Popconfirm>,
+      );
+    }
+    if (plugin.status === 'applied') {
+      actions.push(
+        <Tooltip key="waiting" title="平台审核通过后才能启用">
+          <Button disabled>等待平台审核</Button>
+        </Tooltip>,
+      );
+    }
+    if (plugin.status === 'rejected') {
+      actions.push(<Tag key="rejected" color="error">{t('申请被驳回：{note}', { note: plugin.review_note || t('请联系平台') })}</Tag>);
+    }
+    return actions;
   };
-
-  const handleDisable = async (id: number) => {
-    try {
-      await pluginApi.disablePlugin(id);
-      message.success('禁用成功');
-      fetchData();
-    } catch { message.error('禁用失败'); }
-  };
-
-  const statusMap: Record<string, { color: string; text: string }> = {
-    inactive: { color: 'default', text: '未安装' },
-    installed: { color: 'processing', text: '已安装' },
-    enabled: { color: 'success', text: '已启用' },
-    disabled: { color: 'warning', text: '已禁用' },
-  };
-
-  const columns = [
-    { title: '插件名称', dataIndex: 'name', key: 'name' },
-    { title: '标识', dataIndex: 'plugin_code', key: 'plugin_code' },
-    { title: '版本', dataIndex: 'version', key: 'version', width: 80 },
-    { title: '类型', dataIndex: 'plugin_type_display', key: 'plugin_type_display' },
-    {
-      title: '状态', dataIndex: 'status', key: 'status', width: 100,
-      render: (s: string) => <Tag color={statusMap[s]?.color}>{statusMap[s]?.text}</Tag>,
-    },
-    { title: '作者', dataIndex: 'author', key: 'author', width: 100 },
-    { title: '创建时间', dataIndex: 'created_at', key: 'created_at', width: 180 },
-    {
-      title: '操作', key: 'action',
-      render: (_: any, r: any) => (
-        <Space>
-          <Button size="small" icon={<EditOutlined />} onClick={() => { setEditing(r); form.setFieldsValue(r); setModalVisible(true); }}>编辑</Button>
-          {r.status === 'inactive' && (
-            <Button size="small" type="primary" icon={<ThunderboltOutlined />} onClick={() => handleInstall(r.id)}>安装</Button>
-          )}
-          {r.status === 'installed' && (
-            <Button size="small" style={{ background: '#52c41a' }} icon={<PoweroffOutlined />} onClick={() => handleEnable(r.id)}>启用</Button>
-          )}
-          {r.status === 'enabled' && (
-            <Button size="small" danger icon={<PoweroffOutlined />} onClick={() => handleDisable(r.id)}>禁用</Button>
-          )}
-          <Popconfirm title="确认删除?" onConfirm={() => handleDelete(r.id)}>
-            <Button size="small" danger icon={<DeleteOutlined />}>删除</Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <h2>插件市场</h2>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); setModalVisible(true); }}>
-          注册插件
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <h2 style={{ margin: 0 }}>插件市场</h2>
+        <Button icon={<ReloadOutlined />} loading={loading} onClick={fetchData}>
+          刷新
         </Button>
       </div>
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        {['inactive', 'installed', 'enabled', 'disabled'].map(s => {
-          const count = data.filter((d: any) => d.status === s).length;
-          return (
-            <Col span={6} key={s}>
-              <Card size="small">
-                <Tag color={statusMap[s]?.color}>{statusMap[s]?.text}</Tag>
-                <span style={{ fontSize: 24, fontWeight: 'bold', marginLeft: 8 }}>{count}</span>
-              </Card>
-            </Col>
-          );
-        })}
+
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="插件由平台统一提供。提交开通申请后需平台审核通过，再配置租户侧凭证即可启用；密钥类配置加密存储且不回显明文。"
+      />
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={8}>
+          <Card size="small"><span style={{ color: '#888' }}>可用插件</span><div style={{ fontSize: 24, fontWeight: 600 }}>{stats.total}</div></Card>
+        </Col>
+        <Col span={8}>
+          <Card size="small"><span style={{ color: '#888' }}>待平台审核</span><div style={{ fontSize: 24, fontWeight: 600 }}>{stats.applied}</div></Card>
+        </Col>
+        <Col span={8}>
+          <Card size="small"><span style={{ color: '#888' }}>已启用</span><div style={{ fontSize: 24, fontWeight: 600 }}>{stats.enabled}</div></Card>
+        </Col>
       </Row>
-      <Table columns={columns} dataSource={data} rowKey="id" loading={loading} />
-      <Modal title={editing ? '编辑插件' : '注册插件'} open={modalVisible} onCancel={() => setModalVisible(false)}
-        onOk={() => form.submit()} width={700}>
-        <Form form={form} layout="vertical" onFinish={handleSave}>
-          <Form.Item name="name" label="插件名称" rules={[{ required: true }]}>
-            <Input />
+
+      <Segmented
+        options={CATEGORY_OPTIONS}
+        value={category}
+        onChange={(value) => setCategory(String(value))}
+        style={{ marginBottom: 16 }}
+      />
+
+      {visible.length === 0 ? (
+        <Empty description="该分类下暂无可用插件" />
+      ) : (
+        <Row gutter={[16, 16]}>
+          {visible.map((plugin) => {
+            const meta = STATUS_META[plugin.status] || STATUS_META.none;
+            return (
+              <Col xs={24} md={12} xl={8} key={plugin.code}>
+                <Card
+                  loading={loading}
+                  title={
+                    <Space>
+                      <span style={{ color: '#1677ff', fontSize: 18 }}>{CATEGORY_ICON[plugin.category]}</span>
+                      <span>{plugin.name}</span>
+                      <Tag>{plugin.category_label}</Tag>
+                    </Space>
+                  }
+                  extra={<Tag color={meta.color}>{meta.text}</Tag>}
+                  style={{ height: '100%' }}
+                  actions={renderActions(plugin)}
+                >
+                  <div style={{ minHeight: 92 }}>
+                    <div style={{ color: '#666', lineHeight: 1.7 }}>{plugin.description}</div>
+                    <div style={{ marginTop: 10 }}>
+                      <Space size={[4, 8]} wrap>
+                        <Tag color={plugin.adapter_registered ? 'green' : 'default'}>
+                          {plugin.adapter_registered ? '适配器已接入' : '适配器未接入'}
+                        </Tag>
+                        {plugin.credential_mode && <Tag>{t('凭证：{mode}', { mode: t(MODE_LABEL[plugin.credential_mode] || plugin.credential_mode) })}</Tag>}
+                        {plugin.status !== 'none' && (
+                          <Tag color={plugin.config_ready ? 'green' : 'orange'}>
+                            {plugin.config_ready ? '配置就绪' : '配置未完成'}
+                          </Tag>
+                        )}
+                        {plugin.credential_mode === 'platform_provider' && (
+                          <Tag color={plugin.platform_config_ready ? 'green' : 'red'}>
+                            {plugin.platform_config_ready ? '平台凭证就绪' : '平台凭证未配置'}
+                          </Tag>
+                        )}
+                      </Space>
+                    </div>
+                    {plugin.status !== 'none' && plugin.missing_config_keys.length > 0 && (
+                      <div style={{ marginTop: 8, color: '#d46b08', fontSize: 12 }}>
+                        {t('缺少配置：{keys}', { keys: plugin.missing_config_keys.map((key) => key.replace(/^tenant:/, '')).join(', ') })}
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              </Col>
+            );
+          })}
+        </Row>
+      )}
+
+      <Modal
+        title={t('申请开通 - {name}', { name: applyTarget?.name || '' })}
+        open={!!applyTarget}
+        onCancel={() => setApplyTarget(null)}
+        onOk={() => applyForm.submit()}
+        confirmLoading={applying}
+        destroyOnClose
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="提交后由平台审核；审核通过前可先填写凭证配置。"
+        />
+        <Form form={applyForm} layout="vertical" onFinish={handleApply}>
+          <Form.Item name="credential_mode" label="凭证模式" rules={[{ required: true }]}>
+            <Segmented
+              options={(applyTarget?.credential_modes || []).map((mode) => ({
+                label: MODE_LABEL[mode] || mode,
+                value: mode,
+              }))}
+            />
           </Form.Item>
-          <Form.Item name="plugin_code" label="插件标识" rules={[{ required: true }]}>
-            <Input placeholder="如: alipay_oss" />
+          <Form.Item name="note" label="申请备注">
+            <Input.TextArea rows={3} maxLength={255} placeholder="选填，例如业务场景或联系方式" />
           </Form.Item>
-          <Form.Item name="version" label="版本号" initialValue="1.0.0">
-            <Input />
-          </Form.Item>
-          <Form.Item name="plugin_type" label="插件类型" rules={[{ required: true }]}>
-            <Select options={[
-              { label: '支付插件', value: 'payment' },
-              { label: '物流插件', value: 'shipping' },
-              { label: '通知插件', value: 'notification' },
-              { label: '存储插件', value: 'storage' },
-              { label: '营销插件', value: 'marketing' },
-              { label: '工具插件', value: 'tool' },
-              { label: '其他', value: 'other' },
-            ]} />
-          </Form.Item>
-          <Form.Item name="description" label="插件描述">
-            <TextArea rows={2} />
-          </Form.Item>
-          <Form.Item name="author" label="作者">
-            <Input />
-          </Form.Item>
-          <Form.Item name="config" label="插件配置(JSON)">
-            <TextArea rows={4} placeholder='{"key": "value"}' />
-          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={t('配置凭证 - {name}', { name: configTarget?.name || '' })}
+        open={!!configTarget}
+        onCancel={() => setConfigTarget(null)}
+        onOk={() => configForm.submit()}
+        confirmLoading={savingConfig}
+        destroyOnClose
+        width={620}
+      >
+        {configTarget?.credential_mode === 'platform_provider' && !configTarget.platform_config_ready && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="平台侧凭证尚未配置，配置完成后仍无法启用，请联系平台管理员。"
+          />
+        )}
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="密钥字段显示为 ******，保持不变即保留原值；清空并保存会删除该密钥。"
+        />
+        <Form form={configForm} layout="vertical" onFinish={handleSaveConfig}>
+          {(configTarget?.config_schema.fields || []).map((field) => (
+            <Form.Item
+              key={field.key}
+              name={field.key}
+              label={field.label}
+              rules={field.required ? [{ required: true, message: t('请填写{label}', { label: field.label }) }] : []}
+            >
+              {field.secret ? (
+                <Input.Password placeholder={field.required ? '请输入' : '选填'} />
+              ) : (
+                <Input placeholder={field.required ? '请输入' : '选填'} />
+              )}
+            </Form.Item>
+          ))}
         </Form>
       </Modal>
     </div>

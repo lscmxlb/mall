@@ -8,7 +8,7 @@
 
     <!-- 商品信息 -->
     <view class="section">
-      <view class="section-title">商品信息</view>
+      <view class="section-title">{{ $t("商品信息") }}</view>
       <view v-for="item in order.items || []" :key="item.id" class="goods">
         <image
           v-if="item.product_image"
@@ -30,74 +30,74 @@
 
     <!-- 订单信息 -->
     <view class="section">
-      <view class="section-title">订单信息</view>
+      <view class="section-title">{{ $t("订单信息") }}</view>
       <view class="info-row">
-        <text class="info-label">订单编号</text>
+        <text class="info-label">{{ $t("订单编号") }}</text>
         <text class="info-value">{{ order.order_number }}</text>
       </view>
       <view class="info-row">
-        <text class="info-label">下单时间</text>
+        <text class="info-label">{{ $t("下单时间") }}</text>
         <text class="info-value">{{ formatTime(order.created_at) }}</text>
       </view>
       <view v-if="order.receiver" class="info-row">
-        <text class="info-label">收货信息</text>
+        <text class="info-label">{{ $t("收货信息") }}</text>
         <view class="info-value receiver">
           <text>{{ order.receiver.name }} {{ order.receiver.phone }}</text>
           <text class="receiver-addr">{{ order.receiver.full_address || order.shipping_address }}</text>
         </view>
       </view>
       <view class="info-row">
-        <text class="info-label">商品总额</text>
+        <text class="info-label">{{ $t("商品总额") }}</text>
         <text class="info-value">¥{{ Number(order.total_amount).toFixed(2) }}</text>
       </view>
       <view v-if="Number(order.discount_amount) > 0" class="info-row">
-        <text class="info-label">优惠金额</text>
+        <text class="info-label">{{ $t("优惠金额") }}</text>
         <text class="info-value discount">-¥{{ Number(order.discount_amount).toFixed(2) }}</text>
       </view>
       <view class="info-row">
-        <text class="info-label">实付金额</text>
+        <text class="info-label">{{ $t("实付金额") }}</text>
         <text class="info-value amount">¥{{ Number(order.final_amount).toFixed(2) }}</text>
       </view>
       <view v-if="order.notes" class="info-row">
-        <text class="info-label">买家留言</text>
+        <text class="info-label">{{ $t("买家留言") }}</text>
         <text class="info-value">{{ order.notes }}</text>
       </view>
     </view>
 
     <!-- 电子合同（大鸿签） -->
     <view v-if="order.contract" class="section">
-      <view class="section-title">电子合同</view>
+      <view class="section-title">{{ $t("电子合同") }}</view>
       <view class="info-row">
-        <text class="info-label">合同编号</text>
+        <text class="info-label">{{ $t("合同编号") }}</text>
         <text class="info-value">{{ order.contract.contract_no }}</text>
       </view>
       <view class="info-row">
-        <text class="info-label">合同状态</text>
+        <text class="info-label">{{ $t("合同状态") }}</text>
         <text class="info-value">{{ order.contract.status_label || contractLabel(order.contract.status) }}</text>
       </view>
       <view v-if="order.contract.signed_at" class="info-row">
-        <text class="info-label">签署时间</text>
+        <text class="info-label">{{ $t("签署时间") }}</text>
         <text class="info-value">{{ formatTime(order.contract.signed_at) }}</text>
       </view>
       <view v-if="canSignContract" class="contract-sign-btn" @click="handleSignContract">
-        <text>去签署合同</text>
+        <text>{{ $t("去签署合同") }}</text>
       </view>
     </view>
 
     <!-- 操作栏 -->
     <view v-if="order.status === 'pending' || order.status === 'shipped'" class="bottom-bar">
       <template v-if="order.status === 'pending'">
-        <view class="bottom-btn outline" @click="handleCancel">取消订单</view>
-        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handlePay">去支付</view>
+        <view class="bottom-btn outline" @click="handleCancel">{{ $t("取消订单") }}</view>
+        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handlePay">{{ $t("去支付") }}</view>
       </template>
       <template v-else>
-        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">确认收货</view>
+        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">{{ $t("确认收货") }}</view>
       </template>
     </view>
   </view>
 
   <view v-else-if="!loading" class="placeholder">
-    <text class="ph-title">订单不存在</text>
+    <text class="ph-title">{{ $t("订单不存在") }}</text>
   </view>
 </template>
 
@@ -106,6 +106,7 @@ import { ref, computed } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { orderApi, payOrderConfirm, pickPayChannel, statusLabel, type Order, type OrderItem } from '@/api/order';
 import { mediaUrl } from '@/api/product';
+import { t } from '@/i18n';
 
 const order = ref<Order | null>(null);
 const loading = ref(false);
@@ -141,7 +142,7 @@ async function load() {
 }
 
 function statusDesc(status: string): string {
-  return STATUS_DESCS[status] || '';
+  return STATUS_DESCS[status] ? t(STATUS_DESCS[status]) : '';
 }
 
 function specText(item: OrderItem): string {
@@ -176,7 +177,7 @@ function handleSignContract() {
   const url = order.value?.contract?.sign_url;
   if (!url) return;
   if (url.includes('mock.')) {
-    uni.showToast({ title: '调试环境：模拟签署链接（生产环境将打开签章平台）', icon: 'none' });
+    uni.showToast({ title: t('调试环境：模拟签署链接（生产环境将打开签章平台）'), icon: 'none' });
     return;
   }
   // #ifdef MP-WEIXIN
@@ -197,7 +198,7 @@ async function handlePay() {
     uni.showToast({ title: message, icon: 'success' });
     await load();
   } catch (e) {
-    uni.showToast({ title: (e as Error).message || '支付失败', icon: 'none' });
+    uni.showToast({ title: (e as Error).message || t('支付失败'), icon: 'none' });
   } finally {
     acting.value = false;
   }
@@ -205,14 +206,14 @@ async function handlePay() {
 
 function handleCancel() {
   uni.showModal({
-    title: '取消订单',
-    content: '确定取消该订单吗？',
+    title: t('取消订单'),
+    content: t('确定取消该订单吗？'),
     success: async (res) => {
       if (!res.confirm) return;
       acting.value = true;
       try {
         await orderApi.cancel(orderId);
-        uni.showToast({ title: '订单已取消', icon: 'success' });
+        uni.showToast({ title: t('订单已取消'), icon: 'success' });
         await load();
       } catch (e) {
         uni.showToast({ title: (e as Error).message, icon: 'none' });
@@ -225,14 +226,14 @@ function handleCancel() {
 
 function handleConfirm() {
   uni.showModal({
-    title: '确认收货',
-    content: '确认已收到商品吗？',
+    title: t('确认收货'),
+    content: t('确认已收到商品吗？'),
     success: async (res) => {
       if (!res.confirm) return;
       acting.value = true;
       try {
         await orderApi.complete(orderId);
-        uni.showToast({ title: '已确认收货', icon: 'success' });
+        uni.showToast({ title: t('已确认收货'), icon: 'success' });
         await load();
       } catch (e) {
         uni.showToast({ title: (e as Error).message, icon: 'none' });

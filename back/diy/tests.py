@@ -7,10 +7,10 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from content.models import Category
+from content.models import Category, Tag
 from coupon.models import Coupon
 from listings.services import ensure_mall_listing
-from products.models import Product, Sku
+from products.models import GoodsSpecType, GoodsSpecValue, Product, Sku
 from roles.services import invalidate_permissions
 
 from .models import DiyPage
@@ -127,6 +127,86 @@ class DiyPageApiTests(TestCase):
         self.assertEqual(blocks[0]['props']['products'][0]['price_min'], '19.90')
         self.assertEqual(blocks[1]['props']['categories'][0]['name'], '当季新品')
         self.assertEqual(blocks[2]['props']['coupons'][0]['name'], '满 100 减 20')
+
+    def test_menu_products_auto_fills_product_info(self):
+        category = Category.objects.create(name='人气Top')
+        product = Product.objects.create(
+            title='生椰拿铁', summary='累计销量超21亿杯', content='', status='published',
+        )
+        tag = Tag.objects.create(name='全球销量第一')
+        product.tags.add(tag)
+        spec_type = GoodsSpecType.objects.create(product=product, name='杯型')
+        spec_value = GoodsSpecValue.objects.create(spec_type=spec_type, name='大杯')
+        sku = Sku.objects.create(
+            product=product, price=Decimal('20.00'), original_price=Decimal('25.00'),
+        )
+        sku.specs.add(spec_value)
+        listing = ensure_mall_listing(product)
+        listing.status = 'on_sale'
+        listing.save()
+
+        off_sale = Product.objects.create(title='未上架商品', content='', status='published')
+        Sku.objects.create(product=off_sale, price=Decimal('9.90'))
+        off_sale_listing = ensure_mall_listing(off_sale)
+        off_sale_listing.status = 'off_sale'
+        off_sale_listing.save()
+
+        components = [{
+            'type': 'menu_products',
+            'props': {
+                'groups': [
+                    {
+                        'category_id': category.id,
+                        'title': '人气Top',
+                        'subtitle': '瑞幸必喝爆款',
+                        'badge': '2周年上',
+                        'icon': '🔥',
+                        'product_ids': [product.id, off_sale.id],
+                    },
+                    {
+                        'category_id': None,
+                        'title': '其他',
+                        'product_ids': [],
+                    },
+                ],
+            },
+        }]
+        response = self._create_page(components=components)
+        self.assertEqual(response.status_code, 201, response.data)
+        page = DiyPage.objects.get(page_code='national_day')
+        self.client.post(f'/api/diy/admin/pages/{page.id}/publish/')
+
+        response = self.client.get('/api/diy/pages/national_day/')
+        self.assertEqual(response.status_code, 200)
+        props = response.data['components'][0]['props']
+        self.assertEqual(props['height'], 520)
+        self.assertTrue(props['show_description'])
+        first, second = props['groups']
+        self.assertEqual(first['title'], '人气Top')
+        self.assertEqual(first['badge'], '2周年上')
+        self.assertEqual(second['products'], [])
+        self.assertEqual(len(first['products']), 1)
+        card = first['products'][0]
+        self.assertEqual(card['id'], product.id)
+        self.assertEqual(card['title'], '生椰拿铁')
+        self.assertEqual(card['summary'], '累计销量超21亿杯')
+        self.assertEqual(card['tags'], ['全球销量第一'])
+        self.assertEqual(card['spec_display'], '大杯')
+        self.assertEqual(card['price_min'], '20.00')
+        self.assertEqual(card['original_price'], '25.00')
+
+    def test_menu_products_requires_groups_and_titles(self):
+        response = self._create_page(
+            components=[{'type': 'menu_products', 'props': {'groups': []}}]
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self._create_page(
+            components=[{
+                'type': 'menu_products',
+                'props': {'groups': [{'title': '', 'product_ids': []}]},
+            }]
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_admin_requires_permission(self):
         buyer = User.objects.create_user('diy_buyer', password='pass12345')

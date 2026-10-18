@@ -4,6 +4,7 @@ import { Loading, Swiper, Toast } from 'antd-mobile';
 import { h5Api, mediaUrl } from '../../api/client';
 import { couponApi } from '../../api/coupon';
 import { useAuth } from '../../hooks/useAuth';
+import MenuProductsBlock from './MenuProductsBlock';
 import './diy.css';
 
 interface DiyComponentData {
@@ -289,6 +290,15 @@ export default function DiyPage() {
             ))}
           </div>
         </div>
+      );
+    }
+
+    if (type === 'menu_products') {
+      return (
+        <MenuProductsBlock
+          props={props}
+          onOpenProduct={(id) => navigate(`/h5/products/${id}`)}
+        />
       );
     }
 

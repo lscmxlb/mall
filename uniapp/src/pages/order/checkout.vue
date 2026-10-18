@@ -3,7 +3,7 @@
     <template v-if="ready">
       <!-- 收货地址 -->
       <view class="section" @click="chooseAddress">
-        <view class="section-title">收货地址</view>
+        <view class="section-title">{{ $t("收货地址") }}</view>
         <template v-if="selectedAddress">
           <view class="addr-line">
             <text class="addr-name">{{ selectedAddress.name }}</text>
@@ -11,12 +11,12 @@
           </view>
           <view class="addr-detail">{{ fullAddress(selectedAddress) }}</view>
         </template>
-        <view v-else class="addr-empty">+ 选择收货地址</view>
+        <view v-else class="addr-empty">{{ $t("+ 选择收货地址") }}</view>
       </view>
 
       <!-- 商品清单 -->
       <view class="section">
-        <view class="section-title">商品清单</view>
+        <view class="section-title">{{ $t("商品清单") }}</view>
         <view v-for="item in items" :key="item.id" class="goods">
           <image
             v-if="item.product_image"
@@ -38,20 +38,20 @@
 
       <!-- 买家留言 -->
       <view class="section">
-        <view class="section-title">买家留言</view>
+        <view class="section-title">{{ $t("买家留言") }}</view>
         <textarea
           v-model="notes"
           class="notes"
-          placeholder="选填：给卖家留言"
+          :placeholder="$t('选填：给卖家留言')"
           maxlength="200"
         />
       </view>
 
       <!-- 支付方式 -->
       <view class="section">
-        <view class="section-title">支付方式</view>
+        <view class="section-title">{{ $t("支付方式") }}</view>
         <view class="pay-row">
-          <text class="pay-name">微信支付</text>
+          <text class="pay-name">{{ $t("微信支付") }}</text>
           <text class="pay-check">✓</text>
         </view>
       </view>
@@ -59,27 +59,27 @@
       <!-- 金额明细 -->
       <view class="section" v-if="preview">
         <view class="sum-row">
-          <text>商品总额</text>
+          <text>{{ $t("商品总额") }}</text>
           <text>¥{{ preview.total_amount.toFixed(2) }}</text>
         </view>
         <view v-if="preview.discount_amount > 0" class="sum-row">
-          <text>优惠金额</text>
+          <text>{{ $t("优惠金额") }}</text>
           <text class="discount">-¥{{ preview.discount_amount.toFixed(2) }}</text>
         </view>
         <view class="sum-row sum-total">
-          <text>应付总额</text>
+          <text>{{ $t("应付总额") }}</text>
           <text class="amount">¥{{ preview.final_amount.toFixed(2) }}</text>
         </view>
       </view>
-      <view v-else class="section sum-error">订单金额计算失败，请返回购物车重试</view>
+      <view v-else class="section sum-error">{{ $t("订单金额计算失败，请返回购物车重试") }}</view>
 
       <!-- 底部提交栏 -->
       <view class="bottom-bar">
         <view class="bottom-total">
-          应付：<text class="amount">¥{{ preview ? preview.final_amount.toFixed(2) : '0.00' }}</text>
+          {{ $t("应付：") }}<text class="amount">¥{{ preview ? preview.final_amount.toFixed(2) : '0.00' }}</text>
         </view>
         <view class="bottom-btn" :class="{ disabled: submitting || !selectedAddress || !preview }" @click="submit">
-          {{ submitting ? '提交中…' : '提交订单' }}
+          {{ submitting ? $t('提交中…') : $t('提交订单') }}
         </view>
       </view>
     </template>
@@ -96,6 +96,7 @@ import { cartApi, cartItemPrice, type CartItem } from '@/api/cart';
 import { addressApi, fullAddress, type UserAddress } from '@/api/address';
 import { orderApi, type OrderPreview } from '@/api/order';
 import { formatPrice, mediaUrl } from '@/api/product';
+import { t } from '@/i18n';
 
 const items = ref<CartItem[]>([]);
 const addresses = ref<UserAddress[]>([]);
@@ -150,7 +151,7 @@ async function loadData() {
     items.value = (cartRes.results || []).filter((i) => selectedIds.indexOf(i.id) >= 0);
     addresses.value = addrRes.results || [];
     if (items.value.length === 0) {
-      uni.showToast({ title: '商品已失效，请重新选择', icon: 'none' });
+      uni.showToast({ title: t('商品已失效，请重新选择'), icon: 'none' });
       setTimeout(() => uni.navigateBack(), 800);
       return;
     }
@@ -194,11 +195,11 @@ function chooseAddress() {
 async function submit() {
   if (submitting.value) return;
   if (!selectedAddress.value) {
-    uni.showToast({ title: '请选择收货地址', icon: 'none' });
+    uni.showToast({ title: t('请选择收货地址'), icon: 'none' });
     return;
   }
   if (!preview.value) {
-    uni.showToast({ title: '订单金额计算失败', icon: 'none' });
+    uni.showToast({ title: t('订单金额计算失败'), icon: 'none' });
     return;
   }
   const addr = selectedAddress.value;
@@ -229,7 +230,7 @@ async function submit() {
       await cartApi.removeBatch(ids).catch(() => {});
     }
     refreshCartBadge();
-    uni.showToast({ title: '订单创建成功', icon: 'success' });
+    uni.showToast({ title: t('订单创建成功'), icon: 'success' });
     setTimeout(() => {
       uni.redirectTo({ url: `/pages/order/detail?id=${order.id}` });
     }, 600);

@@ -36,7 +36,8 @@ def index(request):
             "notifications": "/api/notifications/",
             "diy": "/api/diy/",
             "form": "/api/form/",
-            "plugins": "/api/plugins/",
+            "plugins": "/api/service-plugins/market/",
+            "i18n": "/api/i18n/",
             "appnav": "/api/appnav/",
             "storage": "/api/storage/",
             "finance": "/api/finance/",
@@ -51,8 +52,8 @@ urlpatterns = [
     path('api/orders/', include('orders.urls_p2')),
     # P3 app URLs
     path('api/diy/', include('diy.urls')),
+    path('api/forms/', include('form.urls_public')),
     path('api/form/', include('form.urls')),
-    path('api/plugins/', include('plugins.urls')),
     path('api/appnav/', include('appnav.urls')),
     path('api/storage/', include('storage.urls')),
     # P4 app URLs
@@ -65,7 +66,7 @@ urlpatterns = [
     path('api/auth/', include('authentication.urls')),
     path('api/users/', include('users.urls')),
     path('api/users/', include('users.urls_p1')),
-    path('api/users/', include('users.urls_p3')),
+    path('api/i18n/', include('users.urls_i18n')),
     path('api/roles/', include('roles.urls')),
     path('api/audit/', include('audit.urls')),
     path('api/articles/', include('articles.urls')),

@@ -34,24 +34,8 @@ class FormInputModelTest(TestCase):
 
 
 # ============================================================
-# 三、插件市场测试 (plugins - Plugin)
+# 三、插件市场测试（服务插件注册表由 service_plugins 覆盖，见 tests/smoke）
 # ============================================================
-class PluginModelTest(TestCase):
-    def test_plugin_creation(self):
-        from plugins.models import Plugin
-        plugin = Plugin.objects.create(
-            name='阿里云OSS', plugin_code='aliyun_oss', version='2.0.0',
-            plugin_type='storage', status='inactive'
-        )
-        self.assertIn('aliyun_oss', str(plugin))
-        self.assertEqual(plugin.status, 'inactive')
-
-    def test_plugin_lifecycle(self):
-        from plugins.models import Plugin
-        plugin = Plugin.objects.create(name='微信支付', plugin_code='wxpay', plugin_type='payment')
-        plugin.status = 'installed'
-        plugin.save()
-        self.assertEqual(plugin.status, 'installed')
 
 
 # ============================================================

@@ -5,6 +5,7 @@ export type ComponentType =
   | 'nav'
   | 'product_grid'
   | 'category_nav'
+  | 'menu_products'
   | 'spacer'
   | 'notice'
   | 'countdown'
@@ -51,6 +52,7 @@ export const COMPONENT_META: Record<ComponentType, ComponentMeta> = {
   spacer: { label: '辅助空白', icon: '⬜', group: '基础组件' },
   product_grid: { label: '商品橱窗', icon: '🛍️', group: '商品与营销' },
   category_nav: { label: '分类导航', icon: '🗂️', group: '商品与营销' },
+  menu_products: { label: '分类点单', icon: '🧋', group: '商品与营销' },
   coupon: { label: '优惠券', icon: '🎫', group: '商品与营销' },
   countdown: { label: '倒计时', icon: '⏰', group: '商品与营销' },
   notice: { label: '公告条', icon: '📢', group: '商品与营销' },
@@ -85,6 +87,24 @@ function defaultProps(type: ComponentType): Record<string, any> {
       return { title: '商品橱窗', product_ids: [], columns: 2, show_price: true };
     case 'category_nav':
       return { title: '分类导航', category_ids: [], columns: 4 };
+    case 'menu_products':
+      return {
+        groups: [
+          {
+            category_id: null,
+            title: '',
+            subtitle: '本店必点，口碑推荐',
+            badge: '',
+            icon: '🔥',
+            product_ids: [],
+          },
+        ],
+        show_description: true,
+        show_tags: true,
+        show_original_price: true,
+        height: 520,
+        bg_color: '#f5f6f7',
+      };
     case 'spacer':
       return { height: 20, bg_color: '' };
     case 'notice':

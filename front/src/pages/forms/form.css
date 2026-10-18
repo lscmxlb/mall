@@ -1,0 +1,196 @@
+.h5-form-page {
+  min-height: 100vh;
+  background: #f4f6f9;
+  padding-bottom: 32px;
+}
+
+.h5-form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.h5-form-header > span:first-child {
+  font-size: 20px;
+  font-weight: 400;
+  cursor: pointer;
+  width: 20px;
+}
+
+.h5-form-hero {
+  margin: 16px;
+  padding: 24px 20px;
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(135deg, #3b82f6 0%, #6d9cf7 55%, #8bb6ff 100%);
+  box-shadow: 0 8px 24px rgba(59, 130, 246, 0.22);
+}
+
+.h5-form-hero-title {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.h5-form-hero-desc {
+  margin-top: 8px;
+  font-size: 13px;
+  opacity: 0.9;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.h5-form-hero-meta {
+  margin-top: 16px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.h5-form-body {
+  margin: 0 16px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px 16px 24px;
+}
+
+.h5-form-field {
+  padding-bottom: 18px;
+}
+
+.h5-form-field + .h5-form-field {
+  border-top: 1px solid #f5f5f5;
+  padding-top: 18px;
+}
+
+.h5-form-label {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+  margin-bottom: 10px;
+}
+
+.h5-form-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #eef4ff;
+  color: #3b82f6;
+  font-size: 12px;
+  font-weight: 600;
+  flex: 0 0 20px;
+}
+
+.h5-form-required {
+  color: #ff4d4f;
+  margin-left: 4px;
+}
+
+.h5-form-control {
+  border-radius: 10px;
+}
+
+.h5-form-control.is-error {
+  box-shadow: 0 0 0 1px #ff4d4f inset;
+  border-radius: 10px;
+}
+
+.h5-form-control .adm-input,
+.h5-form-control .adm-text-area {
+  --font-size: 15px;
+}
+
+.h5-form-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #ff4d4f;
+}
+
+.h5-form-help {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.h5-form-submit {
+  margin-top: 8px;
+}
+
+.h5-form-note {
+  margin-top: 14px;
+  text-align: center;
+  font-size: 11px;
+  color: #9ca3af;
+  line-height: 1.6;
+}
+
+.h5-form-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 70vh;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.h5-form-empty,
+.h5-form-success {
+  margin: 40px 24px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.h5-form-empty-icon {
+  font-size: 48px;
+  margin-bottom: 12px;
+}
+
+.h5-form-empty-title,
+.h5-form-success-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.h5-form-empty-desc,
+.h5-form-success-desc {
+  margin: 10px 0 24px;
+  font-size: 13px;
+  color: #6b7280;
+  line-height: 1.6;
+}
+
+.h5-form-success-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: #e8f7ee;
+  color: #16a34a;
+  font-size: 34px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.h5-form-success-actions {
+  display: grid;
+  gap: 12px;
+}

@@ -85,6 +85,7 @@ import StoreManagement from '../views/p2/StoreManagement';
 import DiyPageList from '../views/diy/DiyPageList';
 import DiyPageEditor from '../views/diy/DiyPageEditor';
 import FormDesigner from '../views/p3/FormDesigner';
+import FormEditor from '../views/p3/FormEditor';
 import PluginMarket from '../views/p3/PluginMarket';
 import LanguageManager from '../views/p3/LanguageManager';
 import AppNavConfig from '../views/p3/AppNavConfig';
@@ -202,6 +203,8 @@ const router = createBrowserRouter([
       { path: 'diy-pages', element: <DiyPageList /> },
       { path: 'diy-pages/:id/edit', element: <DiyPageEditor /> },
       { path: 'form-designer', element: <FormDesigner /> },
+      { path: 'form-designer/create', element: <FormEditor /> },
+      { path: 'form-designer/:id/edit', element: <FormEditor /> },
       { path: 'plugin-market', element: <PluginMarket /> },
       { path: 'languages', element: <LanguageManager /> },
       { path: 'app-nav', element: <AppNavConfig /> },

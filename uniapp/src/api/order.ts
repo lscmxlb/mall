@@ -1,4 +1,5 @@
 import { http } from './client';
+import { t } from '@/i18n';
 
 export interface OrderItem {
   id: number;
@@ -128,7 +129,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] || status;
+  return STATUS_LABELS[status] ? t(STATUS_LABELS[status]) : status;
 }
 
 export const orderApi = {
@@ -200,11 +201,11 @@ export async function payOrderConfirm(
   // #ifdef H5
   if (!result.debug && result.mweb_url) {
     window.location.href = result.mweb_url;
-    return '已跳转完成支付';
+    return t('已跳转完成支付');
   }
   // #endif
   const sync = await orderApi.syncPay(orderId, paymentMethod);
-  return sync.message || '支付成功';
+  return sync.message || t('支付成功');
 }
 
 /**
@@ -220,7 +221,7 @@ export async function pickPayChannel(): Promise<'wechat' | 'yspay' | null> {
     channels = [{ code: 'wechat', name: '微信支付', enabled: true }];
   }
   if (!channels.length) {
-    uni.showToast({ title: '暂无可用的支付通道', icon: 'none' });
+    uni.showToast({ title: t('暂无可用的支付通道'), icon: 'none' });
     return null;
   }
   if (channels.length === 1) {
@@ -249,7 +250,7 @@ function requestWechatPayment(params: Record<string, string>): Promise<void> {
       success: () => resolve(),
       fail: (err: any) => {
         const msg = String(err?.errMsg || '');
-        reject(new Error(msg.includes('cancel') ? '支付已取消' : '支付失败'));
+        reject(new Error(msg.includes('cancel') ? t('支付已取消') : t('支付失败')));
       },
     } as any);
   });

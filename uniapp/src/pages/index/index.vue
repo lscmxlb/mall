@@ -4,7 +4,7 @@
     <view class="search-bar">
       <view class="search-input" @click="goSearch">
         <text class="search-icon">🔍</text>
-        <text class="search-placeholder">搜索商品</text>
+        <text class="search-placeholder">{{ $t("搜索商品") }}</text>
       </view>
     </view>
 
@@ -36,21 +36,21 @@
           <image v-if="item.icon_url" class="nav-icon-img" :src="mediaUrl(item.icon_url)" mode="aspectFit" />
           <text v-else>{{ item.icon }}</text>
         </view>
-        <text class="nav-label">{{ item.title }}</text>
+        <text class="nav-label">{{ $t(item.title) }}</text>
       </view>
     </view>
 
     <!-- 推荐商品 -->
     <view class="section-header">
-      <text class="section-title">推荐商品</text>
-      <text class="section-more" @click="goMore">查看更多 ›</text>
+      <text class="section-title">{{ $t("推荐商品") }}</text>
+      <text class="section-more" @click="goMore">{{ $t("查看更多 ›") }}</text>
     </view>
 
     <view v-if="loading && !products.length" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
     <view v-else-if="!products.length" class="state-tip">
-      <text>暂无推荐商品</text>
+      <text>{{ $t("暂无推荐商品") }}</text>
     </view>
     <view v-else class="product-grid">
       <view v-for="product in products" :key="product.id" class="product-grid-item">
@@ -58,10 +58,10 @@
       </view>
     </view>
     <view v-if="products.length && !hasMore" class="state-tip">
-      <text>没有更多了</text>
+      <text>{{ $t("没有更多了") }}</text>
     </view>
     <view v-if="products.length && loading" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
   </view>
 </template>
@@ -73,6 +73,8 @@ import ProductCard from '@/components/ProductCard.vue';
 import { mediaUrl, productApi, type Product } from '@/api/product';
 import { http } from '@/api/client';
 import { refreshCartBadge } from '@/store/cart';
+import { t } from '@/i18n';
+import { appnavApi, type AppNavItem } from '@/api/appnav';
 
 interface Slide {
   id: number;
@@ -93,15 +95,16 @@ interface NavEntry {
   icon: string;
   icon_url?: string;
   link?: string;
+  target_type?: 'page' | 'url' | 'miniapp';
 }
 
 const PAGE_SIZE = 10;
 
 const staticNavs: NavEntry[] = [
-  { title: '全部商品', icon: '📦', link: '/pages/product/list' },
-  { title: '热门推荐', icon: '🔥', link: '/pages/product/list' },
-  { title: '新品上架', icon: '🆕', link: '/pages/product/list' },
-  { title: '购物车', icon: '🛒', link: '/pages/cart/index' },
+  { title: t('全部商品'), icon: '📦', link: '/pages/product/list' },
+  { title: t('热门推荐'), icon: '🔥', link: '/pages/product/list' },
+  { title: t('新品上架'), icon: '🆕', link: '/pages/product/list' },
+  { title: t('购物车'), icon: '🛒', link: '/pages/cart/index' },
 ];
 
 const slides = ref<Slide[]>([]);
@@ -141,7 +144,27 @@ async function loadSlides() {
   }
 }
 
+function navFromConfig(item: AppNavItem): NavEntry {
+  const isImage = /^https?:\/\//.test(item.icon || '');
+  return {
+    title: item.nav_name || item.name || '',
+    icon: isImage ? '📌' : item.icon || '📌',
+    icon_url: isImage ? item.icon : undefined,
+    link: item.target_path,
+    target_type: item.target_type,
+  };
+}
+
 async function loadQuickNav() {
+  try {
+    const configured = await appnavApi.home();
+    if (configured.length) {
+      navItems.value = configured.slice(0, 8).map(navFromConfig);
+      return;
+    }
+  } catch {
+    // 配置接口不可用时回退到运营快捷入口
+  }
   try {
     const data = await http.get<QuickNavItem[] | { results: QuickNavItem[] }>('/api/display/quick-nav/', {
       auth: false,
@@ -187,9 +210,19 @@ function goSlide(slide: Slide) {
 }
 
 function goNav(item: NavEntry) {
-  if (item.link) {
-    navigateToLink(item.link);
+  if (!item.link) return;
+  if (item.target_type === 'url') {
+    uni.navigateTo({ url: `/pages/webview/index?url=${encodeURIComponent(item.link)}` });
+    return;
   }
+  if (item.target_type === 'miniapp') {
+    (uni as any).navigateToMiniProgram({
+      appId: item.link,
+      fail: () => uni.showToast({ title: t('无法打开目标小程序'), icon: 'none' }),
+    });
+    return;
+  }
+  navigateToLink(item.link);
 }
 
 function goMore() {

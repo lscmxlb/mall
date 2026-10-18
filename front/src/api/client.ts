@@ -78,15 +78,21 @@ function csrfFetch(
         if (data.detail?.includes('CSRF')) {
           message.error('CSRF验证失败，请刷新页面后重试');
         }
-        reject(new Error(data.detail || data.message || 'Forbidden'));
+        const error = new Error(data.detail || data.message || 'Forbidden');
+        (error as any).status = status;
+        (error as any).data = data;
+        reject(error);
         return;
       }
 
       if (!resp.ok) {
         const data = JSON.parse(xhr.responseText || '{}');
-        reject(new Error(
+        const error = new Error(
           data.message || data.detail || data.error || `${status} ${xhr.statusText}`,
-        ));
+        );
+        (error as any).status = status;
+        (error as any).data = data;
+        reject(error);
         return;
       }
 

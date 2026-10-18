@@ -8,14 +8,14 @@
           v-model="keyword"
           class="search-field"
           type="text"
-          placeholder="搜索商品"
+          :placeholder="$t('搜索商品')"
           placeholder-class="search-placeholder"
           confirm-type="search"
           @confirm="handleSearch"
         />
         <text v-if="keyword" class="search-clear" @click="clearKeyword">✕</text>
       </view>
-      <text class="search-action" @click="handleSearch">搜索</text>
+      <text class="search-action" @click="handleSearch">{{ $t("搜索") }}</text>
     </view>
 
     <!-- 排序 -->
@@ -27,16 +27,16 @@
         :class="{ active: ordering === tab.key }"
         @click="changeOrdering(tab.key)"
       >
-        <text>{{ tab.title }}</text>
+        <text>{{ $t(tab.title) }}</text>
       </view>
     </view>
 
     <!-- 结果 -->
     <view v-if="loading && !products.length" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
     <view v-else-if="!products.length" class="state-tip">
-      <text>没有找到相关商品</text>
+      <text>{{ $t("没有找到相关商品") }}</text>
     </view>
     <view v-else class="product-grid">
       <view v-for="product in products" :key="product.id" class="product-grid-item">
@@ -44,10 +44,10 @@
       </view>
     </view>
     <view v-if="products.length && !hasMore" class="state-tip">
-      <text>没有更多了</text>
+      <text>{{ $t("没有更多了") }}</text>
     </view>
     <view v-if="products.length && loading" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
   </view>
 </template>
@@ -57,6 +57,7 @@ import { ref } from 'vue';
 import { onLoad, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app';
 import ProductCard from '@/components/ProductCard.vue';
 import { productApi, type Product, type ProductListParams } from '@/api/product';
+import { t } from '@/i18n';
 
 const PAGE_SIZE = 20;
 
@@ -104,9 +105,9 @@ onReachBottom(() => {
 });
 
 function updateTitle() {
-  let title = '商品列表';
-  if (keyword.value) title = `搜索：${keyword.value}`;
-  else if (categoryId.value) title = '分类商品';
+  let title = t('商品列表');
+  if (keyword.value) title = `${t('搜索')}：${keyword.value}`;
+  else if (categoryId.value) title = t('分类商品');
   uni.setNavigationBarTitle({ title });
 }
 

@@ -69,7 +69,6 @@ INSTALLED_APPS = [
     # P3 apps
     'diy',
     'form',
-    'plugins',
     'appnav',
     'storage',
     # P4 apps

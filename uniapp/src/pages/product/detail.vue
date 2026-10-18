@@ -22,19 +22,19 @@
         <view class="price-row">
           <text class="price">¥{{ displayPrice }}</text>
           <text v-if="displayOriginalPrice" class="price-original">¥{{ displayOriginalPrice }}</text>
-          <text v-if="showPriceRange" class="price-range">起</text>
+          <text v-if="showPriceRange" class="price-range">{{ $t("起") }}</text>
         </view>
         <text class="title">{{ product.title }}</text>
         <text v-if="product.summary" class="summary">{{ product.summary }}</text>
         <view class="meta-row">
-          <text class="meta">库存 {{ displayStock }}</text>
+          <text class="meta">{{ $t("库存") }} {{ displayStock }}</text>
           <text v-if="product.material_type_display" class="meta">{{ product.material_type_display }}</text>
         </view>
       </view>
 
       <!-- SKU 选择 -->
       <view v-if="activeSkus.length" class="card sku-card">
-        <text class="card-title">选择规格</text>
+        <text class="card-title">{{ $t("选择规格") }}</text>
         <view class="sku-list">
           <view
             v-for="sku in activeSkus"
@@ -44,14 +44,14 @@
             @click="selectSku(sku)"
           >
             <text class="sku-name">{{ sku.spec_display || sku.code }}</text>
-            <text class="sku-stock">{{ sku.stock > 0 ? `库存${sku.stock}` : '售罄' }}</text>
+            <text class="sku-stock">{{ sku.stock > 0 ? $t('库存') + sku.stock : $t('售罄') }}</text>
           </view>
         </view>
       </view>
 
       <!-- 数量 -->
       <view class="card qty-card">
-        <text class="card-title">购买数量</text>
+        <text class="card-title">{{ $t("购买数量") }}</text>
         <view class="stepper">
           <view class="stepper-btn" :class="{ disabled: quantity <= 1 }" @click="decrease">−</view>
           <text class="stepper-value">{{ quantity }}</text>
@@ -61,30 +61,30 @@
 
       <!-- 详情简介 -->
       <view v-if="product.content" class="card detail-card">
-        <text class="card-title">商品详情</text>
+        <text class="card-title">{{ $t("商品详情") }}</text>
         <rich-text class="detail-content" :nodes="product.content" />
       </view>
     </template>
 
     <view v-else-if="loading" class="state-tip">
-      <text>加载中...</text>
+      <text>{{ $t("加载中...") }}</text>
     </view>
     <view v-else class="state-tip">
-      <text>商品不存在或已下架</text>
+      <text>{{ $t("商品不存在或已下架") }}</text>
     </view>
 
     <!-- 底部操作栏 -->
     <view class="action-bar">
       <view class="action-cart" @click="goCart">
         <text class="action-cart-icon">🛒</text>
-        <text class="action-cart-label">购物车</text>
+        <text class="action-cart-label">{{ $t("购物车") }}</text>
       </view>
       <view
         class="action-btn"
         :class="{ disabled: soldOut || loading }"
         @click="handleAddToCart"
       >
-        <text>{{ soldOut ? '已售罄' : needSelectSku && !selectedSku ? '请选择规格' : '加入购物车' }}</text>
+        <text>{{ soldOut ? $t('已售罄') : needSelectSku && !selectedSku ? $t('请选择规格') : $t('加入购物车') }}</text>
       </view>
     </view>
     <view class="action-bar-holder" />
@@ -98,6 +98,7 @@ import { formatPrice, mediaUrl, productApi, type Product, type Sku } from '@/api
 import { cartApi } from '@/api/cart';
 import { requireLogin } from '@/store/auth';
 import { refreshCartBadge } from '@/store/cart';
+import { t } from '@/i18n';
 
 const product = ref<Product | null>(null);
 const imageUrls = ref<string[]>([]);
@@ -172,7 +173,7 @@ async function loadDetail(id: number) {
     if (skus.length === 1) {
       selectedSkuId.value = skus[0].id;
     }
-    uni.setNavigationBarTitle({ title: detail.title || '商品详情' });
+    uni.setNavigationBarTitle({ title: detail.title || t('商品详情') });
   } catch {
     product.value = null;
   }
@@ -193,7 +194,7 @@ function increase() {
   if (quantity.value < maxQuantity.value) {
     quantity.value += 1;
   } else {
-    uni.showToast({ title: `最多可购 ${maxQuantity.value} 件`, icon: 'none' });
+    uni.showToast({ title: `${t('最多可购')} ${maxQuantity.value} ${t('件')}`, icon: 'none' });
   }
 }
 
@@ -206,16 +207,16 @@ async function handleAddToCart() {
   if (soldOut.value) return;
   if (!requireLogin()) return;
   if (needSelectSku.value && !selectedSku.value) {
-    uni.showToast({ title: '请选择商品规格', icon: 'none' });
+    uni.showToast({ title: t('请选择商品规格'), icon: 'none' });
     return;
   }
   adding.value = true;
   try {
     await cartApi.add(product.value.id, selectedSku.value?.id ?? null, quantity.value);
     refreshCartBadge();
-    uni.showToast({ title: '已加入购物车', icon: 'success' });
+    uni.showToast({ title: t('已加入购物车'), icon: 'success' });
   } catch (err: any) {
-    uni.showToast({ title: err?.message || '操作失败', icon: 'none' });
+    uni.showToast({ title: err?.message || t('操作失败'), icon: 'none' });
   }
   adding.value = false;
 }

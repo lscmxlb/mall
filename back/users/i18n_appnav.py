@@ -1,0 +1,53 @@
+"""APP 导航管理端与小程序端新增文案。"""
+
+APPNAV_MESSAGES = {
+    '对应小程序原生 TabBar：仅同步文案与图标，页面顺序仍由小程序工程决定。':
+        'Maps to the native mini-program TabBar: only text and icons sync; page order is defined by the mini-program project.',
+    '首页快捷入口宫格，按排序值从小到大展示，建议配置 4–8 项。':
+        'Home page quick-entry grid, ordered by ascending sort value; 4–8 items recommended.',
+    '个人中心功能菜单，可配置是否需要登录后访问。':
+        'Profile menu; each item can require sign-in.',
+    '小程序页面': 'Mini-program page',
+    '其他小程序': 'Other mini program',
+    '首页 /pages/index/index': 'Home /pages/index/index',
+    '分类 /pages/category/index': 'Categories /pages/category/index',
+    '购物车 /pages/cart/index': 'Cart /pages/cart/index',
+    '我的 /pages/user/index': 'Profile /pages/user/index',
+    '商品列表 /pages/product/list': 'Product list /pages/product/list',
+    '我的订单 /pages/order/list': 'My orders /pages/order/list',
+    '收货地址 /pages/address/list': 'Shipping addresses /pages/address/list',
+    '外部网页 /pages/webview/index?url=…': 'External web page /pages/webview/index?url=…',
+    '获取导航配置失败': 'Failed to load navigation configuration',
+    '排序失败': 'Failed to reorder',
+    '目标': 'Target',
+    '确认删除该导航项？': 'Delete this navigation item?',
+    '目标小程序 AppID 或路径': 'Target mini-program AppID or path',
+    '导航配置': 'Navigation configuration',
+    '添加导航项': 'Add navigation item',
+    '导航项': 'Navigation item',
+    '新增底部导航栏导航项': 'Add bottom tab bar item',
+    '编辑底部导航栏导航项': 'Edit bottom tab bar item',
+    '新增首页导航导航项': 'Add home navigation item',
+    '编辑首页导航导航项': 'Edit home navigation item',
+    '新增个人中心导航导航项': 'Add profile navigation item',
+    '编辑个人中心导航导航项': 'Edit profile navigation item',
+    '请输入导航名称': 'Enter a navigation name',
+    '显示在小程序上的文案': 'Text shown in the mini program',
+    '请输入图标': 'Enter an icon',
+    '图标类名或图片 URL': 'Icon class name or image URL',
+    '选中时使用的图标，可留空': 'Icon used when selected (optional)',
+    '请输入目标路径': 'Enter the target path',
+    '外部链接需以 http:// 或 https:// 开头': 'External links must start with http:// or https://',
+    '数值越小越靠前': 'Lower values appear first',
+    '未配置或接口不可用时保留 pages.json 默认文案':
+        'Keeps the pages.json default text when unconfigured or the API is unavailable',
+    '语言': 'Language',
+    '无法打开目标小程序': 'Unable to open the target mini program',
+    '搜索入口 --': 'Search entry --',
+    '轮播图 --': 'Banner --',
+    '快捷入口 --': 'Quick entries --',
+    '推荐商品 --': 'Recommended products --',
+    '轮播加载失败不阻塞首页': 'Banner load failure does not block the home page',
+    '配置接口不可用时回退到运营快捷入口':
+        'Falls back to operation quick entries when the configuration API is unavailable',
+}

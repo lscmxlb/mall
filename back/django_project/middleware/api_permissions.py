@@ -209,7 +209,13 @@ class GlobalAPIPermissionMiddleware:
             '/api/display/slides/',  # Public slides
             '/api/display/navigation/',  # Public navigation
             '/api/display/quick-nav/',  # Public quick-nav
+            '/api/appnav/tabbar/',  # 小程序底部导航（公开读取）
+            '/api/appnav/home/',  # 小程序首页导航（公开读取）
+            '/api/appnav/center/',  # 小程序个人中心导航（公开读取）
             '/api/diy/pages/',  # DIY 页面公开渲染（仅已发布）
+            '/api/forms/',  # 表单填写页公开访问（仅已发布表单）
+            '/api/i18n/languages/',  # 多语言：启用语言列表
+            '/api/i18n/messages/',  # 多语言：公开词典（管理端 /api/i18n/admin/ 仍走认证）
             '/api/products/categories/',  # Product categories (public)
             '/api/reviews/',  # Product reviews (public read)
             '/api/interaction/search/hot/',  # Hot search terms (public)

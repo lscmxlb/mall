@@ -10,13 +10,13 @@
       <view v-else class="product-card-placeholder">
         <text>📦</text>
       </view>
-      <text v-if="product.is_featured" class="product-card-tag">热门</text>
+      <text v-if="product.is_featured" class="product-card-tag">{{ $t("热门") }}</text>
     </view>
     <view class="product-card-info">
       <text class="product-card-title">{{ product.title }}</text>
       <view class="product-card-bottom">
         <text class="product-card-price">¥{{ formatPrice(product.price_min) }}</text>
-        <text v-if="hasPriceRange" class="product-card-price-sub">起</text>
+        <text v-if="hasPriceRange" class="product-card-price-sub">{{ $t("起") }}</text>
       </view>
     </view>
   </view>

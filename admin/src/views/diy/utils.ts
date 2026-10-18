@@ -51,6 +51,12 @@ export function validateComponents(components: DiyComponent[]): string | null {
       if (items.some((item: any) => !String(item.title || '').trim()))
         return `${prefix}导航标题不能为空`;
     }
+    if (type === 'menu_products') {
+      const groups = props.groups || [];
+      if (!groups.length) return `${prefix}至少添加一个分类分组`;
+      if (groups.some((group: any) => !String(group.title || '').trim()))
+        return `${prefix}分组名称不能为空`;
+    }
     if (type === 'notice' && !String(props.text || '').trim()) return `${prefix}公告内容不能为空`;
     if (type === 'countdown' && !props.end_time) return `${prefix}请选择结束时间`;
     if (type === 'video' && !String(props.url || '').trim()) return `${prefix}请填写视频地址`;

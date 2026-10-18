@@ -3,24 +3,24 @@
     <!-- 未登录 -->
     <view v-if="!loggedIn" class="placeholder">
       <text class="ph-icon">🛒</text>
-      <text class="ph-title">登录后查看购物车</text>
-      <text class="ph-desc">账号购物车数据跨端同步</text>
-      <button class="ph-btn" size="mini" @click="goLogin">去登录</button>
+      <text class="ph-title">{{ $t("登录后查看购物车") }}</text>
+      <text class="ph-desc">{{ $t("账号购物车数据跨端同步") }}</text>
+      <button class="ph-btn" size="mini" @click="goLogin">{{ $t("去登录") }}</button>
     </view>
 
     <!-- 空购物车 -->
     <view v-else-if="!loading && items.length === 0" class="placeholder">
       <text class="ph-icon">🛒</text>
-      <text class="ph-title">购物车还是空的</text>
-      <text class="ph-desc">去挑选喜欢的商品吧</text>
-      <button class="ph-btn" size="mini" @click="goShopping">去逛逛</button>
+      <text class="ph-title">{{ $t("购物车还是空的") }}</text>
+      <text class="ph-desc">{{ $t("去挑选喜欢的商品吧") }}</text>
+      <button class="ph-btn" size="mini" @click="goShopping">{{ $t("去逛逛") }}</button>
     </view>
 
     <!-- 购物车列表 -->
     <template v-else>
       <view class="toolbar">
-        <text class="toolbar-count">共 {{ items.length }} 种商品</text>
-        <text class="toolbar-edit" @click="editMode = !editMode">{{ editMode ? '完成' : '编辑' }}</text>
+        <text class="toolbar-count">{{ $t("共") }} {{ items.length }} {{ $t("种商品") }}</text>
+        <text class="toolbar-edit" @click="editMode = !editMode">{{ editMode ? $t('完成') : $t('编辑') }}</text>
       </view>
 
       <view class="list">
@@ -62,7 +62,7 @@
           <view class="check" :class="{ checked: allSelected }">
             <text v-if="allSelected" class="check-mark">✓</text>
           </view>
-          <text class="check-all-text">全选</text>
+          <text class="check-all-text">{{ $t("全选") }}</text>
         </view>
 
         <template v-if="editMode">
@@ -71,19 +71,19 @@
             :class="{ disabled: selectedIds.length === 0 }"
             @click="removeSelected"
           >
-            删除所选({{ selectedIds.length }})
+            {{ $t("删除所选") }}({{ selectedIds.length }})
           </view>
         </template>
         <template v-else>
           <view class="bottom-total">
-            合计：<text class="amount">¥{{ totalAmount }}</text>
+            {{ $t("合计：") }}<text class="amount">¥{{ totalAmount }}</text>
           </view>
           <view
             class="bottom-btn primary"
             :class="{ disabled: selectedIds.length === 0 }"
             @click="goCheckout"
           >
-            去结算({{ selectedIds.length }})
+            {{ $t("去结算") }}({{ selectedIds.length }})
           </view>
         </template>
       </view>
@@ -98,6 +98,7 @@ import { authState } from '@/store/auth';
 import { refreshCartBadge } from '@/store/cart';
 import { cartApi, cartItemPrice, cartItemSubtotal, type CartItem } from '@/api/cart';
 import { formatPrice, mediaUrl } from '@/api/product';
+import { t } from '@/i18n';
 
 const loggedIn = computed(() => !!authState.token);
 const loading = ref(false);
@@ -176,8 +177,8 @@ async function changeQty(item: CartItem, delta: number) {
 function removeSelected() {
   if (selectedIds.value.length === 0) return;
   uni.showModal({
-    title: '删除商品',
-    content: `确定删除所选 ${selectedIds.value.length} 件商品吗？`,
+    title: t('删除商品'),
+    content: `${t('确定删除所选')} ${selectedIds.value.length} ${t('件商品吗？')}`,
     success: async (res) => {
       if (!res.confirm) return;
       try {
@@ -195,7 +196,7 @@ function removeSelected() {
 
 function goCheckout() {
   if (selectedIds.value.length === 0) {
-    uni.showToast({ title: '请先选择商品', icon: 'none' });
+    uni.showToast({ title: t('请先选择商品'), icon: 'none' });
     return;
   }
   uni.navigateTo({ url: `/pages/order/checkout?ids=${selectedIds.value.join(',')}` });

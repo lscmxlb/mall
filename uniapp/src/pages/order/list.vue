@@ -9,7 +9,7 @@
         :class="{ active: activeTab === tab.key }"
         @click="switchTab(tab.key)"
       >
-        <text>{{ tab.label }}</text>
+        <text>{{ $t(tab.label) }}</text>
       </view>
     </view>
 
@@ -21,7 +21,7 @@
           <text class="status" :class="'st-' + order.status">{{ statusLabel(order.status) }}</text>
         </view>
         <view class="card-body">
-          <text class="goods-count">共 {{ order.items_count }} 件商品</text>
+          <text class="goods-count">{{ $t("共") }} {{ order.items_count }} {{ $t("件商品") }}</text>
           <text class="amount">¥{{ Number(order.final_amount).toFixed(2) }}</text>
         </view>
         <view class="card-foot">
@@ -32,28 +32,28 @@
               class="card-btn"
               @click.stop="handlePay(order)"
             >
-              去支付
+              {{ $t("去支付") }}
             </view>
             <view
               v-if="order.status === 'shipped'"
               class="card-btn"
               @click.stop="handleConfirm(order)"
             >
-              确认收货
+              {{ $t("确认收货") }}
             </view>
           </view>
         </view>
       </view>
-      <view v-if="!hasMore" class="list-end">没有更多订单了</view>
-      <view v-else-if="loadingMore" class="list-end">加载中…</view>
+      <view v-if="!hasMore" class="list-end">{{ $t("没有更多订单了") }}</view>
+      <view v-else-if="loadingMore" class="list-end">{{ $t("加载中…") }}</view>
     </view>
 
     <!-- 空态 -->
     <view v-else-if="!loading" class="placeholder">
       <text class="ph-icon">📦</text>
-      <text class="ph-title">暂无订单</text>
-      <text class="ph-desc">快去挑选喜欢的商品吧</text>
-      <button class="ph-btn" size="mini" @click="goShopping">去逛逛</button>
+      <text class="ph-title">{{ $t("暂无订单") }}</text>
+      <text class="ph-desc">{{ $t("快去挑选喜欢的商品吧") }}</text>
+      <button class="ph-btn" size="mini" @click="goShopping">{{ $t("去逛逛") }}</button>
     </view>
   </view>
 </template>
@@ -63,6 +63,7 @@ import { ref } from 'vue';
 import { onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app';
 import { requireLogin } from '@/store/auth';
 import { orderApi, payOrderConfirm, pickPayChannel, statusLabel, type Order } from '@/api/order';
+import { t } from '@/i18n';
 
 const TABS = [
   { key: '', label: '全部' },
@@ -154,20 +155,20 @@ async function handlePay(order: Order) {
     uni.showToast({ title: message, icon: 'success' });
     reload();
   } catch (e) {
-    const msg = (e as Error).message || '支付失败';
+    const msg = (e as Error).message || t('支付失败');
     uni.showToast({ title: msg, icon: 'none' });
   }
 }
 
 function handleConfirm(order: Order) {
   uni.showModal({
-    title: '确认收货',
-    content: '确认已收到商品吗？',
+    title: t('确认收货'),
+    content: t('确认已收到商品吗？'),
     success: async (res) => {
       if (!res.confirm) return;
       try {
         await orderApi.complete(order.id);
-        uni.showToast({ title: '已确认收货', icon: 'success' });
+        uni.showToast({ title: t('已确认收货'), icon: 'success' });
         reload();
       } catch (e) {
         uni.showToast({ title: (e as Error).message, icon: 'none' });

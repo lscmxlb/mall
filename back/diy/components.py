@@ -12,6 +12,8 @@ from .sanitizer import is_safe_url, sanitize_html
 
 MAX_COMPONENTS = 60
 MAX_LIST_ITEMS = 24
+MAX_MENU_GROUPS = 15
+MAX_MENU_PRODUCTS = 20
 
 COMPONENT_TYPES = {
     'banner': '轮播图',
@@ -20,6 +22,7 @@ COMPONENT_TYPES = {
     'nav': '图标导航',
     'product_grid': '商品橱窗',
     'category_nav': '分类导航',
+    'menu_products': '分类点单',
     'spacer': '辅助空白',
     'notice': '公告条',
     'countdown': '倒计时',
@@ -59,6 +62,18 @@ def _int(value, default, low, high, label):
         raise serializers.ValidationError(f'{label}必须是整数')
     if number < low or number > high:
         raise serializers.ValidationError(f'{label}需在 {low}-{high} 之间')
+    return number
+
+
+def _optional_int(value, label):
+    if value is None or value == '':
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise serializers.ValidationError(f'{label}必须是整数')
+    if number <= 0:
+        raise serializers.ValidationError(f'{label}不合法')
     return number
 
 
@@ -203,6 +218,36 @@ def _normalize_category_nav(props, index):
     }
 
 
+def _normalize_menu_products(props, index):
+    groups = _items(props.get('groups'), '分类分组', 1, MAX_MENU_GROUPS)
+    clean = []
+    for group_index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            _error(index, f'第 {group_index + 1} 个分类分组格式不正确')
+        title = _text(group.get('title'), 20, '分组标题', required=True)
+        icon = _text(group.get('icon'), 20, '分组图标')
+        if icon and (icon.startswith('http') or icon.startswith('/')) and not is_safe_url(icon):
+            _error(index, f'分组「{title}」的图标地址不合法')
+        clean.append({
+            'category_id': _optional_int(group.get('category_id'), '分组分类'),
+            'title': title,
+            'subtitle': _text(group.get('subtitle'), 60, '分组副标题'),
+            'badge': _text(group.get('badge'), 10, '分组角标'),
+            'icon': icon,
+            'product_ids': _int_list(
+                group.get('product_ids'), f'分组「{title}」的商品', MAX_MENU_PRODUCTS
+            ),
+        })
+    return {
+        'groups': clean,
+        'show_description': _bool(props.get('show_description'), True),
+        'show_tags': _bool(props.get('show_tags'), True),
+        'show_original_price': _bool(props.get('show_original_price'), True),
+        'height': _int(props.get('height'), 520, 300, 900, '区块高度'),
+        'bg_color': _color(props.get('bg_color'), '背景色'),
+    }
+
+
 def _normalize_spacer(props, index):
     return {
         'height': _int(props.get('height'), 20, 4, 200, '空白高度'),
@@ -276,6 +321,7 @@ NORMALIZERS = {
     'nav': _normalize_nav,
     'product_grid': _normalize_product_grid,
     'category_nav': _normalize_category_nav,
+    'menu_products': _normalize_menu_products,
     'spacer': _normalize_spacer,
     'notice': _normalize_notice,
     'countdown': _normalize_countdown,
@@ -319,12 +365,23 @@ def normalize_components(raw):
 def _product_card(product):
     skus = [sku for sku in product.skus.all() if sku.is_active]
     prices = [sku.price for sku in skus]
+    cheapest = min(skus, key=lambda sku: sku.price) if skus else None
+    original_price = getattr(cheapest, 'original_price', None)
+    spec_names = []
+    for sku in skus:
+        for spec in sku.specs.all():
+            if spec.name not in spec_names:
+                spec_names.append(spec.name)
     image = getattr(product, 'featured_image', None)
     return {
         'id': product.id,
         'title': product.title,
+        'summary': product.summary or '',
+        'tags': [tag.name for tag in product.tags.all()][:6],
+        'spec_display': ' / '.join(spec_names[:8]),
         'price_min': str(min(prices)) if prices else '0',
         'price_max': str(max(prices)) if prices else '0',
+        'original_price': str(original_price) if original_price else '',
         'featured_image': {'url': image.url} if image else None,
     }
 
@@ -339,10 +396,35 @@ def _enrich_product_grid(props):
     products = (
         Product.objects.filter(id__in=ids, status='published', mall_listing__status='on_sale')
         .select_related('featured_image')
-        .prefetch_related('skus')
+        .prefetch_related('skus__specs', 'tags')
     )
     found = {product.id: product for product in products}
     props['products'] = [_product_card(found[pid]) for pid in ids if pid in found]
+
+
+def _enrich_menu_products(props):
+    from products.models import Product
+
+    groups = props.get('groups') or []
+    all_ids = []
+    for group in groups:
+        for pid in group.get('product_ids') or []:
+            if pid not in all_ids:
+                all_ids.append(pid)
+    found = {}
+    if all_ids:
+        products = (
+            Product.objects.filter(id__in=all_ids, status='published', mall_listing__status='on_sale')
+            .select_related('featured_image')
+            .prefetch_related('skus__specs', 'tags')
+        )
+        found = {product.id: product for product in products}
+    for group in groups:
+        group['products'] = [
+            _product_card(found[pid])
+            for pid in group.get('product_ids') or []
+            if pid in found
+        ]
 
 
 def _enrich_category_nav(props):
@@ -404,6 +486,8 @@ def enrich_components(components):
             continue
         if component_type == 'product_grid':
             _enrich_product_grid(props)
+        elif component_type == 'menu_products':
+            _enrich_menu_products(props)
         elif component_type == 'category_nav':
             _enrich_category_nav(props)
         elif component_type == 'coupon':

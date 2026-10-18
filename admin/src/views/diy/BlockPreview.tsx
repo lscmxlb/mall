@@ -2,7 +2,7 @@ import React from 'react';
 import { Carousel } from 'antd';
 import { COMPONENT_META, type DiyComponent } from './types';
 import { assetUrl, formatCountdown } from './utils';
-import { couponValueText, type RefCategory, type RefCoupon, type RefProduct } from './reference';
+import { couponValueText, productOriginalPrice, productSpecText, type RefCategory, type RefCoupon, type RefProduct } from './reference';
 
 interface BlockPreviewProps {
   component: DiyComponent;
@@ -31,6 +31,7 @@ const Placeholder: React.FC<{ text: string }> = ({ text }) => (
 
 const BlockPreview: React.FC<BlockPreviewProps> = ({ component, products, categories, coupons, now }) => {
   const { type, props } = component;
+  const [activeMenuIndex, setActiveMenuIndex] = React.useState(0);
 
   if (type === 'banner') {
     const items = (props.items || []).filter((item: any) => item.image);
@@ -265,6 +266,116 @@ const BlockPreview: React.FC<BlockPreviewProps> = ({ component, products, catego
             ))}
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (type === 'menu_products') {
+    const configuredGroups = (props.groups || []).filter(
+      (group: any) => (group.product_ids || []).length > 0,
+    );
+    if (!configuredGroups.length) {
+      return <Placeholder text="分类点单：请为分类分组选择商品" />;
+    }
+    const active = configuredGroups[Math.min(activeMenuIndex, configuredGroups.length - 1)];
+    const activeProducts = (active.product_ids || [])
+      .map((id: number) => products.get(id))
+      .filter(Boolean) as RefProduct[];
+    return (
+      <div
+        className="diy-menu-preview"
+        style={{
+          height: Number(props.height) || 520,
+          background: props.bg_color || '#f5f6f7',
+        }}
+      >
+        <div className="diy-menu-preview-rail">
+          {configuredGroups.map((group: any, index: number) => {
+            const isImage =
+              group.icon && (group.icon.startsWith('http') || group.icon.startsWith('/'));
+            return (
+              <button
+                type="button"
+                key={index}
+                className={`diy-menu-preview-cat${
+                  index === Math.min(activeMenuIndex, configuredGroups.length - 1)
+                    ? ' is-active'
+                    : ''
+                }`}
+                onClick={() => setActiveMenuIndex(index)}
+              >
+                <span className="diy-menu-preview-cat-label">
+                  {isImage ? (
+                    <img src={assetUrl(group.icon)} alt="" />
+                  ) : group.icon ? (
+                    <span>{group.icon}</span>
+                  ) : null}
+                  <span>{group.title}</span>
+                </span>
+                {group.badge && <span className="diy-menu-preview-badge">{group.badge}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="diy-menu-preview-main">
+          <div className="diy-menu-preview-head">
+            <div className="diy-menu-preview-title">{active.title}</div>
+            {active.subtitle && (
+              <div className="diy-menu-preview-subtitle">{active.subtitle}</div>
+            )}
+          </div>
+          <div className="diy-menu-preview-list">
+            {activeProducts.length === 0 ? (
+              <Placeholder text="该分类暂无在售商品" />
+            ) : (
+              activeProducts.map((product) => {
+                const price = Number(product.price_min || 0);
+                const originalPrice = productOriginalPrice(product);
+                return (
+                  <div className="diy-menu-preview-card" key={product.id}>
+                    <div className="diy-menu-preview-img">
+                      {product.featured_image?.url ? (
+                        <img
+                          src={assetUrl(product.featured_image.url)}
+                          alt={product.title}
+                        />
+                      ) : (
+                        <span>📦</span>
+                      )}
+                    </div>
+                    <div className="diy-menu-preview-info">
+                      <div className="diy-menu-preview-name">{product.title}</div>
+                      {props.show_tags !== false && !!product.tags?.length && (
+                        <div className="diy-menu-preview-chips">
+                          {product.tags.slice(0, 3).map((tag) => (
+                            <span className="diy-menu-preview-chip" key={tag.id}>
+                              {tag.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {props.show_description !== false && product.summary && (
+                        <div className="diy-menu-preview-desc">{product.summary}</div>
+                      )}
+                      <div className="diy-menu-preview-spec">
+                        {productSpecText(product) || '默认规格'}
+                      </div>
+                      <div className="diy-menu-preview-bottom">
+                        <span className="diy-menu-preview-price">¥{price.toFixed(2)}</span>
+                        {props.show_original_price !== false && originalPrice > price && (
+                          <span className="diy-menu-preview-original">
+                            ¥{originalPrice.toFixed(2)}
+                          </span>
+                        )}
+                        <span className="diy-menu-preview-plus">＋</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
     );
   }

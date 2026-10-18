@@ -23,8 +23,8 @@ class Language(models.Model):
 
 
 class TranslationKey(models.Model):
-    """翻译键"""
-    key = models.CharField('翻译键', max_length=200, unique=True)
+    """翻译键（以源文案为键）"""
+    key = models.CharField('翻译键', max_length=500, unique=True)
     module = models.CharField('所属模块', max_length=50, blank=True, default='common')
     description = models.CharField('描述', max_length=200, blank=True, default='')
     created_at = models.DateTimeField('创建时间', auto_now_add=True)

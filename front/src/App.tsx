@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import H5TabBar from './components/TabBar';
+import { I18nProvider, LanguageSwitcher } from './i18n';
 
 // Pages
 import Home from './pages/Home';
@@ -21,36 +22,41 @@ import AftersaleList from './pages/AftersaleList';
 import Messages from './pages/Messages';
 import Settings from './pages/Settings';
 import DiyPage from './pages/diy/DiyPage';
+import FormPage from './pages/forms/FormPage';
 
 export default function H5App() {
   return (
-    <Router>
-      <div className="h5-app">
-        <Routes>
-          <Route path="/" element={<Navigate to="/h5" replace />} />
-          <Route path="/h5" element={<Home />} />
-          <Route path="/h5/login" element={<Login />} />
-          <Route path="/h5/register" element={<Register />} />
-          <Route path="/h5/products" element={<ProductList />} />
-          <Route path="/h5/products/:id" element={<ProductDetail />} />
-          <Route path="/h5/cart" element={<Cart />} />
-          <Route path="/h5/checkout" element={<Checkout />} />
-          <Route path="/h5/orders" element={<Orders />} />
-          <Route path="/h5/orders/:id" element={<OrderDetail />} />
-          <Route path="/h5/user" element={<User />} />
-          <Route path="/h5/addresses" element={<Addresses />} />
-          <Route path="/h5/coupons" element={<Coupons />} />
-          <Route path="/h5/favorites" element={<Favorites />} />
-          <Route path="/h5/aftersale" element={<AftersaleList />} />
-          <Route path="/h5/aftersale/apply/:orderId" element={<AftersaleApply />} />
-          <Route path="/h5/messages" element={<Messages />} />
-          <Route path="/h5/settings" element={<Settings />} />
-          <Route path="/h5/history" element={<Favorites />} />
-          <Route path="/diy/:pageCode" element={<DiyPage />} />
-          <Route path="*" element={<Navigate to="/h5" replace />} />
-        </Routes>
-        <H5TabBar />
-      </div>
-    </Router>
+    <I18nProvider>
+      <Router>
+        <div className="h5-app">
+          <Routes>
+            <Route path="/" element={<Navigate to="/h5" replace />} />
+            <Route path="/h5" element={<Home />} />
+            <Route path="/h5/login" element={<Login />} />
+            <Route path="/h5/register" element={<Register />} />
+            <Route path="/h5/products" element={<ProductList />} />
+            <Route path="/h5/products/:id" element={<ProductDetail />} />
+            <Route path="/h5/cart" element={<Cart />} />
+            <Route path="/h5/checkout" element={<Checkout />} />
+            <Route path="/h5/orders" element={<Orders />} />
+            <Route path="/h5/orders/:id" element={<OrderDetail />} />
+            <Route path="/h5/user" element={<User />} />
+            <Route path="/h5/addresses" element={<Addresses />} />
+            <Route path="/h5/coupons" element={<Coupons />} />
+            <Route path="/h5/favorites" element={<Favorites />} />
+            <Route path="/h5/aftersale" element={<AftersaleList />} />
+            <Route path="/h5/aftersale/apply/:orderId" element={<AftersaleApply />} />
+            <Route path="/h5/messages" element={<Messages />} />
+            <Route path="/h5/settings" element={<Settings />} />
+            <Route path="/h5/history" element={<Favorites />} />
+            <Route path="/diy/:pageCode" element={<DiyPage />} />
+            <Route path="/h5/forms/:code" element={<FormPage />} />
+            <Route path="*" element={<Navigate to="/h5" replace />} />
+          </Routes>
+          <H5TabBar />
+          <LanguageSwitcher />
+        </div>
+      </Router>
+    </I18nProvider>
   );
 }

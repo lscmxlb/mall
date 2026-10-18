@@ -288,15 +288,18 @@ export const ordersP2Api = {
 
 // Form API (P3)
 export const formApi = {
-  listPublic: () => apiClient.get('/api/form/list/'),
-  detailPublic: (formCode: string) => apiClient.get(`/api/form/${formCode}/`),
-  submitForm: (formCode: string, data: any) => apiClient.post(`/api/form/${formCode}/submit/`, data),
-  listFormsAdmin: () => apiClient.get('/api/form/admin/list/'),
-  createForm: (data: any) => apiClient.post('/api/form/admin/create/', data),
-  updateForm: (id: number, data: any) => apiClient.put(`/api/form/admin/${id}/update/`, data),
-  deleteForm: (id: number) => apiClient.delete(`/api/form/admin/${id}/delete/`),
-  getFormSubmissions: (formId: number) => apiClient.get(`/api/form/admin/${formId}/submissions/`),
-  deleteFormSubmission: (id: number) => apiClient.delete(`/api/form/admin/submissions/${id}/delete/`),
+  listPublic: () => apiClient.get('/forms/'),
+  detailPublic: (formCode: string) => apiClient.get(`/forms/${formCode}/`),
+  submitForm: (formCode: string, data: any) => apiClient.post(`/forms/${formCode}/submit/`, { data }),
+  listForms: (params?: Record<string, any>) => apiClient.get('/form/admin/list/', params),
+  getForm: (id: number) => apiClient.get(`/form/admin/${id}/`),
+  createForm: (data: any) => apiClient.post('/form/admin/create/', data),
+  updateForm: (id: number, data: any) => apiClient.put(`/form/admin/${id}/`, data),
+  deleteForm: (id: number) => apiClient.delete(`/form/admin/${id}/delete/`),
+  setFormStatus: (id: number, status: string) => apiClient.post(`/form/admin/${id}/status/`, { status }),
+  getFormSubmissions: (formId: number, params?: Record<string, any>) =>
+    apiClient.get(`/form/admin/${formId}/submissions/`, params),
+  deleteFormSubmission: (id: number) => apiClient.delete(`/form/admin/submissions/${id}/delete/`),
 };
 
 // DIY Page API (P3)
@@ -312,52 +315,51 @@ export const diyApi = {
   offline: (id: number) => apiClient.post(`/diy/admin/pages/${id}/offline/`, {}),
 };
 
-// Plugin API (P3)
-export const pluginApi = {
-  listPublic: (params?: Record<string, any>) => apiClient.get('/api/plugins/', params),
-  listPluginsAdmin: () => apiClient.get('/api/plugins/admin/list/'),
-  createPlugin: (data: any) => apiClient.post('/api/plugins/admin/create/', data),
-  updatePlugin: (id: number, data: any) => apiClient.put(`/api/plugins/admin/${id}/update/`, data),
-  deletePlugin: (id: number) => apiClient.delete(`/api/plugins/admin/${id}/delete/`),
-  installPlugin: (id: number) => apiClient.post(`/api/plugins/admin/${id}/install/`),
-  enablePlugin: (id: number) => apiClient.post(`/api/plugins/admin/${id}/enable/`),
-  disablePlugin: (id: number) => apiClient.post(`/api/plugins/admin/${id}/disable/`),
+// Service Plugin Market API (tenant plane, D25)
+export const pluginMarketApi = {
+  list: () => apiClient.get('/service-plugins/market/'),
+  detail: (code: string) => apiClient.get(`/service-plugins/market/${code}/`),
+  apply: (code: string, data: { credential_mode?: string; note?: string }) =>
+    apiClient.post(`/service-plugins/market/${code}/apply/`, data),
+  saveConfig: (code: string, config: Record<string, any>, clearSecrets: string[] = []) =>
+    apiClient.post(`/service-plugins/market/${code}/config/`, { config, clear_secrets: clearSecrets }),
+  toggle: (code: string, enabled: boolean) =>
+    apiClient.post(`/service-plugins/market/${code}/toggle/`, { enabled }),
 };
 
 // AppNav API (P3)
 export const appnavApi = {
-  listTabbar: () => apiClient.get('/api/appnav/tabbar/'),
-  listHomeNav: () => apiClient.get('/api/appnav/home/'),
-  listCenterNav: () => apiClient.get('/api/appnav/center/'),
-  listTabbarAdmin: () => apiClient.get('/api/appnav/admin/tabbar/'),
-  createTabbar: (data: any) => apiClient.post('/api/appnav/admin/tabbar/create/', data),
-  updateTabbar: (id: number, data: any) => apiClient.put(`/api/appnav/admin/tabbar/${id}/update/`, data),
-  deleteTabbar: (id: number) => apiClient.delete(`/api/appnav/admin/tabbar/${id}/delete/`),
-  listHomeNavAdmin: () => apiClient.get('/api/appnav/admin/home/'),
-  createHomeNav: (data: any) => apiClient.post('/api/appnav/admin/home/create/', data),
-  updateHomeNav: (id: number, data: any) => apiClient.put(`/api/appnav/admin/home/${id}/update/`, data),
-  deleteHomeNav: (id: number) => apiClient.delete(`/api/appnav/admin/home/${id}/delete/`),
-  listCenterNavAdmin: () => apiClient.get('/api/appnav/admin/center/'),
-  createCenterNav: (data: any) => apiClient.post('/api/appnav/admin/center/create/', data),
-  updateCenterNav: (id: number, data: any) => apiClient.put(`/api/appnav/admin/center/${id}/update/`, data),
-  deleteCenterNav: (id: number) => apiClient.delete(`/api/appnav/admin/center/${id}/delete/`),
+  listTabbar: () => apiClient.get('/appnav/tabbar/'),
+  listHomeNav: () => apiClient.get('/appnav/home/'),
+  listCenterNav: () => apiClient.get('/appnav/center/'),
+  listTabbarAdmin: () => apiClient.get('/appnav/admin/tabbar/'),
+  createTabbar: (data: any) => apiClient.post('/appnav/admin/tabbar/create/', data),
+  updateTabbar: (id: number, data: any) => apiClient.put(`/appnav/admin/tabbar/${id}/update/`, data),
+  deleteTabbar: (id: number) => apiClient.delete(`/appnav/admin/tabbar/${id}/delete/`),
+  listHomeNavAdmin: () => apiClient.get('/appnav/admin/home/'),
+  createHomeNav: (data: any) => apiClient.post('/appnav/admin/home/create/', data),
+  updateHomeNav: (id: number, data: any) => apiClient.put(`/appnav/admin/home/${id}/update/`, data),
+  deleteHomeNav: (id: number) => apiClient.delete(`/appnav/admin/home/${id}/delete/`),
+  listCenterNavAdmin: () => apiClient.get('/appnav/admin/center/'),
+  createCenterNav: (data: any) => apiClient.post('/appnav/admin/center/create/', data),
+  updateCenterNav: (id: number, data: any) => apiClient.put(`/appnav/admin/center/${id}/update/`, data),
+  deleteCenterNav: (id: number) => apiClient.delete(`/appnav/admin/center/${id}/delete/`),
 };
 
-// Language API (P3)
-export const languageApi = {
-  listLanguages: () => apiClient.get('/api/users/languages/'),
-  createLanguage: (data: any) => apiClient.post('/api/users/languages/create/', data),
-  updateLanguage: (id: number, data: any) => apiClient.put(`/api/users/languages/${id}/update/`, data),
-  deleteLanguage: (id: number) => apiClient.delete(`/api/users/languages/${id}/delete/`),
-};
-
-// Translation API (P3)
-export const translationApi = {
-  listTranslations: () => apiClient.get('/api/users/translations/'),
-  createTranslation: (data: any) => apiClient.post('/api/users/translations/create/', data),
-  updateTranslation: (id: number, data: any) => apiClient.put(`/api/users/translations/${id}/update/`, data),
-  deleteTranslation: (id: number) => apiClient.delete(`/api/users/translations/${id}/delete/`),
-  getByLocale: (locale: string) => apiClient.get(`/api/users/translations/${locale}/`),
+// I18n API (P3 i18n rebuild)
+export const i18nApi = {
+  listLanguagesPublic: () => apiClient.get('/i18n/languages/'),
+  messages: (locale: string) => apiClient.get(`/i18n/messages/${encodeURIComponent(locale)}/`),
+  listLanguages: () => apiClient.get('/i18n/admin/languages/'),
+  createLanguage: (data: any) => apiClient.post('/i18n/admin/languages/create/', data),
+  updateLanguage: (id: number, data: any) => apiClient.put(`/i18n/admin/languages/${id}/`, data),
+  deleteLanguage: (id: number) => apiClient.delete(`/i18n/admin/languages/${id}/delete/`),
+  catalog: (params?: Record<string, any>) => apiClient.get('/i18n/admin/catalog/', params),
+  createKey: (data: any) => apiClient.post('/i18n/admin/keys/create/', data),
+  updateKey: (id: number, data: any) => apiClient.put(`/i18n/admin/keys/${id}/`, data),
+  deleteKey: (id: number) => apiClient.delete(`/i18n/admin/keys/${id}/delete/`),
+  saveTranslation: (data: any) => apiClient.post('/i18n/admin/translations/save/', data),
+  bulkSave: (data: any) => apiClient.post('/i18n/admin/translations/bulk/', data),
 };
 
 // Storage API (P3)

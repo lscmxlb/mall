@@ -8,47 +8,136 @@
           <text class="sub">ID: {{ authState.user?.id }}</text>
         </template>
         <template v-else>
-          <text class="name">未登录</text>
-          <text class="sub">登录后同步购物车与订单</text>
+          <text class="name">{{ $t("未登录") }}</text>
+          <text class="sub">{{ $t("登录后同步购物车与订单") }}</text>
         </template>
       </view>
-      <button v-if="!loggedIn" class="btn-mini" size="mini" @click="goLogin">登录</button>
+      <button v-if="!loggedIn" class="btn-mini" size="mini" @click="goLogin">{{ $t("登录") }}</button>
     </view>
 
     <view class="menu">
-      <view class="menu-item" @click="goOrders">
-        <text>我的订单</text>
+      <view v-for="item in profileMenus" :key="item.key" class="menu-item" @click="onMenu(item)">
+        <text>{{ item.label }}</text>
         <text class="arrow">›</text>
       </view>
-      <view class="menu-item" @click="goAddresses">
-        <text>收货地址</text>
-        <text class="arrow">›</text>
+      <view v-if="i18nState.languages.length > 1" class="menu-item" @click="chooseLanguage">
+        <text>{{ $t("语言") }}</text>
+        <text class="menu-value">{{ currentLanguageName }} ›</text>
       </view>
-      <view class="menu-item" @click="todo('关于商城')">
-        <text>关于商城</text>
+      <view class="menu-item" @click="todo($t('关于商城'))">
+        <text>{{ $t("关于商城") }}</text>
         <text class="arrow">›</text>
       </view>
     </view>
 
-    <button v-if="loggedIn" class="btn-logout" @click="logout">退出登录</button>
+    <button v-if="loggedIn" class="btn-logout" @click="logout">{{ $t("退出登录") }}</button>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import { authState, clearAuth, requireLogin } from '@/store/auth';
 import { refreshCartBadge } from '@/store/cart';
+import { i18nState, setLocale, t } from '@/i18n';
+import { appnavApi, type AppNavItem } from '@/api/appnav';
+import { applyTabbarConfig } from '@/store/appnav';
+
+interface ProfileMenu {
+  key: string;
+  label: string;
+  action: 'orders' | 'addresses' | 'nav';
+  nav?: AppNavItem;
+}
+
+const centerNavs = ref<AppNavItem[]>([]);
+const defaultMenus: ProfileMenu[] = [
+  { key: 'orders', label: '', action: 'orders' },
+  { key: 'addresses', label: '', action: 'addresses' },
+];
+const profileMenus = computed<ProfileMenu[]>(() => {
+  if (centerNavs.value.length) {
+    return centerNavs.value.map((nav) => ({
+      key: `nav-${nav.id}`,
+      label: t(nav.nav_name || nav.name || ''),
+      action: 'nav',
+      nav,
+    }));
+  }
+  return [
+    { ...defaultMenus[0], label: t('我的订单') },
+    { ...defaultMenus[1], label: t('收货地址') },
+  ];
+});
 
 const loggedIn = computed(() => !!authState.token);
 const displayName = computed(
-  () => authState.user?.first_name || authState.user?.username || '商城用户',
+  () => authState.user?.first_name || authState.user?.username || t('商城用户'),
 );
-const avatarText = computed(() => (loggedIn.value ? displayName.value.slice(0, 1).toUpperCase() : '未'));
+const avatarText = computed(() => (loggedIn.value ? displayName.value.slice(0, 1).toUpperCase() : t('未')));
+const currentLanguageName = computed(
+  () => i18nState.languages.find((item) => item.code === i18nState.locale)?.name || i18nState.locale,
+);
 
 onShow(() => {
   refreshCartBadge();
+  loadCenterNavs();
 });
+
+async function loadCenterNavs() {
+  try {
+    centerNavs.value = await appnavApi.center();
+  } catch {
+    centerNavs.value = [];
+  }
+}
+
+function onMenu(item: ProfileMenu) {
+  if (item.action === 'orders') {
+    goOrders();
+    return;
+  }
+  if (item.action === 'addresses') {
+    goAddresses();
+    return;
+  }
+  const nav = item.nav;
+  if (!nav) return;
+  if (nav.need_login && !requireLogin()) return;
+  openNav(nav);
+}
+
+function openNav(nav: AppNavItem) {
+  if (!nav.target_path) return;
+  if (nav.target_type === 'url') {
+    uni.navigateTo({ url: `/pages/webview/index?url=${encodeURIComponent(nav.target_path)}` });
+    return;
+  }
+  if (nav.target_type === 'miniapp') {
+    (uni as any).navigateToMiniProgram({
+      appId: nav.target_path,
+      fail: () => uni.showToast({ title: t('无法打开目标小程序'), icon: 'none' }),
+    });
+    return;
+  }
+  const tabPages = ['/pages/index/index', '/pages/category/index', '/pages/cart/index', '/pages/user/index'];
+  if (tabPages.includes(nav.target_path.split('?')[0])) {
+    uni.switchTab({ url: nav.target_path.split('?')[0] });
+  } else {
+    uni.navigateTo({ url: nav.target_path });
+  }
+}
+
+function chooseLanguage() {
+  const languages = i18nState.languages;
+  uni.showActionSheet({
+    itemList: languages.map((item) => item.name),
+    success: (res) => {
+      const target = languages[res.tapIndex];
+      if (target) setLocale(target.code).then(applyTabbarConfig);
+    },
+  });
+}
 
 function goLogin() {
   uni.navigateTo({ url: '/pages/auth/login' });
@@ -65,17 +154,17 @@ function goAddresses() {
 }
 
 function todo(name: string) {
-  uni.showToast({ title: `${name}即将上线`, icon: 'none' });
+  uni.showToast({ title: `${name} ${t('即将上线')}`, icon: 'none' });
 }
 
 function logout() {
   uni.showModal({
-    title: '退出登录',
-    content: '确定要退出当前账号吗？',
+    title: t('退出登录'),
+    content: t('确定要退出当前账号吗？'),
     success: (res) => {
       if (!res.confirm) return;
       clearAuth();
-      uni.showToast({ title: '已退出登录', icon: 'none' });
+      uni.showToast({ title: t('已退出登录'), icon: 'none' });
     },
   });
 }
@@ -143,6 +232,10 @@ function logout() {
 .arrow {
   color: #ccc;
   font-size: 32rpx;
+}
+.menu-value {
+  color: #999;
+  font-size: 26rpx;
 }
 .btn-logout {
   margin-top: 48rpx;

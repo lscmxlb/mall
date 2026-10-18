@@ -177,3 +177,270 @@
   border-radius: 8px;
   border: 1px solid #f0f0f0;
 }
+
+.diy-menu-auto {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f7f9fc;
+  border: 1px dashed #d6e4ff;
+}
+
+.diy-menu-auto-title {
+  font-size: 11px;
+  color: #1677ff;
+  margin-bottom: 6px;
+}
+
+.diy-menu-auto-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.diy-menu-auto-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #333;
+}
+
+.diy-menu-auto-spec {
+  max-width: 90px;
+  font-size: 11px;
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diy-menu-auto-price {
+  color: #ff4d4f;
+  font-weight: 600;
+}
+
+.diy-menu-preview {
+  display: flex;
+  width: 100%;
+  overflow: hidden;
+}
+
+.diy-menu-preview-rail {
+  width: 86px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 6px 0 16px;
+  background: #fff;
+}
+
+.diy-menu-preview-cat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 4px;
+  border: none;
+  background: transparent;
+  color: #666;
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.diy-menu-preview-cat.is-active {
+  color: #111;
+  font-weight: 700;
+}
+
+.diy-menu-preview-cat.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: 0 2px 2px 0;
+  background: #1d4ed8;
+}
+
+.diy-menu-preview-cat-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.diy-menu-preview-cat-label span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diy-menu-preview-cat-label img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.diy-menu-preview-badge {
+  max-width: 100%;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: #fff3d1;
+  color: #a86b00;
+  font-size: 8px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diy-menu-preview-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.diy-menu-preview-head {
+  padding: 10px 10px 2px;
+}
+
+.diy-menu-preview-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #222;
+}
+
+.diy-menu-preview-subtitle {
+  font-size: 10px;
+  color: #999;
+  margin-top: 2px;
+}
+
+.diy-menu-preview-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 10px 12px;
+}
+
+.diy-menu-preview-card {
+  display: flex;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.diy-menu-preview-card:last-child {
+  border-bottom: none;
+}
+
+.diy-menu-preview-img {
+  width: 76px;
+  height: 76px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  color: #ddd;
+}
+
+.diy-menu-preview-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.diy-menu-preview-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.diy-menu-preview-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #222;
+}
+
+.diy-menu-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.diy-menu-preview-chip {
+  padding: 0 4px;
+  border: 1px solid #ffd6d6;
+  border-radius: 3px;
+  background: #fff3f3;
+  color: #c2410c;
+  font-size: 8px;
+}
+
+.diy-menu-preview-desc {
+  margin-top: 3px;
+  font-size: 10px;
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diy-menu-preview-spec {
+  margin-top: 2px;
+  font-size: 10px;
+  color: #888;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diy-menu-preview-bottom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 3px;
+}
+
+.diy-menu-preview-price {
+  color: #e53935;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.diy-menu-preview-original {
+  color: #bbb;
+  font-size: 10px;
+  text-decoration: line-through;
+}
+
+.diy-menu-preview-plus {
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 14px;
+}

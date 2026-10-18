@@ -8,17 +8,22 @@ import dayjs from 'dayjs';
 import { productApi } from '../../services/api';
 import { COMPONENT_META, ALIGN_OPTIONS, type DiyComponent } from './types';
 import { ColorField, ImageField } from './fields';
-import { couponValueText, type RefCategory, type RefCoupon, type RefProduct } from './reference';
+import { couponValueText, productSpecText, type RefCategory, type RefCoupon, type RefProduct } from './reference';
 
 const { TextArea } = Input;
+
+function cleanCategoryName(name?: string): string {
+  return (name || '').replace(/^(—\s*)+/, '').trim();
+}
 
 interface ProductPickerProps {
   value: number[];
   onChange: (ids: number[]) => void;
   productMap: Map<number, RefProduct>;
+  categoryId?: number | null;
 }
 
-const ProductPicker: React.FC<ProductPickerProps> = ({ value, onChange, productMap }) => {
+const ProductPicker: React.FC<ProductPickerProps> = ({ value, onChange, productMap, categoryId }) => {
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<any[]>([]);
@@ -30,7 +35,12 @@ const ProductPicker: React.FC<ProductPickerProps> = ({ value, onChange, productM
   const fetchProducts = async (nextPage = 1, search = keyword) => {
     setLoading(true);
     try {
-      const res = await productApi.list({ page: nextPage, page_size: 10, title: search || undefined });
+      const res = await productApi.list({
+        page: nextPage,
+        page_size: 10,
+        title: search || undefined,
+        category_id: categoryId || undefined,
+      });
       setRows(res.data?.results || []);
       setTotal(res.data?.count || 0);
       setPage(nextPage);
@@ -81,7 +91,7 @@ const ProductPicker: React.FC<ProductPickerProps> = ({ value, onChange, productM
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="仅“已发布且在商城在售”的商品会显示在 H5 页面"
+          message={`${categoryId ? '已按所选分类筛选商品。' : ''}仅“已发布且在商城在售”的商品会显示在 H5 页面`}
         />
         <Space style={{ marginBottom: 12 }}>
           <Input.Search
@@ -141,6 +151,14 @@ const ProductPicker: React.FC<ProductPickerProps> = ({ value, onChange, productM
                   <span>{title}</span>
                 </Space>
               ),
+            },
+            {
+              title: '规格',
+              width: 140,
+              render: (_: any, row: any) => {
+                const spec = productSpecText(row);
+                return spec ? <Tag>{spec}</Tag> : <span style={{ color: '#bbb' }}>默认</span>;
+              },
             },
             {
               title: '状态',
@@ -208,7 +226,43 @@ const PropertyPanel: React.FC<PropertyPanelProps> = ({
     setProp(listKey, list);
   };
 
+  const setGroupProp = (index: number, patch: Record<string, any>) => {
+    const groups = [...(component.props.groups || [])];
+    groups[index] = { ...groups[index], ...patch };
+    setProp('groups', groups);
+  };
+
+  const removeGroup = (index: number) => {
+    const groups = [...(component.props.groups || [])];
+    groups.splice(index, 1);
+    setProp('groups', groups);
+  };
+
+  const addGroup = () => {
+    const groups = component.props.groups || [];
+    setProp('groups', [
+      ...groups,
+      {
+        category_id: null,
+        title: '',
+        subtitle: '',
+        badge: '',
+        icon: '',
+        product_ids: [],
+      },
+    ]);
+  };
+
   const topCategories = categories.filter((item) => !item.parent_id);
+  const categoryOptions = categories.map((item) => {
+    const parent = categories.find((category) => category.id === item.parent_id);
+    return {
+      label: parent
+        ? `${cleanCategoryName(parent.name)} / ${cleanCategoryName(item.name)}`
+        : cleanCategoryName(item.name),
+      value: item.id,
+    };
+  });
 
   return (
     <div style={{ padding: 16 }}>
@@ -469,6 +523,159 @@ const PropertyPanel: React.FC<PropertyPanelProps> = ({
                 options={[4, 5].map((n) => ({ label: `${n} 个`, value: n }))}
                 onChange={(e) => setProp('columns', e.target.value)}
               />
+            </Form.Item>
+          </>
+        )}
+
+        {type === 'menu_products' && (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="左侧为分类栏，右侧为当前分类商品。选择分类会自动带入分类名称；选择商品后，名称、规格、价格、描述与标签均从商品档案自动读取。"
+            />
+            {(props.groups || []).map((group: any, index: number) => {
+              const selectedProducts = (group.product_ids || [])
+                .map((id: number) => products.get(id))
+                .filter(Boolean) as RefProduct[];
+              return (
+                <Card
+                  key={index}
+                  size="small"
+                  title={`分类分组 ${index + 1}`}
+                  extra={
+                    <Button
+                      type="text"
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      onClick={() => removeGroup(index)}
+                    />
+                  }
+                  style={{ marginBottom: 10 }}
+                >
+                  <Form.Item label="商品分类">
+                    <Select
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      value={group.category_id || undefined}
+                      placeholder="选择分类（自动带入分组名称）"
+                      options={categoryOptions}
+                      onChange={(value) => {
+                        const next = categories.find((item) => item.id === value);
+                        const prev = categories.find((item) => item.id === group.category_id);
+                        const currentTitle = String(group.title || '').trim();
+                        const shouldFill =
+                          !currentTitle || currentTitle === cleanCategoryName(prev?.name);
+                        setGroupProp(index, {
+                          category_id: value ?? null,
+                          ...(shouldFill && next
+                            ? { title: cleanCategoryName(next.name) }
+                            : {}),
+                        });
+                      }}
+                    />
+                  </Form.Item>
+                  <Form.Item label="左侧分组名称" required>
+                    <Input
+                      value={group.title}
+                      maxLength={20}
+                      placeholder="选择分类后自动带入，可自定义"
+                      onChange={(e) => setGroupProp(index, { title: e.target.value })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="右侧分组副标题">
+                    <Input
+                      value={group.subtitle}
+                      maxLength={60}
+                      onChange={(e) => setGroupProp(index, { subtitle: e.target.value })}
+                    />
+                  </Form.Item>
+                  <Space style={{ display: 'flex' }} align="start">
+                    <Form.Item label="分组角标" extra="如：2周年上">
+                      <Input
+                        value={group.badge}
+                        maxLength={10}
+                        style={{ width: 130 }}
+                        onChange={(e) => setGroupProp(index, { badge: e.target.value })}
+                      />
+                    </Form.Item>
+                    <Form.Item label="分组图标" extra="emoji 或图片地址">
+                      <Input
+                        value={group.icon}
+                        maxLength={20}
+                        style={{ width: 130 }}
+                        placeholder="🔥"
+                        onChange={(e) => setGroupProp(index, { icon: e.target.value })}
+                      />
+                    </Form.Item>
+                  </Space>
+                  <Form.Item label="分组商品" extra="商品列表已按所选分类筛选">
+                    <ProductPicker
+                      value={group.product_ids || []}
+                      onChange={(ids) => setGroupProp(index, { product_ids: ids })}
+                      productMap={products}
+                      categoryId={group.category_id}
+                    />
+                  </Form.Item>
+                  {selectedProducts.length > 0 && (
+                    <div className="diy-menu-auto">
+                      <div className="diy-menu-auto-title">自动带入的商品信息</div>
+                      {selectedProducts.map((product) => (
+                        <div className="diy-menu-auto-row" key={product.id}>
+                          <span className="diy-menu-auto-name">{product.title}</span>
+                          <span className="diy-menu-auto-spec">
+                            {productSpecText(product) || '默认规格'}
+                          </span>
+                          <span className="diy-menu-auto-price">
+                            ¥{Number(product.price_min || 0).toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+            <Button
+              block
+              icon={<PlusOutlined />}
+              disabled={(props.groups || []).length >= 15}
+              onClick={addGroup}
+            >
+              添加分类分组
+            </Button>
+            <Form.Item label="显示商品描述" style={{ marginTop: 12 }}>
+              <Switch
+                checked={props.show_description !== false}
+                onChange={(value) => setProp('show_description', value)}
+              />
+            </Form.Item>
+            <Form.Item label="显示商品标签">
+              <Switch
+                checked={props.show_tags !== false}
+                onChange={(value) => setProp('show_tags', value)}
+              />
+            </Form.Item>
+            <Form.Item label="显示划线原价">
+              <Switch
+                checked={props.show_original_price !== false}
+                onChange={(value) => setProp('show_original_price', value)}
+              />
+            </Form.Item>
+            <Form.Item label="区块高度（px）">
+              <InputNumber
+                min={300}
+                max={900}
+                value={props.height}
+                style={{ width: '100%' }}
+                onChange={(value) => setProp('height', value)}
+              />
+            </Form.Item>
+            <Form.Item label="背景色">
+              <ColorField value={props.bg_color} onChange={(value) => setProp('bg_color', value)} />
             </Form.Item>
           </>
         )}
