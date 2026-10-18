@@ -218,10 +218,6 @@ CACHES = {
     }
 }
 
-# SMS configuration
-# 设置为 True 使用阿里云短信服务，False 时开发模式打印验证码到控制台
-SMS_USE_ALIYUN = True
-
 # Configuration cache timeout
 CONFIG_CACHE_TIMEOUT = 3600
 

@@ -209,6 +209,7 @@ class GlobalAPIPermissionMiddleware:
             '/api/display/slides/',  # Public slides
             '/api/display/navigation/',  # Public navigation
             '/api/display/quick-nav/',  # Public quick-nav
+            '/api/diy/pages/',  # DIY 页面公开渲染（仅已发布）
             '/api/products/categories/',  # Product categories (public)
             '/api/reviews/',  # Product reviews (public read)
             '/api/interaction/search/hot/',  # Hot search terms (public)

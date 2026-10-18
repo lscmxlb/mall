@@ -11,16 +11,11 @@ urlpatterns = [
     path('batch-execute/', views.batch_execute, name='batch_execute'),
     
     path('system-configs/', views.system_config_list, name='system_config_list'),
-    path('system-configs/<str:key>/', views.system_config_detail, name='system_config_detail'),
     path('system-configs/create/', views.system_config_create, name='system_config_create'),
+    path('system-configs/<str:key>/', views.system_config_detail, name='system_config_detail'),
     path('system-configs/<str:key>/update/', views.system_config_update, name='system_config_update'),
     path('system-configs/<str:key>/delete/', views.system_config_delete, name='system_config_delete'),
     
-    path('cache-entries/', views.cache_entries, name='cache_entries'),
-    path('cache-entries/create/', views.cache_entry_create, name='cache_entry_create'),
-    path('cache-entries/<str:key>/', views.cache_entry_detail, name='cache_entry_detail'),
-    path('cache-entries/<str:key>/delete/', views.cache_entry_delete, name='cache_entry_delete'),
-
     # Config (全局配置)
     path('configs/', views.config_list, name='config_list'),
     path('configs/<int:pk>/', views.config_detail, name='config_detail'),

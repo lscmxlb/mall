@@ -2,7 +2,6 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.fields import GenericForeignKey
-from django.utils import timezone
 import uuid
 
 class BatchOperation(models.Model):
@@ -99,34 +98,6 @@ class SystemConfig(models.Model):
     
     def __str__(self):
         return self.key
-
-class CacheEntry(models.Model):
-    """
-    缓存条目模型
-    """
-    key = models.CharField(max_length=255, unique=True, verbose_name='缓存键')
-    value = models.JSONField(verbose_name='缓存值')
-    expires_at = models.DateTimeField(null=True, blank=True, verbose_name='过期时间')
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
-    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
-    
-    class Meta:
-        verbose_name = '缓存条目'
-        verbose_name_plural = '缓存条目'
-        ordering = ['-created_at']
-    
-    def __str__(self):
-        return self.key
-    
-    def is_expired(self):
-        if self.expires_at:
-            return timezone.now() > self.expires_at
-        return False
-    
-    def delete_if_expired(self):
-        if self.is_expired():
-            self.delete()
-
 
 class Config(models.Model):
     """全局KV配置"""

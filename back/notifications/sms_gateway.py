@@ -1,8 +1,8 @@
 """短信网关：通知/认证场景与 service_plugins 阿里云短信插件（PLG-3）的桥接层。
 
 - 插件启用（TenantPlugin.status == enabled）时走插件通道（双凭证模式）；发送失败抛
-  ServicePluginError 并留失败日志（不静默回退旧通道，避免双发）；
-- 未启用返回 None，调用方回退旧通道（notifications/sms_service.py），保持既有行为；
+  ServicePluginError 并留失败日志（不静默回退，避免双发）；
+- 未启用返回 None，调用方仅在 DEBUG 下打印验证码；
 - request.tenant 由 TenantRoutingMiddleware 注入；无租户上下文视为未启用。
 """
 import json

@@ -22,8 +22,6 @@ import BatchOperationDetail from '../views/batch/BatchOperationDetail';
 import BatchOperationCreate from '../views/batch/BatchOperationCreate';
 // 系统配置相关导入
 import SystemConfig from '../views/system/SystemConfig';
-// 缓存管理相关导入
-import CacheManagement from '../views/cache/CacheManagement';
 import Layout from '../components/layout/Layout';
 
 // 新增导入
@@ -31,8 +29,6 @@ import ApprovalCenter from '../views/workflow/ApprovalCenter';
 import ApprovalProcesses from '../views/workflow/ApprovalProcesses';
 import ApprovalNodeManagement from '../components/workflow/ApprovalNodeManagement';
 import ApprovalAssignmentManagement from '../components/workflow/ApprovalAssignmentManagement';
-import ScheduledTaskManagement from '../components/tools/ScheduledTaskManagement';
-import TaskDashboard from '../views/tools/TaskDashboard';
 
 // API管理相关导入
 import APIManagementView from '../views/APIManagementView';
@@ -72,7 +68,6 @@ import BrandManagement from '../views/p1/BrandManagement';
 import WarehouseManagement from '../views/p1/WarehouseManagement';
 import ExpressManagement from '../views/p1/ExpressManagement';
 import NotificationLogs from '../views/p1/NotificationLogs';
-import ConfigManagement from '../views/p1/ConfigManagement';
 import InventoryLogView from '../views/p1/InventoryLogView';
 import UserCenter from '../views/p1/UserCenter';
 import FavorList from '../views/p1/FavorList';
@@ -87,7 +82,8 @@ import TraceSourceView from '../views/p2/TraceSourceView';
 import StoreManagement from '../views/p2/StoreManagement';
 
 // Phase 3 P3 - 新增
-import DiyPageBuilder from '../views/p3/DiyPageBuilder';
+import DiyPageList from '../views/diy/DiyPageList';
+import DiyPageEditor from '../views/diy/DiyPageEditor';
 import FormDesigner from '../views/p3/FormDesigner';
 import PluginMarket from '../views/p3/PluginMarket';
 import LanguageManager from '../views/p3/LanguageManager';
@@ -101,10 +97,6 @@ import ScreeningPriceManagement from '../views/p4/ScreeningPriceManagement';
 
 // Phase 5 P5 - 新增
 import StatsDashboard from '../views/p5/StatsDashboard';
-import ProductFilter from '../views/p5/ProductFilter';
-import CartInvalidItems from '../views/p5/CartInvalidItems';
-import IntegralDeduction from '../views/p5/IntegralDeduction';
-import UserManagement from '../views/p5/UserManagement';
 
 // Product Category & Spec Management
 import CategoryManagement from '../views/products/CategoryManagement';
@@ -160,15 +152,11 @@ const router = createBrowserRouter([
       { path: 'batch/operations/:id', element: <BatchOperationDetail /> },
       // 系统配置路由
       { path: 'system/configs', element: <SystemConfig /> },
-      // 缓存管理路由
-      { path: 'cache/entries', element: <CacheManagement /> },
       // 工作流路由
       { path: 'workflow/approvals', element: <ApprovalCenter /> },
       { path: 'workflow/processes', element: <ApprovalProcesses /> },
       { path: 'workflow/nodes/:flowId', element: <ApprovalNodeManagement /> },
       { path: 'workflow/assignments/:recordId', element: <ApprovalAssignmentManagement /> },
-      // 工具路由
-      { path: 'tools/tasks', element: <ScheduledTaskManagement /> },
       // 入驻商管理路由
       { path: 'merchants', element: <MerchantList /> },
       { path: 'merchants/create', element: <MerchantForm /> },
@@ -199,7 +187,6 @@ const router = createBrowserRouter([
       { path: 'warehouses', element: <WarehouseManagement /> },
       { path: 'express', element: <ExpressManagement /> },
       { path: 'notifications', element: <NotificationLogs /> },
-      { path: 'config', element: <ConfigManagement /> },
       { path: 'inventory-logs', element: <InventoryLogView /> },
       { path: 'pay-requests', element: <PayRequestLogView /> },
       { path: 'user-center', element: <UserCenter /> },
@@ -212,7 +199,8 @@ const router = createBrowserRouter([
       { path: 'trace-sources', element: <TraceSourceView /> },
       { path: 'stores', element: <StoreManagement /> },
       // Phase 3 P3 - 新增路由
-      { path: 'diy-pages', element: <DiyPageBuilder /> },
+      { path: 'diy-pages', element: <DiyPageList /> },
+      { path: 'diy-pages/:id/edit', element: <DiyPageEditor /> },
       { path: 'form-designer', element: <FormDesigner /> },
       { path: 'plugin-market', element: <PluginMarket /> },
       { path: 'languages', element: <LanguageManager /> },
@@ -224,10 +212,6 @@ const router = createBrowserRouter([
       { path: 'screening-prices', element: <ScreeningPriceManagement /> },
       // Phase 5 P5 - 新增路由
       { path: 'stats', element: <StatsDashboard /> },
-      { path: 'product-filter', element: <ProductFilter /> },
-      { path: 'cart-invalid', element: <CartInvalidItems /> },
-      { path: 'integral-deduction', element: <IntegralDeduction /> },
-      { path: 'user-soft-delete', element: <UserManagement /> },
       // Product Category & Spec
       { path: 'categories', element: <CategoryManagement /> },
       { path: 'specs', element: <SpecManagement /> },

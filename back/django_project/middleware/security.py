@@ -64,13 +64,17 @@ class SecurityMiddleware(MiddlewareMixin):
                 
                 # Check JSON data if present
                 if request.content_type == 'application/json':
-                    try:
-                        json_data = json.loads(request.body.decode('utf-8'))
-                        if self._check_json_for_xss(json_data):
-                            logger.warning("XSS attempt detected in JSON payload")
-                            return HttpResponseForbidden("Security violation detected")
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        pass  # Invalid JSON, let Django handle it
+                    # DIY 页面含富文本 HTML，由 diy.sanitizer 白名单过滤，不能在此整体拦截
+                    if request.path.startswith('/api/diy/admin/pages/'):
+                        pass
+                    else:
+                        try:
+                            json_data = json.loads(request.body.decode('utf-8'))
+                            if self._check_json_for_xss(json_data):
+                                logger.warning("XSS attempt detected in JSON payload")
+                                return HttpResponseForbidden("Security violation detected")
+                        except (json.JSONDecodeError, UnicodeDecodeError):
+                            pass  # Invalid JSON, let Django handle it
             
             # Validate file uploads
             if request.FILES:

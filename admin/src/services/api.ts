@@ -286,17 +286,6 @@ export const ordersP2Api = {
   listTraceSources: (params?: Record<string, any>) => apiClient.get('/api/orders/trace-sources/', params),
 };
 
-// DIY API (P3)
-export const diyApi = {
-  listPublic: () => apiClient.get('/api/diy/pages/'),
-  detailPublic: (pageCode: string) => apiClient.get(`/api/diy/pages/${pageCode}/`),
-  listDiyPagesAdmin: () => apiClient.get('/api/diy/admin/pages/'),
-  createDiyPage: (data: any) => apiClient.post('/api/diy/admin/pages/create/', data),
-  updateDiyPage: (id: number, data: any) => apiClient.put(`/api/diy/admin/pages/${id}/update/`, data),
-  deleteDiyPage: (id: number) => apiClient.delete(`/api/diy/admin/pages/${id}/delete/`),
-  publishDiyPage: (id: number) => apiClient.post(`/api/diy/admin/pages/${id}/publish/`),
-};
-
 // Form API (P3)
 export const formApi = {
   listPublic: () => apiClient.get('/api/form/list/'),
@@ -308,6 +297,19 @@ export const formApi = {
   deleteForm: (id: number) => apiClient.delete(`/api/form/admin/${id}/delete/`),
   getFormSubmissions: (formId: number) => apiClient.get(`/api/form/admin/${formId}/submissions/`),
   deleteFormSubmission: (id: number) => apiClient.delete(`/api/form/admin/submissions/${id}/delete/`),
+};
+
+// DIY Page API (P3)
+export const diyApi = {
+  listPublic: () => apiClient.get('/diy/pages/'),
+  detailPublic: (pageCode: string) => apiClient.get(`/diy/pages/${pageCode}/`),
+  list: () => apiClient.get('/diy/admin/pages/'),
+  detail: (id: number) => apiClient.get(`/diy/admin/pages/${id}/`),
+  create: (data: any) => apiClient.post('/diy/admin/pages/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/diy/admin/pages/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/diy/admin/pages/${id}/delete/`),
+  publish: (id: number) => apiClient.post(`/diy/admin/pages/${id}/publish/`, {}),
+  offline: (id: number) => apiClient.post(`/diy/admin/pages/${id}/offline/`, {}),
 };
 
 // Plugin API (P3)
@@ -367,16 +369,16 @@ export const storageApi = {
 
 // Coupon API (P4)
 export const couponApi = {
-  listAvailable: () => apiClient.get('/api/coupons/'),
-  claimCoupon: (couponId: number) => apiClient.post(`/api/coupons/${couponId}/claim/`, {}),
-  myCoupons: (status?: string) => apiClient.get('/api/coupons/my/' + (status ? `?status=${status}` : '')),
+  listAvailable: () => apiClient.get('/coupons/'),
+  claimCoupon: (couponId: number) => apiClient.post(`/coupons/${couponId}/claim/`, {}),
+  myCoupons: (status?: string) => apiClient.get('/coupons/my/' + (status ? `?status=${status}` : '')),
   calculateDiscount: (couponUserId: number, orderAmount: number) =>
-    apiClient.post(`/api/coupons/${couponUserId}/calculate/`, { order_amount: orderAmount }),
-  listCouponsAdmin: () => apiClient.get('/api/coupons/admin/list/'),
-  createCoupon: (data: any) => apiClient.post('/api/coupons/admin/create/', data),
-  updateCoupon: (id: number, data: any) => apiClient.put(`/api/coupons/admin/${id}/update/`, data),
-  deleteCoupon: (id: number) => apiClient.delete(`/api/coupons/admin/${id}/delete/`),
-  usageLogs: () => apiClient.get('/api/coupons/admin/usage-logs/'),
+    apiClient.post(`/coupons/${couponUserId}/calculate/`, { order_amount: orderAmount }),
+  listCouponsAdmin: () => apiClient.get('/coupons/admin/list/'),
+  createCoupon: (data: any) => apiClient.post('/coupons/admin/create/', data),
+  updateCoupon: (id: number, data: any) => apiClient.put(`/coupons/admin/${id}/update/`, data),
+  deleteCoupon: (id: number) => apiClient.delete(`/coupons/admin/${id}/delete/`),
+  usageLogs: () => apiClient.get('/coupons/admin/usage-logs/'),
 };
 
 // Link API (P4)
@@ -404,26 +406,10 @@ export const interactionSearchApi = {
 
 // --- P5 APIs ---
 
-// Product Filter API
-export const productFilterApi = {
-  list: (params?: Record<string, any>) => apiClient.get('/api/products/filtered/', params),
-};
-
-// Cart Check API
-export const cartCheckApi = {
-  checkInvalid: () => apiClient.get('/api/cart/check-invalid/'),
-};
-
-// Integral API
-export const integralApi = {
-  calculateDeduction: (data: { order_amount: number; use_integral: number }) =>
-    apiClient.post('/api/integral/calculate-deduction/', data),
-};
-
 // Integral Adjust API (admin)
 export const integralAdjustApi = {
   adjust: (userId: number, data: { amount: number; reason?: string }) =>
-    apiClient.post(`/api/users/${userId}/integral/adjust/`, data),
+    apiClient.post(`/users/${userId}/integral/adjust/`, data),
 };
 
 // Repurchase API
@@ -431,16 +417,11 @@ export const repurchaseApi = {
   repurchase: (orderId: number) => apiClient.post(`/api/orders/${orderId}/repurchase/`, {}),
 };
 
-// User Soft Delete API
-export const userSoftDeleteApi = {
-  deactivate: () => apiClient.post('/api/users/deactivate/', {}),
-};
-
 // Stats API
 export const statsApi = {
-  getTopProducts: (params?: Record<string, any>) => apiClient.get('/api/stats/top-products/', params),
-  getPaymentDistribution: (params?: Record<string, any>) => apiClient.get('/api/stats/payment-distribution/', params),
-  getUserTrend: (params?: Record<string, any>) => apiClient.get('/api/stats/user-trend/', params),
+  getTopProducts: (params?: Record<string, any>) => apiClient.get('/stats/top-products/', params),
+  getPaymentDistribution: (params?: Record<string, any>) => apiClient.get('/stats/payment-distribution/', params),
+  getUserTrend: (params?: Record<string, any>) => apiClient.get('/stats/user-trend/', params),
 };
 
 // Manual Payment API

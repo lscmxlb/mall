@@ -35,110 +35,6 @@ def manual_mark_payment(request, order_id):
     return Response({'message': '标记成功', 'order_status': order.status})
 
 
-# --- Product Filter API ---
-@api_view(['GET'])
-@authentication_classes([])
-@permission_classes([])
-def product_filter_list(request):
-    """商品列表筛选（分类/品牌/规格/价格）"""
-    from products.models import Product
-    qs = Product.objects.all()
-
-    category = request.GET.get('category')
-    if category:
-        qs = qs.filter(categories__id=category)
-
-    brand = request.GET.get('brand')
-    if brand:
-        qs = qs.filter(brand=brand)
-
-    # 价格筛选（SKU 口径）
-    price_min = request.GET.get('price_min')
-    price_max = request.GET.get('price_max')
-    if price_min:
-        qs = qs.filter(skus__price__gte=price_min, skus__is_active=True)
-    if price_max:
-        qs = qs.filter(skus__price__lte=price_max, skus__is_active=True)
-    if price_min or price_max:
-        qs = qs.distinct()
-
-    spec_type = request.GET.get('spec_type')
-    spec_value = request.GET.get('spec_value')
-    if spec_type and spec_value:
-        qs = qs.filter(spec_types__name=spec_type, spec_types__values__name=spec_value)
-
-    # Pagination
-    page = int(request.GET.get('page', 1))
-    page_size = int(request.GET.get('page_size', 20))
-    start = (page - 1) * page_size
-    end = start + page_size
-
-    total = qs.count()
-    from products.serializers import ProductSerializer
-    results = ProductSerializer(qs[start:end], many=True).data
-    return Response({'count': total, 'page': page, 'page_size': page_size, 'results': results})
-
-
-# --- Cart Invalid Items Check ---
-@api_view(['GET'])
-@authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
-def cart_check_invalid(request):
-    """检查购物车中失效商品（库存不足/下架）"""
-    from cart.models import CartItem
-    from warehouse.services import available_stock
-
-    items = CartItem.objects.filter(user=request.user).select_related('product', 'sku')
-    invalid_ids = []
-    for item in items:
-        product = item.product
-        reason = None
-        if product.status != 'published':
-            reason = '商品已下架'
-        else:
-            sku = item.sku or product.skus.filter(is_active=True).order_by('id').first()
-            if sku is None or available_stock(sku) <= 0:
-                reason = '库存不足'
-        if reason:
-            invalid_ids.append({
-                'item_id': item.id,
-                'product_id': product.id,
-                'product_name': product.title,
-                'reason': reason,
-            })
-
-    return Response({'invalid_items': invalid_ids, 'invalid_count': len(invalid_ids)})
-
-
-# --- Integral Deduction at Checkout ---
-@api_view(['POST'])
-@authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
-def integral_calculate_deduction(request):
-    """计算积分抵扣金额"""
-    order_amount = request.data.get('order_amount', 0)
-    use_integral = request.data.get('use_integral', 0)
-
-    # Get conversion rate from config (default: 100积分 = 1元)
-    from batch.models import Config
-    rate_config = Config.objects.filter(key='integral_to_money_rate').first()
-    rate = float(rate_config.value) if rate_config else 100.0
-
-    user = request.user
-    user_integral = user.integral_logs.filter(type='earn').aggregate(total=Sum('amount'))['total'] or 0
-
-    actual_use = min(float(use_integral), float(user_integral))
-    deduction = round(actual_use / rate, 2)
-
-    return Response({
-        'user_integral': user_integral,
-        'use_integral': actual_use,
-        'deduction_amount': deduction,
-        'order_amount': order_amount,
-        'final_amount': round(float(order_amount) - deduction, 2),
-    })
-
-
 # --- Order Repurchase ---
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
@@ -172,27 +68,6 @@ def order_repurchase(request, order_id):
     return Response({'message': f'已将{added}个商品加入购物车', 'added_count': added})
 
 
-# --- User Soft Delete ---
-@api_view(['POST'])
-@authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([IsAuthenticated])
-def user_deactivate(request):
-    """用户软删除/注销"""
-    from django.utils import timezone
-    user = request.user
-    user.is_deleted = True
-    user.is_active = False
-    user.deleted_at = timezone.now()
-    # Anonymize sensitive data
-    user.username = f'deleted_{user.id}'
-    user.email = ''
-    user.phone = ''
-    user.first_name = ''
-    user.last_name = ''
-    user.save()
-    return Response({'message': '账号已注销'})
-
-
 # --- Admin Adjust Integral ---
 @api_view(['POST'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
@@ -216,12 +91,14 @@ def admin_adjust_integral(request, user_id):
         return Response({'error': '调整数量不能为0'}, status=400)
 
     current_balance = user.integral_logs.aggregate(total=Sum('amount'))['total'] or 0
-    new_balance = current_balance + abs(amount)
+    new_balance = current_balance + amount
+    if new_balance < 0:
+        return Response({'error': '积分余额不足，无法扣减'}, status=400)
 
     UserIntegralLog.objects.create(
         user=user,
         type='admin_adjust',
-        amount=abs(amount),
+        amount=amount,
         balance=new_balance,
         reason=reason,
         source='admin',

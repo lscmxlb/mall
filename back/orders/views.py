@@ -391,7 +391,7 @@ def order_pay(request, order_id):
 
     payment_method = request.data.get('payment_method', 'alipay')
 
-    # 微信支付：优先走插件通道（服务商子商户），未开通插件回退旧通道（回调/查单后确认）
+    # 微信支付：插件通道优先；未开通插件时仅 DEBUG 下走模拟通道
     if payment_method == 'wechat':
         scene = (request.data.get('scene') or 'mp').lower()
         from service_plugins.protocol import ServicePluginError
@@ -427,7 +427,7 @@ def order_pay(request, order_id):
                 'channel': 'legacy',
             })
         except RuntimeError as e:
-            return Response({'message': str(e)}, status=500)
+            return Response({'message': str(e)}, status=400)
 
     # 银盛支付：仅插件通道（第二支付通道，未开通不落确认式）
     if payment_method == 'yspay':

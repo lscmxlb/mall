@@ -82,7 +82,13 @@ const request = (url: string, method: string, body?: any): Promise<ApiResponse> 
 
 export const apiClient = {
   get: (url: string, params?: Record<string, any>) => {
-    const qs = params ? `?${new URLSearchParams(params).toString()}` : '';
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        query.append(key, String(value));
+      }
+    });
+    const qs = query.toString() ? `?${query.toString()}` : '';
     return request(`${url}${qs}`, 'GET');
   },
 

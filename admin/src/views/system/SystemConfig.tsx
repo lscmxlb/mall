@@ -10,22 +10,10 @@ const { TextArea } = Input;
 
 const GROUP_OPTIONS: { label: string; value: string }[] = [
   { label: '站点配置', value: 'site' },
-  { label: '支付配置', value: 'payment' },
   { label: '通知配置', value: 'notification' },
-  { label: '短信配置', value: 'sms' },
   { label: '积分配置', value: 'integral' },
   { label: '配送配置', value: 'shipping' },
   { label: '其他', value: 'other' },
-];
-
-const SMS_KEYS = ['sms_access_key_id', 'sms_access_key_secret', 'sms_sign_name', 'sms_template_code'];
-
-const ALIPAY_KEYS = [
-  'alipay_app_id', 'alipay_public_key', 'alipay_private_key', 'alipay_sandbox',
-];
-const WECHAT_KEYS = [
-  'wechat_app_id', 'wechat_mch_id', 'wechat_api_v3_key',
-  'wechat_serial_no', 'wechat_private_key', 'wechat_notify_url',
 ];
 
 const SystemConfig: React.FC = () => {
@@ -124,7 +112,7 @@ const SystemConfig: React.FC = () => {
     ...GROUP_OPTIONS.map(g => ({
       key: g.value,
       label: g.label,
-      children: renderGroupTable(g.value, g.label),
+      children: renderGroupTable(g.value),
     })),
   ];
 
@@ -182,115 +170,8 @@ const SystemConfig: React.FC = () => {
     }
   };
 
-  function renderGroupTable(group: string, label: string) {
+  function renderGroupTable(group: string) {
     const groupConfigs = configs.filter(c => c.group === group);
-
-    // SMS special view: show key-value pairs in a form-like layout
-    if (group === 'sms') {
-      const smsData = SMS_KEYS.map(k => {
-        const item = groupConfigs.find(c => c.key === k);
-        return {
-          key: k,
-          id: item?.id,
-          value: item?.value || '',
-          description: item?.description || '',
-        };
-      });
-
-      const columns = [
-        { title: '配置项', dataIndex: 'key', key: 'key', render: (k: string) => k.replace('sms_', '') },
-        {
-          title: '值', dataIndex: 'value', key: 'value',
-          render: (v: string, record: any) =>
-            isSensitiveKey(record.key) ? (v ? '******' : <Tag color="red">未配置</Tag>) : v,
-        },
-        { title: '描述', dataIndex: 'description', key: 'description' },
-        {
-          title: '操作', key: 'action',
-          render: (_: any, record: any) => (
-            <Button
-              icon={<EditOutlined />}
-              size="small"
-              onClick={() => {
-                setEditingConfig({ id: record.id, key: record.key, is_edit: true, group: 'sms' });
-                form.setFieldsValue({ key: record.key, value: record.value, description: record.description, group: 'sms', value_type: 'string' });
-                setModalVisible(true);
-              }}
-            >
-              {record.id ? '编辑' : '添加'}
-            </Button>
-          ),
-        },
-      ];
-
-      return (
-        <div>
-          <div style={{ marginBottom: 16, padding: 12, background: '#fffbe6', borderRadius: 4, fontSize: 13 }}>
-            阿里云短信配置：填写以下 4 项后，手机号验证码登录将自动通过阿里云发送短信。未配置时降级为控制台打印。
-          </div>
-          <Table columns={columns} dataSource={smsData} rowKey="key" loading={loading} pagination={false} />
-        </div>
-      );
-    }
-
-    // Payment special view: show alipay & wechat pay config
-    if (group === 'payment') {
-      const alipayData = ALIPAY_KEYS.map(k => {
-        const item = groupConfigs.find(c => c.key === k);
-        return { key: k, id: item?.id, value: item?.value || '', description: item?.description || '' };
-      });
-      const wechatData = WECHAT_KEYS.map(k => {
-        const item = groupConfigs.find(c => c.key === k);
-        return { key: k, id: item?.id, value: item?.value || '', description: item?.description || '' };
-      });
-
-      const renderPaymentTable = (title: string, keys: string[], data: any[]) => (
-        <div style={{ marginBottom: 24 }}>
-          <h3 style={{ marginBottom: 12 }}>{title}</h3>
-          <Table
-            columns={[
-              { title: '配置项', dataIndex: 'key', key: 'key', render: (k: string) => k.replace(/^(alipay_|wechat_)/, '') },
-              {
-                title: '值', dataIndex: 'value', key: 'value',
-                render: (v: string, record: any) =>
-                  isSensitiveKey(record.key) ? (v ? '******' : <Tag color="red">未配置</Tag>) : v,
-              },
-              { title: '描述', dataIndex: 'description', key: 'description' },
-              {
-                title: '操作', key: 'action',
-                render: (_: any, record: any) => (
-                  <Button
-                    icon={<EditOutlined />}
-                    size="small"
-                    onClick={() => {
-                      setEditingConfig({ id: record.id, key: record.key, is_edit: true, group: 'payment' });
-                      form.setFieldsValue({ key: record.key, value: record.value, description: record.description, group: 'payment', value_type: 'string' });
-                      setModalVisible(true);
-                    }}
-                  >
-                    {record.id ? '编辑' : '添加'}
-                  </Button>
-                ),
-              },
-            ]}
-            dataSource={data}
-            rowKey="key"
-            loading={loading}
-            pagination={false}
-          />
-        </div>
-      );
-
-      return (
-        <div>
-          <div style={{ marginBottom: 16, padding: 12, background: '#e6f7ff', borderRadius: 4, fontSize: 13 }}>
-            支付配置：配置支付宝和微信支付参数。配置完成后，用户可使用相应支付方式完成订单支付。
-          </div>
-          {renderPaymentTable('支付宝配置', ALIPAY_KEYS, alipayData)}
-          {renderPaymentTable('微信支付配置', WECHAT_KEYS, wechatData)}
-        </div>
-      );
-    }
 
     const columns = [
       { title: '配置键', dataIndex: 'key', key: 'key', ellipsis: true },
@@ -330,10 +211,6 @@ const SystemConfig: React.FC = () => {
         <Table columns={columns} dataSource={groupConfigs} rowKey="id" loading={loading} pagination={{ pageSize: 20 }} />
       </div>
     );
-  }
-
-  function isSensitiveKey(key: string) {
-    return key.includes('secret') || key.includes('key') || key.includes('password');
   }
 
   return (

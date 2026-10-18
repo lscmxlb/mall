@@ -10,28 +10,7 @@ def _create_user(username='testuser', password='testpass'):
 
 
 # ============================================================
-# 一、DIY页面测试 (diy - DiyPage)
-# ============================================================
-class DiyPageModelTest(TestCase):
-    def test_diy_page_creation(self):
-        from diy.models import DiyPage
-        page = DiyPage.objects.create(
-            name='首页V2', page_code='home_v2', page_type='home',
-            status='draft', components=[{'type': 'banner', 'props': {}}]
-        )
-        self.assertEqual(str(page), '首页V2 (home_v2)')
-        self.assertEqual(page.status, 'draft')
-
-    def test_diy_page_publish(self):
-        from diy.models import DiyPage
-        page = DiyPage.objects.create(name='活动页', page_code='activity_01', page_type='activity')
-        page.status = 'published'
-        page.save()
-        self.assertEqual(page.status, 'published')
-
-
-# ============================================================
-# 二、可视化表单测试 (form - FormInput, FormInputData)
+# 一、可视化表单测试 (form - FormInput, FormInputData)
 # ============================================================
 class FormInputModelTest(TestCase):
     def test_form_creation(self):

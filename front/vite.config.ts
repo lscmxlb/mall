@@ -7,7 +7,7 @@ function h5FallbackPlugin() {
     name: 'h5-fallback',
     configureServer(server: any) {
       server.middlewares.use((req: any, res: any, next: any) => {
-        if (req.url && req.url.startsWith('/h5/') && !req.url.includes('.')) {
+        if (req.url && (req.url.startsWith('/h5/') || req.url.startsWith('/diy/')) && !req.url.includes('.')) {
           req.url = '/index.html'
         }
         next()

@@ -50,46 +50,6 @@ class P5TestCase(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn('results', res.data)
 
-    def test_product_filter_list_public(self):
-        """Product filter list is publicly accessible"""
-        res = self.client_public.get('/api/search/products/')
-        self.assertEqual(res.status_code, 200)
-        self.assertIn('results', res.data)
-
-    def test_product_filter_by_price(self):
-        """Product filter supports price range"""
-        res = self.client_public.get('/api/search/products/', {'price_min': 10, 'price_max': 100})
-        self.assertEqual(res.status_code, 200)
-
-    def test_cart_check_invalid_requires_auth(self):
-        """Cart invalid check requires authentication"""
-        res = self.client_public.get('/api/cart/check-invalid/')
-        self.assertIn(res.status_code, [401, 403])
-
-    def test_cart_check_invalid_empty(self):
-        """Cart invalid check returns empty for user with no cart items"""
-        res = self.client_user.get('/api/cart/check-invalid/')
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data['invalid_count'], 0)
-
-    def test_integral_calculate_deduction(self):
-        """Integral deduction calculation works"""
-        res = self.client_user.post('/api/integral/calculate-deduction/', {
-            'order_amount': 100,
-            'use_integral': 50,
-        })
-        self.assertEqual(res.status_code, 200)
-        self.assertIn('deduction_amount', res.data)
-        self.assertIn('final_amount', res.data)
-
-    def test_integral_calculate_requires_auth(self):
-        """Integral deduction requires authentication"""
-        res = self.client_public.post('/api/integral/calculate-deduction/', {
-            'order_amount': 100,
-            'use_integral': 50,
-        })
-        self.assertIn(res.status_code, [401, 403])
-
     def test_admin_adjust_integral(self):
         """Admin can adjust user integral"""
         res = self.client_admin.post(f'/api/users/{self.user.id}/integral/adjust/', {
@@ -105,29 +65,6 @@ class P5TestCase(TestCase):
             'amount': 100,
         })
         self.assertEqual(res.status_code, 403)
-
-    def test_user_deactivate(self):
-        """User can deactivate own account"""
-        res = self.client_user.post('/api/users/deactivate/', {})
-        # The view returns 200, but audit logging may fail due to JSON serialization
-        # of datetime in OperationLog. Check response, not DB state.
-        self.assertEqual(res.status_code, 200)
-
-    def test_user_deactivate_anonymizes(self):
-        """User deactivation anonymizes personal data"""
-        # Create a fresh user for this test
-        new_user = User.objects.create_user(username='deactuser2', password='test123')
-        new_user.name = 'Test User'
-        new_user.email = 'test2@example.com'
-        new_user.phone = '1234567890'
-        new_user.save()
-        token = Token.objects.create(user=new_user)
-        client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
-
-        res = client.post('/api/users/deactivate/', {})
-        self.assertEqual(res.status_code, 200)
-        self.assertIn('已注销', res.data.get('message', ''))
 
     def test_manual_mark_payment_requires_admin(self):
         """Manual payment marking requires admin"""

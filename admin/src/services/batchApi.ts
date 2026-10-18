@@ -20,10 +20,3 @@ export const systemConfigApi = {
   delete: (key: string) => api.delete(`/batch/system-configs/${key}/delete/`),
 };
 
-// 缓存管理相关API
-export const cacheApi = {
-  list: () => api.get('/batch/cache-entries/'),
-  create: (data: any) => api.post('/batch/cache-entries/create/', data),
-  detail: (key: string) => api.get(`/batch/cache-entries/${key}/`),
-  delete: (key: string) => api.delete(`/batch/cache-entries/${key}/delete/`),
-};

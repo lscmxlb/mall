@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User
-from .models import BatchOperation, BatchOperationItem, SystemConfig, CacheEntry, Config
+from .models import BatchOperation, BatchOperationItem, SystemConfig, Config
 
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
@@ -39,12 +39,6 @@ class SystemConfigSerializer(serializers.ModelSerializer):
     class Meta:
         model = SystemConfig
         fields = ['key', 'value', 'description', 'created_at', 'updated_at']
-        read_only_fields = ['created_at', 'updated_at']
-
-class CacheEntrySerializer(serializers.ModelSerializer):
-    class Meta:
-        model = CacheEntry
-        fields = ['key', 'value', 'expires_at', 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
 class ConfigSerializer(serializers.ModelSerializer):

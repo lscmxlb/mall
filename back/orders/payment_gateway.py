@@ -1,7 +1,7 @@
 """订单侧与微信支付插件（service_plugins）的桥接层（PLG-2）。
 
 - 插件启用（TenantPlugin.status == enabled）时，支付下单/查单/退款走插件通道（服务商子商户）；
-- 未启用时一律返回 None，调用方回退旧确认式通道（orders/wechat_pay.py），保持既有行为；
+- 未启用时返回 None，调用方仅在 DEBUG/TESTING 回退旧确认式模拟（orders/wechat_pay.py），生产未开通插件返回 400；
 - request.tenant 由 TenantRoutingMiddleware 注入；无租户上下文（如单元测试）视为未启用。
 """
 from decimal import Decimal

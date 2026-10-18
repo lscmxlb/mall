@@ -5,8 +5,9 @@ from rest_framework.response import Response
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from django.contrib.auth import get_user_model
-from .models import BatchOperation, BatchOperationItem, SystemConfig, CacheEntry, Config
-from .serializers import BatchOperationSerializer, BatchOperationItemSerializer, SystemConfigSerializer, CacheEntrySerializer, ConfigSerializer
+from roles.permissions import require_permission
+from .models import BatchOperation, BatchOperationItem, SystemConfig, Config
+from .serializers import BatchOperationSerializer, BatchOperationItemSerializer, SystemConfigSerializer, ConfigSerializer
 
 User = get_user_model()
 
@@ -260,6 +261,7 @@ def batch_operation_items(request, operation_id):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@require_permission('settings:system_config:view')
 def system_config_list(request):
     configs = SystemConfig.objects.all()
     serializer = SystemConfigSerializer(configs, many=True)
@@ -268,6 +270,7 @@ def system_config_list(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@require_permission('settings:system_config:view')
 def system_config_detail(request, key):
     try:
         config = SystemConfig.objects.get(key=key)
@@ -315,54 +318,11 @@ def system_config_delete(request, key):
     return Response({'message': '系统配置已删除'}, status=status.HTTP_204_NO_CONTENT)
 
 
-# ========== CacheEntry ==========
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def cache_entries(request):
-    entries = CacheEntry.objects.all()
-    serializer = CacheEntrySerializer(entries, many=True)
-    return Response(serializer.data)
-
-
-@api_view(['POST'])
-@permission_classes([IsAdminUser])
-def cache_entry_create(request):
-    serializer = CacheEntrySerializer(data=request.data)
-    if serializer.is_valid():
-        entry = serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def cache_entry_detail(request, key):
-    try:
-        entry = CacheEntry.objects.get(key=key)
-    except CacheEntry.DoesNotExist:
-        return Response({'error': '缓存条目不存在'}, status=status.HTTP_404_NOT_FOUND)
-
-    serializer = CacheEntrySerializer(entry)
-    return Response(serializer.data)
-
-
-@api_view(['DELETE'])
-@permission_classes([IsAdminUser])
-def cache_entry_delete(request, key):
-    try:
-        entry = CacheEntry.objects.get(key=key)
-    except CacheEntry.DoesNotExist:
-        return Response({'error': '缓存条目不存在'}, status=status.HTTP_404_NOT_FOUND)
-
-    entry.delete()
-    return Response({'message': '缓存条目已删除'}, status=status.HTTP_204_NO_CONTENT)
-
-
 # ========== Config (全局配置) ==========
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@require_permission('settings:config:view')
 def config_list(request):
     """配置列表（可按分组筛选）"""
     qs = Config.objects.all()
@@ -375,6 +335,7 @@ def config_list(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@require_permission('settings:config:view')
 def config_detail(request, pk):
     try:
         config = Config.objects.get(pk=pk)

@@ -11,7 +11,7 @@ export const fetchSystemConfig = async (key: string): Promise<any> => {
 };
 
 export const createSystemConfig = async (config: any): Promise<void> => {
-  await apiClient.post('/batch/system-configs/', config);
+  await apiClient.post('/batch/system-configs/create/', config);
 };
 
 export const updateSystemConfig = async (key: string, config: any): Promise<void> => {

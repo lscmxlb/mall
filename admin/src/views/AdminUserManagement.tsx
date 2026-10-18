@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Button, Input, Tag, Space, message, Popconfirm, Modal, Form, Select } from 'antd';
-import { UserOutlined, EditOutlined, StopOutlined, CheckOutlined } from '@ant-design/icons';
-import { adminApi } from '../services/api';
+import { Table, Button, Input, InputNumber, Tag, Space, message, Popconfirm, Modal, Form, Select } from 'antd';
+import { UserOutlined, EditOutlined, StopOutlined, CheckOutlined, TrophyOutlined } from '@ant-design/icons';
+import { adminApi, integralAdjustApi } from '../services/api';
 import type { ColumnsType } from 'antd/es/table';
 
 interface UserInfo {
@@ -28,8 +28,10 @@ const AdminUserManagement: React.FC = () => {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [editModal, setEditModal] = useState(false);
+  const [integralModal, setIntegralModal] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserInfo | null>(null);
   const [editForm] = Form.useForm();
+  const [integralForm] = Form.useForm();
 
   const fetchData = async () => {
     setLoading(true);
@@ -77,6 +79,24 @@ const AdminUserManagement: React.FC = () => {
     }
   };
 
+  const handleOpenIntegral = (record: UserInfo) => {
+    setCurrentUser(record);
+    integralForm.resetFields();
+    setIntegralModal(true);
+  };
+
+  const handleAdjustIntegral = async (values: any) => {
+    if (!currentUser) return;
+    try {
+      await integralAdjustApi.adjust(currentUser.id, values);
+      message.success('积分调整成功');
+      setIntegralModal(false);
+      integralForm.resetFields();
+    } catch {
+      message.error('积分调整失败');
+    }
+  };
+
   const columns: ColumnsType<UserInfo> = [
     { title: '用户名', dataIndex: 'username', key: 'username', width: 120 },
     { title: '姓名', dataIndex: 'name', key: 'name', width: 100 },
@@ -111,10 +131,11 @@ const AdminUserManagement: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 160,
+      width: 240,
       render: (_, record: UserInfo) => (
         <Space>
           <Button size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+          <Button size="small" icon={<TrophyOutlined />} onClick={() => handleOpenIntegral(record)}>积分</Button>
           <Popconfirm title={record.is_active ? '确认禁用?' : '确认启用?'} onConfirm={() => handleToggleStatus(record.id)}>
             <Button size="small" danger={record.is_active} icon={record.is_active ? <StopOutlined /> : <CheckOutlined />}>
               {record.is_active ? '禁用' : '启用'}
@@ -193,6 +214,25 @@ const AdminUserManagement: React.FC = () => {
           </Form.Item>
           <Form.Item>
             <Button type="primary" htmlType="submit">保存</Button>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`调整积分 - ${currentUser?.username || ''}`}
+        open={integralModal}
+        onCancel={() => { setIntegralModal(false); integralForm.resetFields(); }}
+        footer={null}
+      >
+        <Form form={integralForm} onFinish={handleAdjustIntegral} layout="vertical">
+          <Form.Item name="amount" label="调整数量（正数增加，负数减少）" rules={[{ required: true, message: '请输入调整数量' }]}>
+            <InputNumber style={{ width: '100%' }} precision={0} />
+          </Form.Item>
+          <Form.Item name="reason" label="原因">
+            <Input placeholder="管理员调整" />
+          </Form.Item>
+          <Form.Item>
+            <Button type="primary" htmlType="submit">确认调整</Button>
           </Form.Item>
         </Form>
       </Modal>

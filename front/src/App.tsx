@@ -20,6 +20,7 @@ import AftersaleApply from './pages/AftersaleApply';
 import AftersaleList from './pages/AftersaleList';
 import Messages from './pages/Messages';
 import Settings from './pages/Settings';
+import DiyPage from './pages/diy/DiyPage';
 
 export default function H5App() {
   return (
@@ -45,6 +46,7 @@ export default function H5App() {
           <Route path="/h5/messages" element={<Messages />} />
           <Route path="/h5/settings" element={<Settings />} />
           <Route path="/h5/history" element={<Favorites />} />
+          <Route path="/diy/:pageCode" element={<DiyPage />} />
           <Route path="*" element={<Navigate to="/h5" replace />} />
         </Routes>
         <H5TabBar />
