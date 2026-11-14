@@ -1,0 +1,802 @@
+# Compiere 功能全量复刻 Spec
+
+> 路线 A：以 erp-mall 为主体，Compiere 3.02 作为功能基准与设计参考（非代码基础）
+>
+> 版本 v1.0 ｜ 2026-11-15 ｜ 状态：待评审
+> 决策依据：2026-11-15 拍板 —— ①路线 A ②全量复刻 ③uniapp 商城+移动 ERP ④PostgreSQL+Celery
+> 兼容基线：`SAAS_ARCHITECTURE_BASELINE.md` v10（D1–D25），本 spec 新增决策 D26–D31（见 §0.2）
+
+---
+
+## 0. 决策记录与范围
+
+### 0.1 已拍板决策
+
+| # | 决策 | 选择 |
+|---|---|---|
+| 1 | 主体路线 | **A：以 erp-mall 为主体补齐**。Django 后端继续演进，Compiere 源码仅作功能基准与会计/库存引擎设计参考，不做 Java 重写 |
+| 2 | 复刻范围 | **全量复刻** Compiere 3.02 全部业务域，含项目/工时、资产、知识库、绩效、POS、竞价、催收等 |
+| 3 | uniapp 定位 | **商城 + 移动 ERP**：补齐商城缺口（券/售后/评价），新增移动审批/库存查询/报表/工单 |
+| 4 | 基础设施 | **PostgreSQL + Celery/Redis** 一并落地（兑现基线 D21），SQLite 退役 |
+
+### 0.2 新增架构决策（追加到基线台账）
+
+- **D26 统一单据框架**：所有业务单据收敛到统一状态机 `DocStatus` + 动作 `DocAction` + 过账钩子（§3），借鉴 Compiere `DocAction/DocStatus`，兼容现有各 app 状态机。
+- **D27 自动过账引擎**：新增 `accounting` app，单据 `complete` 触发分录生成（§5.4），借鉴 Compiere `serverRoot/.../acct/Doc_*` + `Fact_Acct`。
+- **D28 库存单据化**：现有 `StockMovement` 唯一写入口保留为内核，其上补库位/收发货/盘点/调拨/批次/成本引擎（§6）。
+- **D29 生产数据库 PostgreSQL**：控制平面与租户平面统一 PG，dev 用 docker-compose，SQLite 仅保留单测临时库。
+- **D30 异步调度 Celery**：过账/审批超时/补货/告警/催收/订阅到期/SLA 全部走 Celery beat，任务内 `activate_tenant` 切租户库。
+- **D31 轻量元数据**：借鉴 AD 字典思想做"单据类型/打印格式/权限键"配置化，**不**复刻完整 AD_Table/AD_Column 运行时字典（避免过度工程）。
+
+### 0.3 范围边界
+
+- **In scope**：Compiere 3.02 全部业务域（附录 A 全量映射表）+ 必要基础设施 + admin/uniapp 前端。
+- **Out of scope（本期不做）**：Compiere 的 Swing 客户端、EJB/JBoss、SQLJ 存储过程、webCM 的 XML/XSLT 老 CMS（erp-mall 已有更现代 CMS）、数据复制 Replication（运维级，列附录 B 待定）。
+- **超出 3.02 的增强项**：统一标注 `[增强]`（如完整 MRP 净需求、工作中心/工艺路线、资产完整折旧引擎、POS 完整收银）。Compiere 3.02 的 POS 结账与资产折旧本身是半成品，复刻时需自研完整逻辑，不能照搬。
+
+### 0.4 不可丢弃的 erp-mall 独有增量
+
+SaaS 控制平面（租户开通/域名/订阅计费/模块开关）、商户入驻+类目抽佣结算（`settlement`）、渠道 listing（抖音）、微信生态登录支付、电子签插件体系、DIY 装修、优惠券营销。**复刻过程中这些域只增不改其既有语义**；新增的销售员佣金（`Commission`）与平台抽佣（`settlement`）是两套独立机制，不得合并。
+
+---
+
+## 1. 现状基线与差距摘要
+
+### 1.1 已有高质量资产（复用，不重写）
+
+| 资产 | 位置 | 复用方式 |
+|---|---|---|
+| 库存唯一写入口（行锁+锁定量+三重校验） | `back/warehouse/services.py:28 record_movement` | 作为库存内核，所有新库存单据 complete 时调用 |
+| 多层 BOM 防环+版本+成本卷积 | `back/production/services.py`、`costing.py` | 保留，成本引擎接入会计过账 |
+| 订单拆单+幂等落账 | `back/orders/services.py` | 保留，销售发票/应收在其上叠加 |
+| 平台抽佣结算台账 | `back/settlement/services.py` | 保留，独立于销售员佣金 |
+| 配置驱动审批引擎 | `back/workflow/services.py` | 保留，新单据 doc_type 注册接入 |
+| 每租户独立库+域名路由 | `back/tenants/services.py`、`db_routers.py` | 保留，PG 化后路由逻辑不变 |
+| 三段式 RBAC+版本缓存 | `back/roles/services.py` | 保留，新权限键按 §10 追加 |
+| 统一取号（行锁防重） | `back/core/services.py next_number` | 保留，所有新单据编号走它 |
+| 全局审计 | `back/audit/signals.py` | 增强为字段级 diff（§4.4） |
+
+### 1.2 三大缺口（复刻主战场）
+
+1. 🔴 **财务会计层**：科目表/凭证/总账/自动过账/应收/核销/银行对账/税务/财务报表/期末结账 几乎全空白。
+2. 🔴 **库存单据层**：只有流水内核，无库位/盘点/调拨/批次/成本引擎/补货计算。
+3. 🟠 **采购销售前端单据链**：无 PR/RFQ/报价/发票/三单匹配/价格表/POS/销售员佣金。
+
+### 1.3 其他缺口
+
+UOM/批次序列号/信用额度/数据权限未接线/真实调度引擎/会签并行/工单 SLA/项目工时/资产/知识库/绩效/单据打印引擎。
+
+---
+
+## 2. 总体架构原则
+
+### 2.1 Django app 划分
+
+新增 app 与现有 app 扩展并行，遵循基线"一域一 app"：
+
+| app | 类型 | 职责 | 阶段 |
+|---|---|---|---|
+| `accounting` | 新增 | 科目/期间/凭证/总账/过账/应收应付/核销/银行/税务/报表/结账/催收 | M1 |
+| `warehouse` | 扩展 | 库位/收发货/盘点/调拨/批次/属性集/成本/补货 | M2 |
+| `procurement` | 新增 | 采购申请/询价/采购发票/三单匹配（`purchase` 保留为采购订单） | M3 |
+| `sales` | 新增 | 报价/价格表/销售发票/POS/销售员佣金/订阅（`orders` 保留为商城订单） | M3 |
+| `production` | 扩展 | 需求/预测/资源排程/MRP[增强] | M4 |
+| `project` | 新增 | 项目/阶段/任务/工时费用 | M4 |
+| `asset` | 新增 | 资产卡片/分组/交付/处置/注册/折旧[增强] | M4 |
+| `knowledge` | 新增 | 知识条目/分类/全文索引 | M4 |
+| `performance` | 新增 | 目标/指标/比率/绩效报表/SLA | M4 |
+| `request` | 新增 | 服务工单/SLA/升级 | M4 |
+| `auction` | 新增 | 竞价拍卖（B_ 域） | M4 |
+| `crm` | 新增 | 线索/商机/销售阶段/合同/活动（CRM_ 域） | M4 |
+| `hr` | 新增 | 职位/薪资（HR_/C_Job 域） | M4 |
+| `print_engine` | 新增 | 单据打印格式/PDF/条码/套打/归档 | M4 |
+| `scheduling` | 新增 | Celery 任务编排/告警/调度日志 | M0 |
+| `common_doc` | 新增 | 统一单据框架（§3）/UOM/汇率/数据权限接线 | M0 |
+
+> `orders`/`purchase`/`settlement`/`merchants`/`tenants` 等既有 app 语义不变，新域通过外键与钩子协作，避免大重构。
+
+### 2.2 分层与依赖
+
+```
+common_doc(单据框架/UOM/汇率) ──┐
+accounting(过账引擎) ───────────┼──> 所有业务单据 app
+warehouse(库存内核) ────────────┘
+scheduling(Celery) ──> accounting/warehouse/workflow/request/performance
+```
+
+- 业务单据 app 依赖 `common_doc`（状态机）与 `accounting`（过账钩子），不反向依赖。
+- 过账引擎通过**注册表**解耦：`accounting` 定义 `Doc` 基类，各业务 app 注册自己的凭证适配器（借鉴 Compiere `MDocBaseType.getAccountingInstance` 反射）。
+
+### 2.3 多租户
+
+- 延续每租户独立库 + 控制平面（`tenants`/`console`/`service_plugins` 在 control 库）。
+- 所有新 app 表建在**租户库**；Celery 任务、过账、报表均须在 `activate_tenant(tenant)` 上下文内执行。
+- 模块开关 `TenantModule` 追加新域键（accounting/procurement/sales/project/asset/...），默认关闭，租户按需开通。
+
+---
+
+## 3. 统一单据框架（common_doc，核心机制）
+
+借鉴 Compiere `ad/.../process/DocAction.java`、`StateEngine.java`、`doc/DocStatus.txt`。
+
+### 3.1 DocStatus 状态机
+
+```
+Drafted(DR) → InProgress(IP) → Completed(CO) → Closed(CL)
+                    │              │
+                    │              ├─→ Voided(VO)   作废(未过账/未履约)
+                    │              └─→ Reversed(RE) 冲销(已过账,生成红冲分录)
+                    └─→ NotApproved(NA) 审批拒绝
+```
+
+| 状态 | 码 | 含义 | 允许动作 |
+|---|---|---|---|
+| Drafted | DR | 草稿 | prepare, complete, void |
+| InProgress | IP | 处理中(已提交待审批/待履约) | approve, reject, complete, void |
+| Completed | CO | 已完成(履约+过账) | close, reverse, reactivate |
+| Closed | CL | 已关闭 | reopen(受限) |
+| Voided | VO | 已作废 | — |
+| Reversed | RE | 已冲销 | — |
+| NotApproved | NA | 审批未通过 | reactivate, void |
+
+### 3.2 DocAction 动作
+
+`prepare / complete / approve / reject / void / reverse / close / reactivate / reActivate`。
+
+- 端点约定：`POST /api/{domain}/{doc}/{id}/{action}/`（如 `/api/procurement/purchase-order/12/complete/`）。
+- 动作模板（借鉴 `DocActionTemplate`）：`before{Action}` 校验 → 状态迁移 → `after{Action}` 钩子（过账/库存/审批/审计）。
+- `complete` 钩子链：库存单据 → `record_movement`；财务相关 → `accounting.post(doc)`；审批命中策略 → 转 `InProgress` 等审批回调。
+
+### 3.3 与现有状态机兼容映射
+
+| 现有 | 现状态 | 映射 DocStatus | 迁移策略 |
+|---|---|---|---|
+| `orders.Order` | pending/confirmed/shipped/delivered/cancelled/refunded | DR/IP/CO/CO/VO/RE | 加 `doc_status` 影子字段，双写过渡，旧字段保留供商城前端 |
+| `purchase.PurchaseOrder` | draft/confirmed/partial_received/received/cancelled | DR/IP/IP/CO/VO | 同上 |
+| `production.ProductionOrder` | draft/confirmed/in_progress/completed | DR/IP/IP/CO | 同上 |
+| `settlement.Settlement` | pending/confirmed/paid | DR/IP/CO | 同上 |
+
+> 原则：**新增 `doc_status` 字段统一驱动过账/审批/打印**，旧 `status` 字段保留并由信号同步，避免破坏现有前端与 E2E。
+
+### 3.4 过账状态 Posted（独立于 DocStatus）
+
+`Posted ∈ {N 未过账, b 过账中, p 已过账, e 过账错误, i 忽略, Y 已选待过账}`（借鉴 Compiere）。`complete` 不阻塞于过账：过账异步（Celery）或同步可选，失败写 `PostingError` _note_ 并置 `e`，支持重过账（先删旧分录）。
+
+### 3.5 横切约定
+
+- **编号**：一律 `core.next_number(biz_type)`，新单据注册 NumberRule（§10.3）。
+- **审批**：`workflow.request_approval(doc_type, obj)`，新单据注册 doc_type 与回调。
+- **审计**：`audit` 信号自动留痕 + 字段级 diff（§4.4）。
+- **权限**：端点 `require_permission("{domain}:{doc}:{action}")`。
+- **并发**：状态迁移与金额/库存写操作 `select_for_update` + `transaction.atomic`。
+
+---
+
+## 4. 基础设施（M0）
+
+### 4.1 PostgreSQL 迁移（D29）
+
+- `settings.py`：`default`（租户平面）与 `control`（控制平面）均改 `django.db.backends.postgresql`，连接参数走环境变量；`db_routers.py` 路由逻辑不变。
+- `docker-compose.yml`：postgres 16 + redis 7 + back + admin + front + uniapp(H5)。
+- 迁移脚本：`scripts/migrate_sqlite_to_pg.py`（逐租户 dump→load，校验行数/关键聚合）；SQLite 文件归档不删。
+- 租户开通 `provision_tenant` 改为 `CREATE DATABASE`（替换 SQLite 建文件），`migrate_tenant` 不变。
+- 单测可用 SQLite 临时库加速，但 CI 增加 PG 服务跑全量回归。
+
+### 4.2 Celery + Redis（D30）
+
+- `scheduling` app：Celery app 实例、beat  schedule、任务基类 `TenantTask`（执行前 `activate_tenant`，执行后复位）。
+- 任务幂等：以 `(tenant, biz_type, biz_id, period)` 去重；失败重试+死信日志。
+- beat 任务清单：
+
+| 任务 | 频率 | 对标 Compiere |
+|---|---|---|
+| `accounting.post_pending` | 每 5 分钟 | AcctProcessor |
+| `workflow.expire_timeouts` | 每小时 | WorkflowProcessor 超时催办 |
+| `warehouse.run_replenish` | 每日 | Replenish 计算 |
+| `scheduling.run_alerts` | 每 15 分钟 | AlertProcessor |
+| `accounting.run_dunning` | 每日 | DunningRun |
+| `request.process_escalation` | 每小时 | RequestProcessor/ECR |
+| `performance.calc_sla` | 每日 | SLAGoalProcess |
+| `tenants.expire_subscriptions` | 每日 | （erp-mall 扩展） |
+| `production.run_mrp`[增强] | 每日 | M_Demand/Replenish |
+
+- 替换 `tools` 的 `time.sleep(1)` mock 调度为真实 Celery 触发。
+
+### 4.3 数据权限接线
+
+- 落地 `roles/data_scope.py DataScopeManager.for_user()`：在采购/销售/库存/财务/工单的 QuerySet 上按 `self/department/department_below/all` 过滤。
+- 组织维度：新增 `Org`（对标 AD_Org，租户内组织树），单据带 `org_id`，数据权限按组织+部门双维。
+
+### 4.4 审计字段级 diff
+
+- `audit/signals.py`：`pre_save` 取旧值，`changes` 记 `{field: {old, new}}`（替换现仅 `{'new': 全量}`）。
+- 控制平面审计：取消 `/console/` 期间无条件暂停，改为独立 control 审计表。
+
+### 4.5 UOM 计量单位（common_doc）
+
+- `UOM`（对标 C_UOM：名称/符号/精度/是否基础单位）、`UOMConversion`（C_UOM_Conversion：源/目标/乘率/除率）。
+- 物料 `Product` 加 `uom_id`；单据行支持 `uom_id + qty_entered + qty_converted`（基本单位）。
+
+### 4.6 汇率（common_doc）
+
+- `Currency`（C_Currency：ISO 码/精度/符号）、`ConversionRate`（C_ConversionRate：源/目标/日期/乘率/除率/类型）。
+- 外币单据折算本位币（过账引擎用，§5.4）。
+
+---
+
+## 5. P0 财务会计层（accounting，M1）
+
+> 设计参考：Compiere `serverRoot/src/main/server/org/compiere/acct/`（Doc/Fact/FactLine/Doc_*）、`base/.../report/`（FinReport/TrialBalance）、`ad/.../model/MAcctSchema/MAccount/MElementValue`。
+
+### 5.1 数据模型映射
+
+| Compiere 表 | 新模型 | 说明 |
+|---|---|---|
+| C_ElementValue | `Account` | 科目表：code/name/类型(资产/负债/权益/收入/费用)/方向/树形/是否汇总/是否启用 |
+| C_AcctSchema(+Default/Element/GL) | `AcctSchema` | 会计方案：本位币/成本方法/科目结构/默认科目映射 |
+| C_Period / C_PeriodControl | `Period` / `PeriodControl` | 会计期间：年/月起止/状态(开/关/永久关)/单据类型期间控制 |
+| GL_Journal / GL_JournalLine / GL_JournalBatch | `Journal` / `JournalLine` / `JournalBatch` | 手工凭证：借贷平衡/期间/币种/过账 |
+| Fact_Acct | `Fact` / `FactLine` | 自动分录：单据×方案×过账类型，源币/本位币双金额+段值 |
+| C_Invoice(AP) / Payable | `Receivable` / 扩展 `Payable` | 应收/应付台账 |
+| C_Payment / C_PaymentAllocate | `Payment` / `PaymentAllocate` | 收付款：收/付/预收/预付/在线支付 |
+| C_AllocationHdr / C_AllocationLine | `Allocation` / `AllocationLine` | 核销：多单/折扣/汇差/预收冲应收 |
+| C_Bank / C_BankAccount | `Bank` / `BankAccount` | 银行/账户主数据 |
+| C_BankStatement(+Line/Loader/Matcher) | `BankStatement` / `BankStatementLine` | 银行对账单/导入/自动匹配 |
+| C_CashBook / C_Cash / C_CashLine | `CashBook` / `Cash` / `CashLine` | 现金日记账/备用金 |
+| C_Tax / C_TaxCategory / C_TaxDeclaration | `Tax` / `TaxCategory` / `TaxDeclaration` | 税/税组/税务申报 |
+| C_OrderTax / C_InvoiceTax | `OrderTax` / `InvoiceTax` | 单据税额行 |
+| GL_Budget / GL_BudgetControl | `Budget` / `BudgetControl` | 预算/预算控制 |
+| GL_Distribution(+Line) | `Distribution` / `DistributionLine` | 费用分摊 |
+| GL_Fund / GL_FundRestriction | `Fund` / `FundRestriction` | 专款基金/限制 |
+| C_Dunning(+Level/Run/RunEntry/RunLine) | `Dunning` / `DunningLevel` / `DunningRun` | 催收 |
+| C_PaymentTerm | `PaymentTerm` | 账期规则(到期日/折扣) |
+| T_Aging | `Aging`（报表临时） | 账龄 |
+
+### 5.2 科目表 / 会计方案 / 期间
+
+- 预置**中国会计准则科目表**（Compiere 种子只有 US/DE/ES/FR/IT，需自备；放 `accounting/fixtures/cn_accounts.json`）。
+- `AcctSchema` 每租户可多套（主账套+管理账套），`AccountingProfile`（现有）升级为关联 AcctSchema。
+- 期间控制：单据过账前校验期间开放；期末结账关闭期间；年结结转损益到权益。
+
+### 5.3 凭证与总账
+
+- `Journal` 手工凭证：行借贷必平（`sum(dr)==sum(cr)`），支持外币（源币+本位币），过账生成 `Fact`。
+- 总账/明细账查询：按科目+期间+组织+段值聚合 `FactLine`，支持穿透到源单据。
+
+### 5.4 自动过账引擎（核心）
+
+借鉴 Compiere `Doc.post()`：
+
+```
+accounting.post(doc):
+  for schema in 租户 AcctSchema:
+    adapter = registry.get(doc.doc_type)      # 各 app 注册的 Doc 适配器
+    facts = adapter.create_facts(doc, schema) # 生成 FactLine(借/贷,源币,本位币,段值)
+    校验: 期间开放 / 借贷平衡(允许 suspense 暂记) / 科目有效 / 可折算
+    三级补平: 来源平衡 → 段值平衡 → 科目平衡
+    单事务: Fact.save + doc.posted='p'
+  失败: doc.posted='e' + PostingError note; 重过账先 DELETE 旧 Fact
+```
+
+- **适配器注册表**（对标 21 个 Doc_*）：
+
+| 适配器 | 触发单据 | 典型分录 |
+|---|---|---|
+| `DocPurchaseReceipt` | 采购收货 | 借 库存/贷 应付暂估(GRIR) |
+| `DocPurchaseInvoice` | 采购发票 | 借 库存/进项税/贷 应付 |
+| `DocSalesInvoice` | 销售发票 | 借 应收/贷 收入/销项税 |
+| `DocSalesOrder` | 销售订单(承诺) | 承诺/预算过账(可选 PostingType) |
+| `DocPayment` | 收付款 | 借 银行/贷 应收(收) 或 借 应付/贷 银行(付) |
+| `DocAllocation` | 核销 | 应收↔收款/预收冲销/汇差 |
+| `DocInventory` | 盘点差异 | 借/贷 库存/盘盈盘亏 |
+| `DocMovement` | 调拨 | 库存科目间转移 |
+| `DocProduction` | 生产领料/产出 | 借 生产成本/贷 库存; 借 库存/贷 生产成本 |
+| `DocCostDetail` | 成本调整 | 库存/成本差异 |
+| `DocBankStatement` | 银行对账 | 银行/未达账项 |
+| `DocCash` | 现金日记账 | 现金/费用 |
+| `DocJournal` | 手工凭证 | 按行 |
+| `DocProjectIssue` | 项目领料 | 借 项目成本/贷 库存 |
+| `DocAsset` | 资产折旧/处置[增强] | 借 费用/贷 累计折旧 |
+| `DocMatchInv` | 三单匹配差异 | 借/贷 库存/价差 |
+
+- **PostingType**：Actual/Budget/Commitment/Reservation（对标 Compiere），默认 Actual。
+- **段值**：组织/业务伙伴/产品/项目/作业(C_Activity)（对标 AcctSchemaElement），FactLine 携带，供多维报表与作业成本。
+- 入口三：Celery 批量 `post_pending`、单据 complete 同步可选、admin 手动"立即过账"按钮（对标 postImmediate）。
+
+### 5.5 应收应付 / 收付款 / 核销
+
+- 销售发票 complete → 生成 `Receivable`（对标现有 `Payable` 对称）；商城订单交付确认亦可生成应收（B2C 已收款则直接核销）。
+- `Payment` 统一收/付/预收/预付，支持在线支付（对接现有 `service_plugins` 微信/银盛）。
+- `Allocation` 核销：一收款核多发票、一付款核多应付、预收冲应收、折扣、汇差；回写 `Receivable/Payable.open_amount` 与 `is_paid`。
+
+### 5.6 银行 / 现金 / 对账
+
+- `BankAccount` 主数据 + 期初余额；`BankStatement` 导入（OFX/CSV，借鉴 `impexp/OFXFileBankStatementLoader`）+ 自动匹配（按金额/日期/对方）+ 手工勾对 + 生成未达账项调节表。
+- `CashBook` 现金日记账，`Cash` 单据过账。
+
+### 5.7 税务
+
+- `Tax`（税率/类型/有效期/邮编范围 C_TaxPostal）、`TaxCategory` 税组；物料挂税组。
+- 单据税额行 `OrderTax/InvoiceTax`：按行计税、价内/价外、汇总；`TaxDeclaration` 税务申报（销项-进项）。
+- 现有 `TaxRate` 字典升级为 `Tax`，`Product.tax_rate` 迁移。
+
+### 5.8 汇率 / 预算 / 分摊 / 基金
+
+- 外币单据按 `ConversionRate` 折算；期末调汇。
+- `Budget` 预算编制+`BudgetControl` 控制（承诺/实际超预算预警/拦截）。
+- `Distribution` 费用按驱动因子分摊到组织/产品；`Fund` 专款专用限制。
+
+### 5.9 财务报表
+
+| 报表 | 对标 | 说明 |
+|---|---|---|
+| 试算平衡表 | TrialBalance | 期初/本期/期末借贷 |
+| 资产负债表 | FinBalance | 资产=负债+权益 |
+| 利润表 | FinStatement | 收入-费用 |
+| 总账/明细账 | AccountViewer | 穿透源单据 |
+| 应收应付账龄 | T_Aging | 分桶(30/60/90/120+) |
+| 现金流量表[增强] | — | 3.02 弱，按科目现金流标记生成 |
+
+- 报表定义配置化（对标 PA_Report/ReportLine/ReportColumn），支持按组织/期间/段值过滤，导出 PDF/Excel。
+
+### 5.10 期末结账 / 年结
+
+- 期间关闭（禁过账）、试算校验、损益结转（收入/费用→本年利润→未分配利润）、年结生成下年期初。
+
+### 5.11 催收
+
+- `Dunning` 催收级别（逾期天数/费用/利息）、`DunningRun` 批量生成催收函（打印引擎）、回写应收催收状态。
+
+### 5.12 M1 验收标准
+
+- [ ] 采购收货→采购发票→付款→核销 全链自动过账，试算平衡。
+- [ ] 销售发票→收款→核销 全链过账，应收账龄正确。
+- [ ] 手工凭证借贷不平衡被拒；期间关闭后过账被拒。
+- [ ] 银行对账单导入+自动匹配率≥80%（测试数据），未达账项调节表平衡。
+- [ ] 资产负债表/利润表/试算平衡表数据与 FactLine 聚合一致。
+- [ ] 重过账幂等（先删旧分录），过账失败可重试。
+
+---
+
+## 6. P1 库存单据层（warehouse 扩展，M2）
+
+> 设计参考：Compiere `base/.../model/MInOut/MInventory/MMovement/MCost/MStorage`、`ad/.../model/X_M_Locator/X_M_Lot/X_M_AttributeSetInstance`。
+
+### 6.1 数据模型映射
+
+| Compiere 表 | 新模型 | 说明 |
+|---|---|---|
+| M_Locator | `Locator` | 库位：仓×区×架×位/是否默认/容量 |
+| M_InOut(+Line/LineMA/Confirm) | `InOut` / `InOutLine` | 收发货单：销售出库/采购入库/客户退货/供应商退货/其他出入库 |
+| M_Inventory(+Line/LineMA) | `Inventory` / `InventoryLine` | 盘点单：计划→计数→差异→过账 |
+| M_Movement(+Line/Confirm) | `Movement` / `MovementLine` | 调拨单：仓间/库位间 |
+| M_Lot / M_LotCtl | `Lot` / `LotControl` | 批次/批次规则 |
+| M_SerNoCtl | `SerialControl` | 序列号规则 |
+| M_AttributeSet(+Instance/Exclude) | `AttributeSet` / `AttributeSetInstance` | 属性集(批次/序列/保质期/自定义属性) |
+| M_Cost / M_CostDetail / M_CostQueue / M_CostElement / M_CostType | `Cost` / `CostDetail` / `CostQueue` / `CostElement` | 成本引擎 |
+| M_Replenish | `Replenish` | 补货规则：最小/最大/安全库存/补货点 |
+| M_Storage | 扩展 `WarehouseGoods` | 加 locator/批次/属性集维度 |
+| M_Transaction | 现有 `StockMovement` | 保留为内核流水 |
+| M_Warehouse_Acct | `WarehouseAcct` | 仓库科目映射(过账用) |
+
+### 6.2 关键机制
+
+- **库存维度升级**：`WarehouseGoods` 唯一键从 `仓×商品×SKU` 扩为 `仓×库位×SKU×批次×属性集`；`StockMovement` 同步加维度。兼容迁移：现有数据归入"默认库位/无批次"。
+- **单据→流水**：`InOut/Inventory/Movement` complete 时逐行调 `record_movement`（保留行锁+三重校验），单据是流水的"因"，流水是单据的"果"。
+- **成本引擎**（落地 `costing_method`）：
+  - 移动平均：每次入库重算 `unit_cost = (现库存金额+入库金额)/(现数量+入库数量)`，出库按当前均价。
+  - FIFO：`CostQueue` 分层，出库按层消耗。
+  - 成本要素 `CostElement`（材料/工费/制造费用），与 `production/costing.py` 卷积打通，完工成本回填库存。
+  - 每次成本变动写 `CostDetail`，过账生成库存/成本差异分录。
+- **批次/序列号追溯**：入库赋批次/序列，出库指定，`AttributeSetInstance` 贯穿单据行→流水→成本，支持正反向追溯查询。
+- **补货计算**：Celery `run_replenish` 按 `Replenish` 规则算净需求（现库存+在途-安全库存），生成采购建议/生产建议（联动 M3/M4）。
+- **盘点**：盘点计划冻结库位→录入实盘→差异复盘→complete 生成盘盈盘亏流水+过账。
+- **确认单**：`InOutConfirm/MovementConfirm` 支持分批确认（对标 Compiere）。
+
+### 6.3 M2 验收标准
+
+- [ ] 采购入库/销售出库/退货/调拨/盘点 五类单据 complete 正确写流水，库存与锁定量一致。
+- [ ] 移动平均与 FIFO 成本计算单测覆盖（含负库存拦截、零成本、多层 FIFO）。
+- [ ] 批次正反向追溯：给定批次查全部出入库；给定出库单查批次来源。
+- [ ] 补货计算生成正确净需求建议。
+- [ ] 库存估值报表与 Cost 聚合一致；库存单据过账分录正确。
+
+---
+
+## 7. P2 采购销售单据链（M3）
+
+> 设计参考：Compiere `base/.../model/MOrder/MInvoice/MRequisition/MatchInv/MatchPO/MPriceList/MCommission`、`ad/.../model/X_C_RfQ/X_C_POS`。
+
+### 7.1 采购（procurement）
+
+| Compiere | 新模型 | 说明 |
+|---|---|---|
+| M_Requisition(+Line) | `Requisition` / `RequisitionLine` | 采购申请：需求部门→审批→转 PO |
+| C_RfQ(+Line/LineQty/Response/ResponseLine) | `RfQ` / `RfQResponse` | 询价：邀请供应商→报价→比价→转 PO |
+| C_Invoice(AP)(+Line/Tax/PaySchedule) | `PurchaseInvoice` / `PurchaseInvoiceLine` | 采购发票：税额行/付款计划 |
+| MatchPO / MatchInv | `MatchPO` / `MatchInv` | 三单匹配：PO-收货-发票 数量金额匹配+差异 |
+| C_InvoiceBatch(+Line) | `InvoiceBatch` | 批量发票 |
+| C_PaymentTerm | `PaymentTerm`（accounting） | 账期 |
+
+- 链路：`Requisition → RfQ → PurchaseOrder(现有) → InOut(收货,M2) → PurchaseInvoice → MatchInv → Payable → Payment → Allocation`。
+- 三单匹配：按 PO 行/收货行/发票行匹配数量与金额，差异生成 `MatchInv` 调整+过账（价差/量差）。
+- 采购退货：`InOut` 供应商退货子类型 + 红字采购发票。
+
+### 7.2 销售（sales）
+
+| Compiere | 新模型 | 说明 |
+|---|---|---|
+| C_Order(Quotation) | `Quotation` / `QuotationLine` | 报价单：报价→转销售订单 |
+| M_PriceList(+Version)/M_ProductPrice | `PriceList` / `PriceListVersion` / `ProductPrice` | 价目表：采购/销售/版本/有效期 |
+| M_DiscountSchema(+Break/Line) | `DiscountSchema` | 折扣表：阶梯/按品类/按伙伴 |
+| C_Invoice(AR)(+Line/Tax/PaySchedule/Schedule) | `SalesInvoice` / `SalesInvoiceLine` | 销售发票：开票计划/分期 |
+| C_POS(+Key/KeyLayout) | `POS` / `POSKey` / `POSKeyLayout` | POS 收银[增强：3.02 结账空壳需自研] |
+| C_Commission(+Amt/Detail/Line/Run) | `Commission` / `CommissionRun` | 销售员佣金：规则→计算→佣金单 |
+| C_Subscription(+Type/Delivery) | `Subscription` / `SubscriptionType` | 订阅/服务级别 |
+| C_Campaign / C_Channel | `Campaign` / `Channel` | 营销战役/渠道 |
+| M_InOut(客户退货) | `InOut` 退货子类型 | 销售退货(对接 orders 售后) |
+
+- **B2B 销售链**：`Quotation → SalesOrder → InOut(出库) → SalesInvoice → Receivable → Payment → Allocation`。
+- **与商城 orders 的关系**：`orders`（B2C）保留；`SalesOrder`（B2B）新增。两者共用 `InOut/SalesInvoice/Receivable`。商城已收款订单交付后生成应收并自动核销。
+- **价格表**：物料挂销售/采购价目表，订单/发票取价按 `PriceListVersion` 有效期+伙伴折扣；`DiscountSchema` 阶梯折扣。
+- **POS[增强]**：Compiere 3.02 `SubCheckout` 是空壳，需自研完整收银：班次开班/收银/支付方式(现金/卡/微信)/现金抽屉/班结/小票打印。复用 `orders` 支付网关。
+- **销售员佣金**：`Commission` 按销售员/品类/回款比例计算，`CommissionRun` 周期生成佣金单→应付。与 `settlement` 平台抽佣独立。
+- **订阅**：周期性服务/订阅计费，`Subscription` 到期 Celery 提醒/续费。
+
+### 7.3 M3 验收标准
+
+- [ ] PR→RFQ→PO→收货→采购发票→三单匹配→付款 全链贯通，匹配差异正确过账。
+- [ ] 报价→销售订单→出库→销售发票→收款→核销 全链贯通。
+- [ ] 价目表取价+阶梯折扣计算正确（含有效期/版本）。
+- [ ] 销售员佣金计算与平台抽佣互不干扰。
+- [ ] POS 开班→收银→班结 现金抽屉平衡，小票打印。
+
+---
+
+## 8. P3 生产增强 + 其他域（M4）
+
+### 8.1 生产增强（production 扩展）
+
+| Compiere | 新模型 | 说明 |
+|---|---|---|
+| M_Demand(+Line/Detail) | `Demand` / `DemandLine` | 需求：独立需求/预测消耗 |
+| M_Forecast(+Line) | `Forecast` / `ForecastLine` | 销售预测 |
+| S_Resource(+Type/Assignment/UnAvailable) | `Resource` / `ResourceAssignment` | 资源/产能/排程/不可用 |
+| M_Replenish | `Replenish`（M2） | 补货联动 |
+| — | `MRP`[增强] | 净需求：扣现库存/在途/安全库存→采购/生产建议（超 3.02） |
+| — | `WorkCenter`/`Routing`[增强,可选] | 工作中心/工艺路线（超 3.02，Adempiere 才有，默认不做） |
+
+- 现有 BOM/生产订单/成本卷积保留；成本与会计过账打通（`DocProduction`）。
+- 资源排程：`Resource` 产能日历 + `ResourceAssignment` 生产订单占用，冲突检测。
+
+### 8.2 项目 + 工时费用（project）
+
+| Compiere | 新模型 |
+|---|---|
+| C_Project(+Type/Phase/Task/Line/Issue/Acct) | `Project` / `ProjectPhase` / `ProjectTask` / `ProjectLine` / `ProjectIssue` |
+| S_TimeExpense(+Line)/S_ExpenseType/S_TimeType | `TimeExpense` / `TimeExpenseLine` / `ExpenseType` |
+
+- 项目树（阶段/任务）、项目领料（`ProjectIssue`→库存+过账项目成本）、工时费用报销（`TimeExpense`→应付）。
+
+### 8.3 资产（asset）
+
+| Compiere | 新模型 |
+|---|---|
+| A_Asset(+Group/Delivery/Retirement) | `Asset` / `AssetGroup` / `AssetDelivery` / `AssetRetirement` |
+| A_Registration(+Attribute/Product/Value) | `AssetRegistration` | 
+
+- 资产卡片/分组/领用交付/处置；注册保修。
+- **折旧[增强]**：3.02 折旧能力有限，自研直线法/工作量法折旧引擎，月度 Celery 计提→`DocAsset` 过账（借 费用/贷 累计折旧），处置损益。
+
+### 8.4 知识库（knowledge）
+
+| Compiere | 新模型 |
+|---|---|
+| K_Entry(+Category/Related/Comment)/K_Category/K_Topic/K_Type | `KnowledgeEntry` / `KnowledgeCategory` |
+| K_Index(+Log/Stop)/K_Synonym/K_Source | `KnowledgeIndex`（全文检索）/ `Synonym` |
+
+- 知识条目/分类/关联/评论；全文索引（PG `tsvector` 或 ES）+同义词+停用词。
+
+### 8.5 绩效（performance）
+
+| Compiere | 新模型 |
+|---|---|
+| PA_Goal(+Restriction)/PA_Measure(+Calc)/PA_Ratio(+Element) | `Goal` / `Measure` / `Ratio` |
+| PA_Benchmark(+Data)/PA_Achievement/PA_ColorSchema | `Benchmark` / `Achievement` |
+| PA_Report(+Column/ColumnSet/Line/LineSet/Source)/PA_Hierarchy | `PerfReport` / `PerfReportLine` |
+| PA_SLA_Criteria/Goal/Measure | `SLACriteria` / `SLAGoal` / `SLAMeasure` |
+
+- 目标/指标/比率定义→Celery 计算→绩效报表/仪表盘；SLA 服务级别度量（与 request 联动）。
+
+### 8.6 请求工单 + SLA（request）
+
+| Compiere | 新模型 |
+|---|---|
+| R_Request(+Type/Update/Updates/Action/Processor/Route) | `Request` / `RequestType` / `RequestUpdate` |
+| R_RequestTypeUpdates | `RequestEscalation`（升级 ECR） |
+
+- 工单：类型/优先级/状态/分配/处理记录/升级；邮件转工单（对标 RequestProcessor）；SLA 响应/解决时限度量+超时升级（Celery）。
+- 与商城售后（`orders.OrderAftersale`）区分：售后是交易逆向，工单是服务请求；可互转。
+
+### 8.7 竞价拍卖（auction）
+
+| Compiere | 新模型 |
+|---|---|
+| B_Topic(+Category/Type)/B_Offer/B_Bid(+Comment)/B_Buyer(+Funds)/B_Seller(+Funds) | `AuctionTopic` / `AuctionOffer` / `Bid` / `Buyer` / `Seller` |
+
+- 买方/卖方/资金/出价/结标。全量复刻含此域；若业务无拍卖场景可模块开关关闭。
+
+### 8.8 培训（并入 project 或独立）
+
+- `S_Training/S_Training_Class` → `Training` / `TrainingClass`（培训课程/班级/报名）。
+
+### 8.9 CRM（crm）
+
+| Compiere | 新模型 |
+|---|---|
+| C_Lead / C_LeadQualification / CRM_LeadSource | `Lead` / `LeadQualification` |
+| CRM_Opportunity / CRM_SalesStage | `Opportunity` / `SalesStage` |
+| CRM_Activity | `CRMActivity` |
+| CRM_Contract | `CRMContract` |
+| C_Campaign / C_Channel | `Campaign` / `Channel`（与 sales 共用） |
+
+- 线索→商机→销售阶段推进→报价/订单（接 sales）→合同；活动跟进记录；营销战役归因。
+- 与 `partners` 业务伙伴联动（线索转伙伴），与 `request` 工单区分（CRM 售前 vs 售后服务）。
+
+### 8.10 HR 薪资（hr）
+
+| Compiere | 新模型 |
+|---|---|
+| C_Job / C_JobCategory / C_JobAssignment / C_JobRemuneration | `Job` / `JobCategory` / `JobAssignment` |
+| HR_Payroll / HR_PayrollLine / HR_PayrollType | `Payroll` / `PayrollLine` / `PayrollType` |
+
+- 职位/职类/任职/薪酬标准；薪资单（按员工×期间×薪资项）→应付→过账。
+- 注：Compiere 3.02 HR 较基础，复刻其职位+薪资单结构；复杂考勤/个税专项扣除列为 `[增强,可选]`。
+- 员工主数据复用 `users`/`partners`（内部员工），不另建。
+
+### 8.11 告警（scheduling）
+
+- `AD_Alert(+Rule/Recipient/Processor)` → `Alert` / `AlertRule` / `AlertRecipient`：SQL 规则→Celery 执行→通知（站内/短信/邮件）。
+
+### 8.12 工作流增强（workflow 扩展）
+
+- 会签（计数/比例）、并行分支、加签/转办/退回指定节点、超时催办（Celery）。
+- 对标 Compiere `AD_WF_Node/NodeNext/NextCondition/Block/Responsible`。
+- 新单据 doc_type 全部接入审批策略。
+
+### 8.13 单据打印引擎（print_engine）
+
+> 设计参考：Compiere `print/`（LayoutEngine/PrintElement/ReportEngine），但用现代库重写。
+
+| Compiere | 新方案 |
+|---|---|
+| AD_PrintFormat(+Item)/AD_PrintTableFormat/AD_PrintFont/AD_PrintPaper | `PrintFormat` / `PrintFormatItem`（配置化套打模板） |
+| LayoutEngine/StringElement/TableElement/BarcodeElement | 渲染引擎：**WeasyPrint**(HTML→PDF) + **python-barcode**/qrcode |
+| ReportEngine createPDF/HTML/CSV | 输出 PDF/HTML/Excel(openpyxl) |
+| ArchiveEngine/AD_Archive | `PrintArchive`（单据 PDF 归档，对接 storage/OSS） |
+
+- 预置套打模板：销售发票/采购订单/送货单/盘点单/收款凭证/催收函/POS 小票。
+- 条码/二维码（批次/序列/单据号）。
+
+### 8.14 数据导入导出
+
+- 借鉴 `impexp/ImpFormat`：`ImportFormat` 配置化映射（CSV/Excel→任意单据），现有 `batch` 导入导出落地。
+- 银行对账单 OFX/CSV 导入（§5.6）。
+
+### 8.15 M4 验收标准
+
+- [ ] MRP[增强] 净需求计算正确（扣库存/在途/安全库存），生成采购/生产建议。
+- [ ] 项目领料→项目成本归集→过账；工时费用→应付。
+- [ ] 资产月度折旧计提过账，处置损益正确。
+- [ ] 工单 SLA 超时升级触发；绩效指标 Celery 计算正确。
+- [ ] 工作流会签/并行/超时催办可用。
+- [ ] 销售发票/送货单/凭证套打 PDF 输出正确，条码可扫。
+- [ ] CRM 线索→商机→报价转化链路贯通；薪资单→应付→过账正确。
+
+---
+
+## 9. 前端规划
+
+### 9.1 admin（React 18 + Ant Design 5，延续）
+
+按域新增页面（路由挂 `/erp/*` 与现有商城运营并列）：
+
+| 域 | 页面 |
+|---|---|
+| 财务 | 科目表/会计方案/期间/凭证录入/总账明细账/应收应付/收付款/核销/银行对账/现金/税务/预算/报表(资产负债/利润/试算/账龄)/期末结账/催收 |
+| 库存 | 库位/收发货单/盘点单/调拨单/批次序列追溯/成本查询/补货建议/库存估值/库存台账 |
+| 采购 | 采购申请/询价比价/采购发票/三单匹配/付款计划 |
+| 销售 | 报价单/价目表/折扣表/销售发票/POS 收银/销售员佣金/订阅/营销战役 |
+| 生产 | 需求/预测/资源排程/MRP 建议 |
+| 项目 | 项目树/工时费用 |
+| 资产 | 资产卡片/折旧/处置/注册 |
+| 知识 | 知识条目/分类/检索 |
+| 绩效 | 目标/指标/绩效报表/SLA |
+| 工单 | 工单看板/处理/升级 |
+| CRM | 线索/商机/销售阶段/合同/活动/营销战役 |
+| HR | 职位/任职/薪资单 |
+| 系统 | 打印模板设计/告警规则/调度日志/数据权限/UOM/汇率 |
+
+### 9.2 uniapp（Vue3，商城 + 移动 ERP）
+
+- **商城补齐**：优惠券（领取/使用）、售后申请/进度、收藏、消息、评价、DIY 页渲染对齐 H5。
+- **移动 ERP 新增**：
+  - 移动审批：待办列表/审批详情/同意拒绝（接 workflow，按角色过滤）。
+  - 库存查询：按仓/库位/批次查现库存/锁定量/可用量；扫码（批次/序列/物料）。
+  - 经营报表：销售/库存/应收应付关键指标卡片（接 performance/data_visualization）。
+  - 工单：我的工单/处理/升级。
+  - 扫码出入库：扫物料/批次快捷收发货（接 InOut）。
+- 平台：mp-weixin + H5（延续），按租户注入 AppID/域名（现有 `scripts/build-mp-weixin.mjs`）。
+- 权限：移动端复用三段式权限键 + 数据权限。
+
+### 9.3 front（H5 商城，维持）
+
+- 保持现有商城能力，按需对齐 uniapp 新增的券/售后/评价（若 H5 已有则不动）。
+
+---
+
+## 10. API 与权限规范
+
+### 10.1 DRF 约定
+
+- ViewSet + Router；列表分页（默认 20）/过滤（django-filter）/排序；金额 `DecimalField(max_digits=12, decimal_places=2)`，数量 `DecimalField(12,4)`。
+- 单据动作端点：`POST /api/{domain}/{doc}/{id}/{action}/`，返回单据+新状态+过账结果。
+- 错误码统一（借鉴 Compiere `RaiseApplicationError`）：业务校验失败 400 + `{code, message, field}`。
+
+### 10.2 权限键（三段式，追加到 roles 菜单种子）
+
+`{domain}:{doc}:{action}`，action ∈ view/create/edit/delete/{docaction}。例：
+`accounting:journal:complete`、`accounting:fact:view`、`warehouse:inout:complete`、`warehouse:cost:view`、`procurement:rfq:create`、`sales:quotation:complete`、`sales:pos:checkout`、`project:project:view`、`asset:asset:depreciate`、`request:request:assign`、`performance:report:view`。
+
+### 10.3 编号规则（core.NumberRule 注册）
+
+新 biz_type：`account`、`journal`、`payment`、`allocation`、`bank_statement`、`receivable`、`inout`、`inventory`、`movement`、`lot`、`requisition`、`rfq`、`purchase_invoice`、`sales_invoice`、`quotation`、`price_list`、`commission_run`、`pos`、`project`、`time_expense`、`asset`、`knowledge`、`request`、`auction`、`dunning_run`、`lead`、`opportunity`、`crm_contract`、`payroll`。
+
+### 10.4 多租户路由
+
+- 新 app 全部租户库；`scheduling` 任务日志可控制平面。
+- 所有查询经 `DataScopeManager`（§4.3）+ 租户激活上下文。
+
+---
+
+## 11. 测试与验收
+
+### 11.1 单元测试（pytest，延续 `back/tests` 风格）
+
+- 过账引擎：借贷平衡/期间拦截/重过账幂等/外币折算/三级补平/各 Doc 适配器分录正确。
+- 成本引擎：移动平均/FIFO/负库存/零成本/多层卷积/成本回填。
+- 核销：多单/预收冲销/折扣/汇差/部分核销。
+- 状态机：合法/非法迁移/审批回调/冲销红分录。
+- 三单匹配：量差/价差/部分匹配。
+- 库存：单据→流水一致性/锁定量/批次追溯。
+
+### 11.2 集成 / E2E（延续 `docs/test` 脚本风格）
+
+- 采购全链 / 销售全链 / 生产全链 / 期末结账 / 银行对账 各一条 E2E。
+- 多租户隔离：跨租户数据不可见；Celery 任务租户上下文正确。
+
+### 11.3 阶段验收门禁
+
+- 每阶段（M1–M4）验收标准（§5.12/6.3/7.3/8.13）全过 + CI 全量回归绿 + 关键报表与流水聚合一致，方可进入下一阶段。
+
+---
+
+## 12. 里程碑与依赖
+
+```
+M0 基础设施(PG/Celery/单据框架/UOM/汇率/数据权限/审计diff)
+  └─> M1 财务会计(accounting)
+        └─> M2 库存单据(warehouse, 依赖 M1 过账+成本)
+              └─> M3 采购销售链(procurement/sales, 依赖 M2 收发货+M1 发票应收应付)
+                    └─> M4 生产增强+其他域(project/asset/knowledge/performance/request/auction/print/workflow增强)
+                          └─> M5 前端收口(admin 全量页面 + uniapp 商城补齐&移动ERP) + 全链 E2E + 上线
+```
+
+| 里程碑 | 内容 | 相对规模 | 关键依赖 |
+|---|---|---|---|
+| M0 | 基础设施 | 中 | 无 |
+| M1 | 财务会计 | **大**（最重） | M0 |
+| M2 | 库存单据 | 大 | M1 |
+| M3 | 采购销售链 | 大 | M1+M2 |
+| M4 | 生产增强+其他域(project/asset/knowledge/performance/request/auction/crm/hr/print/workflow增强) | 中-大 | M1+M2+M3 |
+| M5 | 前端收口+上线 | 中 | M1–M4 |
+
+> 前端页面随各里程碑增量交付（每阶段 admin 页面同步），M5 做 uniapp 移动 ERP 与全链收口。
+> 全量复刻工期长，建议按里程碑分批上线（M1 财务即可独立交付价值），不必等全量完成。
+
+---
+
+## 13. 风险与开放问题
+
+| # | 风险/问题 | 应对 |
+|---|---|---|
+| 1 | 中国会计准则科目表需自备（Compiere 种子无 CN） | M1 预置 `cn_accounts.json`，请财务确认科目体系 |
+| 2 | Compiere POS 结账/资产折旧是半成品 | 标 `[增强]` 自研，不照搬；POS 复用现有支付网关 |
+| 3 | 双状态机兼容（旧 status + 新 doc_status） | 影子字段+信号同步，旧前端/E2E 不破 |
+| 4 | SQLite→PG 迁移数据一致性 | 逐租户 dump/load + 行数/聚合校验，SQLite 归档 |
+| 5 | 过账与现有库存流水一致性 | 库存单据 complete 单事务内 record_movement+post，失败回滚 |
+| 6 | 全量范围工期长 | 分批上线，M1 财务先行交付价值 |
+| 7 | 工作中心/工艺路线/M_RMA 非 3.02 功能 | 标 `[增强,可选]`，默认不做，避免范围蔓延 |
+| 8 | Celery 任务租户上下文泄漏 | TenantTask 强制 activate/复位 + 测试覆盖 |
+| 9 | 数据权限接线影响现有查询性能 | 组织+部门索引，灰度开启 |
+| 10 | 竞价/培训/知识库等业务必要性 | 模块开关默认关闭，租户按需开通 |
+
+**开放问题（评审时确认）**：
+- 科目表用《企业会计准则》还是《小企业会计准则》？是否需多账套（税务/管理）？
+- POS 是否本期必须（涉及硬件/收银台）？还是 M3 先做 B2B 销售、POS 延后？
+- 竞价拍卖/培训域是否真有业务场景？无则模块开关关闭即可，不删代码。
+- 折旧方法（直线/工作量/双倍余额）需求范围？
+- 全文检索用 PG tsvector（轻）还是 Elasticsearch（重）？
+
+---
+
+## 附录 A：Compiere → erp-mall 全量映射表
+
+| Compiere 域 | 代表表 | erp-mall 目标 | 阶段 |
+|---|---|---|---|
+| 总账/科目/期间 | C_ElementValue/C_AcctSchema/C_Period/GL_Journal/Fact_Acct | accounting | M1 |
+| 应收应付/收付款/核销 | C_Invoice/C_Payment/C_AllocationHdr | accounting | M1 |
+| 银行/现金/对账 | C_Bank/C_BankAccount/C_BankStatement/C_Cash | accounting | M1 |
+| 税务/预算/分摊/基金/催收 | C_Tax/GL_Budget/GL_Distribution/GL_Fund/C_Dunning | accounting | M1 |
+| 汇率/账期 | C_ConversionRate/C_PaymentTerm | common_doc/accounting | M0/M1 |
+| 仓库/库位/库存 | M_Warehouse/M_Locator/M_Storage/M_Transaction | warehouse | M2 |
+| 收发货/盘点/调拨/确认 | M_InOut/M_Inventory/M_Movement/*Confirm | warehouse | M2 |
+| 批次/序列/属性集 | M_Lot/M_SerNoCtl/M_AttributeSetInstance | warehouse | M2 |
+| 成本/补货 | M_Cost/M_CostDetail/M_CostQueue/M_Replenish | warehouse | M2 |
+| 采购申请/询价/三单匹配 | M_Requisition/C_RfQ/MatchPO/MatchInv | procurement | M3 |
+| 采购发票/批量 | C_Invoice(AP)/C_InvoiceBatch | procurement | M3 |
+| 报价/价目表/折扣 | C_Order(Quotation)/M_PriceList/M_DiscountSchema | sales | M3 |
+| 销售发票/开票计划 | C_Invoice(AR)/C_InvoiceSchedule | sales | M3 |
+| POS/销售员佣金/订阅/营销 | C_POS/C_Commission/C_Subscription/C_Campaign | sales | M3 |
+| 需求/预测/资源排程 | M_Demand/M_Forecast/S_Resource | production | M4 |
+| 项目/工时费用 | C_Project/C_Phase/C_Task/S_TimeExpense | project | M4 |
+| 资产/注册 | A_Asset/A_Asset_Group/A_Registration | asset | M4 |
+| 知识库/全文 | K_Entry/K_Category/K_Index/K_Synonym | knowledge | M4 |
+| 绩效/SLA | PA_Goal/PA_Measure/PA_Ratio/PA_Report/PA_SLA_* | performance | M4 |
+| 请求工单/升级 | R_Request/R_RequestType/R_RequestUpdate | request | M4 |
+| 竞价拍卖 | B_Topic/B_Offer/B_Bid/B_Buyer/B_Seller | auction | M4 |
+| CRM 线索/商机/合同 | C_Lead/CRM_Opportunity/CRM_SalesStage/CRM_Contract/CRM_Activity | crm | M4 |
+| HR 职位/薪资 | C_Job/C_JobAssignment/HR_Payroll/HR_PayrollLine | hr | M4 |
+| 培训 | S_Training/S_Training_Class | project | M4 |
+| 告警 | AD_Alert/AD_AlertRule | scheduling | M0/M4 |
+| 工作流 | AD_WF_Node/NodeNext/NextCondition/Block | workflow | M4 |
+| 打印/归档 | AD_PrintFormat/AD_Archive | print_engine | M4 |
+| 导入导出 | ImpFormat/OFX | batch/accounting | M4 |
+| UOM/组织/数据权限 | C_UOM/AD_Org/AD_Role | common_doc/roles | M0 |
+| 物料/业务伙伴增强 | M_Product(UOM/批次)/C_BPartner(信用/联系人) | products/partners | M2/M3 |
+
+## 附录 B：超出 3.02 的增强项与裁剪项
+
+**增强项（3.02 无或半成品，需自研）**：
+- 完整 MRP 净需求计算（3.02 仅简单 Replenish）
+- 工作中心/工艺路线/工序（Adempiere Libero 才有，**默认可选不做**）
+- 资产完整折旧引擎（3.02 折旧有限）
+- POS 完整收银结账（3.02 SubCheckout 空壳）
+- M_RMA 退货授权单（3.02 仅 M_RMACategory，退货走 InOut 负向）
+- 现金流量表（3.02 弱）
+
+**裁剪项（本期不做）**：
+- Swing 客户端 / EJB / JBoss / SQLJ 存储过程
+- webCM XML/XSLT 老 CMS（erp-mall 已有现代 CMS）
+- 数据复制 Replication（运维级，待定）
+- 完整 AD_Table/AD_Column 运行时字典（仅借鉴思想做轻量配置化 D31）
+
+## 附录 C：与 Compiere 源码的设计参考索引
+
+| 设计点 | Compiere 源码路径（相对 CompiereSource_302/） |
+|---|---|
+| 过账引擎 Doc/Fact | `serverRoot/src/main/server/org/compiere/acct/` |
+| 单据状态机 | `ad/src/org/compiere/process/DocAction.java`、`StateEngine.java`、`doc/DocStatus.txt` |
+| 凭证适配器样例 | `serverRoot/.../acct/Doc_Invoice.java`、`Doc_Payment.java`、`Doc_Allocation.java` |
+| 库存/成本模型 | `base/src/org/compiere/model/MInOut/MInventory/MMovement/MCost.java` |
+| 三单匹配 | `base/src/org/compiere/model/MatchInv.java`、`MatchPO.java` |
+| 价格表/佣金 | `base/src/org/compiere/model/MPriceList/MCommission.java` |
+| 财务报表 | `base/src/org/compiere/report/FinReport/TrialBalance/FinBalance.java` |
+| 打印引擎 | `print/src/org/compiere/print/`（LayoutEngine/ReportEngine） |
+| 工作流 | `base/src/org/compiere/wf/MWFActivity/MWFNode.java` |
+| PO 持久框架 | `ad/src/org/compiere/framework/PO.java` |
+| 银行对账导入 | `base/src/org/compiere/impexp/OFXFileBankStatementLoader.java` |
+
+---
+
+*本 spec 为路线 A 全量复刻的工程蓝图。评审通过后按 M0→M5 推进，每里程碑独立验收、分批上线。*
