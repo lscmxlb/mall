@@ -20,8 +20,9 @@ from .serializers import (
 )
 
 
-def _get_order(pk):
-    return PurchaseOrder.objects.filter(pk=pk).first()
+def _get_order(pk, user):
+    """详情入口统一走数据范围：越权等同不存在（404）。"""
+    return PurchaseOrder.objects.for_user(user).filter(pk=pk).first()
 
 
 def _resolve_items(validated_items):
@@ -42,7 +43,11 @@ def _resolve_items(validated_items):
 @require_permission('purchase:order:view')
 def order_list(request):
     """采购单列表：status / partner_id / q（单号、供应商名）筛选。"""
-    qs = PurchaseOrder.objects.select_related('partner', 'warehouse', 'created_by').prefetch_related('items')
+    qs = (
+        PurchaseOrder.objects.for_user(request.user)
+        .select_related('partner', 'warehouse', 'created_by', 'org', 'department')
+        .prefetch_related('items')
+    )
     order_status = request.GET.get('status')
     if order_status:
         qs = qs.filter(status=order_status)
@@ -102,7 +107,7 @@ def order_create(request):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('purchase:order:view')
 def order_detail(request, pk):
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
     return Response(PurchaseOrderSerializer(order, context={'include_approval': True}).data)
@@ -113,7 +118,7 @@ def order_detail(request, pk):
 @require_permission('purchase:order:update')
 def order_update(request, pk):
     """编辑采购单（仅草稿）。items 提供时整体替换明细。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -153,7 +158,7 @@ def order_update(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('purchase:order:delete')
 def order_delete(request, pk):
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
     try:
@@ -168,7 +173,7 @@ def order_delete(request, pk):
 @require_permission('purchase:order:confirm')
 def order_confirm(request, pk):
     """确认采购单：命中审批策略返回 202（待审批，订单保持草稿）；否则直接确认返回 200。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
     try:
@@ -193,7 +198,7 @@ def order_confirm(request, pk):
 @require_permission('purchase:order:receive')
 def order_receive(request, pk):
     """收货入库：body {'items': [{'item_id', 'quantity'}]}，写 purchase_in 流水。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = ReceiveSerializer(data=request.data)
@@ -212,7 +217,7 @@ def order_receive(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('purchase:order:cancel')
 def order_cancel(request, pk):
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
     reason = (request.data or {}).get('reason', '') if isinstance(request.data, dict) else ''
@@ -227,7 +232,7 @@ def order_cancel(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('purchase:order:view')
 def order_logs(request, pk):
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '采购单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = PurchaseOrderLogSerializer(order.logs.select_related('user'), many=True)

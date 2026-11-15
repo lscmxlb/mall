@@ -24,6 +24,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from core.services import next_number
+from roles.data_scope import scope_kwargs
 from warehouse.models import Warehouse
 from warehouse.services import record_movement
 
@@ -287,6 +288,7 @@ def create_order(*, sku, quantity, operator=None, bom=None, warehouse=None,
         order_date=order_date or timezone.localdate(),
         expected_date=expected_date, note=note or '',
         created_by=operator, parent_order=parent_order,
+        **scope_kwargs(ProductionOrder, operator),
     )
     _log(order, 'created',
          f'创建生产单 {order.code}（{sku.code} x {quantity}，BOM {bom.code}）', operator)

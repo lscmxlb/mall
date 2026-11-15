@@ -2,6 +2,8 @@
 from django.db import transaction
 from django.db.models import F, Sum
 
+from roles.data_scope import scope_kwargs
+
 from .models import StockMovement, WarehouseGoods
 
 
@@ -62,6 +64,7 @@ def record_movement(sku, warehouse, biz_type, quantity=0, locked_quantity=0,
         before_quantity=before_q, after_quantity=after_q,
         before_locked=before_l, after_locked=after_l,
         biz_ref=biz_ref, unit_cost=unit_cost, operator=operator, remark=remark,
+        **scope_kwargs(StockMovement, operator),
     )
 
 

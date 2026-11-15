@@ -55,6 +55,10 @@ class AdminProfile(models.Model):
         'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='admin_profiles', verbose_name='部门',
     )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='admin_profiles', verbose_name='所属组织',
+    )
     phone = models.CharField(max_length=50, blank=True, verbose_name='工作电话')
     last_login_ip = models.CharField(max_length=50, blank=True, verbose_name='最后登录IP')
     created_at = models.DateTimeField(auto_now_add=True)

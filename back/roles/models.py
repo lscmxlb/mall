@@ -1,5 +1,6 @@
 """
-权限体系六表（D14）：部门 / 角色 / 菜单 / 角色菜单 / 用户角色 / 角色部门。
+权限体系六表（D14）：部门 / 角色 / 菜单 / 角色菜单 / 用户角色 / 角色部门；
+M0 数据权限接线再加组织树（Org）与角色授权组织（RoleOrg），数据范围按组织+部门双维。
 
 - 按钮即权限节点，permission_key 为三段式 module:resource:action
 - 数据范围四档配置在角色上，多角色取最宽
@@ -43,8 +44,40 @@ DATA_SCOPE_ORDER = [
 ]
 
 
+class Org(models.Model):
+    """组织树（对标 Compiere AD_Org）：数据权限的第一维度，部门挂在组织下。"""
+    code = models.CharField(max_length=32, unique=True, verbose_name='组织编码')
+    name = models.CharField(max_length=64, verbose_name='组织名称')
+    parent = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.CASCADE,
+        related_name='children', verbose_name='上级组织',
+    )
+    is_default = models.BooleanField(default=False, verbose_name='是否默认组织')
+    status = models.BooleanField(default=True, verbose_name='是否启用')
+    sort_order = models.IntegerField(default=0, verbose_name='排序')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '组织'
+        verbose_name_plural = '组织'
+        ordering = ['sort_order', 'id']
+
+    def __str__(self):
+        return f'{self.name}({self.code})'
+
+    def save(self, *args, **kwargs):
+        if self.is_default:
+            Org.objects.filter(is_default=True).exclude(id=self.id).update(is_default=False)
+        super().save(*args, **kwargs)
+
+
 class Department(models.Model):
-    """部门树：数据权限归属维度。"""
+    """部门树：数据权限归属维度（隶属组织，组织+部门双维）。"""
+    org = models.ForeignKey(
+        'Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='departments', verbose_name='所属组织',
+    )
     parent = models.ForeignKey(
         'self', null=True, blank=True, on_delete=models.CASCADE,
         related_name='children', verbose_name='上级部门',
@@ -170,3 +203,17 @@ class RoleDept(models.Model):
 
     def __str__(self):
         return f'{self.role.role_code} -> {self.dept.name}'
+
+
+class RoleOrg(models.Model):
+    role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name='role_orgs', verbose_name='角色')
+    org = models.ForeignKey(Org, on_delete=models.CASCADE, related_name='role_orgs', verbose_name='组织')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '角色组织'
+        verbose_name_plural = '角色组织'
+        unique_together = [('role', 'org')]
+
+    def __str__(self):
+        return f'{self.role.role_code} -> {self.org.name}'

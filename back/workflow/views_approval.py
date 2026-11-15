@@ -12,7 +12,13 @@ from rest_framework.response import Response
 from roles.permissions import require_permission
 
 from . import services
-from .models import ApprovalFlow, ApprovalNode, ApprovalPolicy, ApprovalRecord
+from .models import (
+    ApprovalAssignment,
+    ApprovalFlow,
+    ApprovalNode,
+    ApprovalPolicy,
+    ApprovalRecord,
+)
 from .serializers_approval import (
     ApprovalPolicySerializer,
     ApprovalRecordDetailSerializer,
@@ -26,8 +32,18 @@ def _get_policy(pk):
     return ApprovalPolicy.objects.select_related('flow').filter(pk=pk).first()
 
 
-def _get_record(pk):
-    return ApprovalRecord.objects.select_related('flow', 'current_node').filter(pk=pk).first()
+def _get_record(pk, user):
+    """详情/审批入口：数据范围内可见，或该记录被分配给我（跨部门审批人不受数据范围限制）。"""
+    record = (
+        ApprovalRecord.objects.for_user(user)
+        .select_related('flow', 'current_node').filter(pk=pk).first()
+    )
+    if record is None:
+        record = (
+            ApprovalRecord.objects.select_related('flow', 'current_node')
+            .filter(pk=pk, assignments__assigned_to=user).first()
+        )
+    return record
 
 
 @api_view(['GET'])
@@ -97,7 +113,17 @@ def policy_delete(request, pk):
 @require_permission('workflow:approval:view')
 def approval_list(request):
     """审批单列表：status / doc_type / mine（我的待办）筛选。"""
-    qs = ApprovalRecord.objects.select_related('flow', 'current_node', 'created_by')
+    qs = ApprovalRecord.objects.for_user(request.user).select_related(
+        'flow', 'current_node', 'created_by', 'org', 'department',
+    )
+    # 分配给我的待办不受数据范围限制，否则跨部门审批人看不到待办
+    assigned_ids = (
+        ApprovalAssignment.objects.filter(assigned_to=request.user)
+        .values_list('record_id', flat=True)
+    )
+    qs = ApprovalRecord.objects.filter(
+        Q(pk__in=qs.values('pk')) | Q(pk__in=list(assigned_ids))
+    ).select_related('flow', 'current_node', 'created_by', 'org', 'department')
     record_status = request.GET.get('status')
     if record_status:
         qs = qs.filter(status=record_status)
@@ -105,11 +131,10 @@ def approval_list(request):
     if doc_type:
         qs = qs.filter(doc_type=doc_type)
     if request.GET.get('mine') in ('1', 'true'):
-        from .models import ApprovalAssignment
-        assigned_ids = ApprovalAssignment.objects.filter(
+        mine_ids = ApprovalAssignment.objects.filter(
             assigned_to=request.user, status='pending',
         ).values_list('record_id', flat=True)
-        qs = qs.filter(Q(id__in=list(assigned_ids)) | Q(created_by=request.user, status='pending'))
+        qs = qs.filter(Q(id__in=list(mine_ids)) | Q(created_by=request.user, status='pending'))
 
     page = int(request.GET.get('page', 1))
     page_size = int(request.GET.get('page_size', 20))
@@ -125,14 +150,14 @@ def approval_list(request):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('workflow:approval:view')
 def approval_detail(request, pk):
-    record = _get_record(pk)
+    record = _get_record(pk, request.user)
     if record is None:
         return Response({'error': '审批单不存在'}, status=status.HTTP_404_NOT_FOUND)
     return Response(ApprovalRecordDetailSerializer(record).data)
 
 
 def _handle_record(request, pk, action):
-    record = _get_record(pk)
+    record = _get_record(pk, request.user)
     if record is None:
         return Response({'error': '审批单不存在'}, status=status.HTTP_404_NOT_FOUND)
     comment = ''

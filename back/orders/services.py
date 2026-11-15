@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.services import next_number
+from roles.data_scope import scope_kwargs
 from warehouse.models import Warehouse
 from warehouse.services import record_movement
 from .models import Channel, MallOrder, Order, OrderItem, OrderLog, OrderStatusHistory, Payment
@@ -249,6 +250,7 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             payment_method=payment_method,
             order_type=order_type,
             notes=notes,
+            **scope_kwargs(Order),
             **extra_fields,
         )
         _create_mall_receiver(order, channel_code, receiver)
@@ -271,6 +273,7 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
                     payment_method=payment_method,
                     order_type=order_type,
                     notes=notes,
+                    **scope_kwargs(Order),
                 )
                 _create_mall_receiver(sub, channel_code, receiver)
                 _create_items_and_lock(sub, group['items'], warehouse, user)

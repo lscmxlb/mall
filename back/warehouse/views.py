@@ -2,6 +2,8 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.authentication import TokenAuthentication, SessionAuthentication
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
+from roles.services import user_org_id
+
 from .models import StockMovement, Warehouse, WarehouseGoods
 from .serializers import StockMovementSerializer, WarehouseSerializer, WarehouseGoodsSerializer
 
@@ -11,7 +13,7 @@ from .serializers import StockMovementSerializer, WarehouseSerializer, Warehouse
 @permission_classes([IsAdminUser])
 def warehouse_list(request):
     """仓库列表"""
-    qs = Warehouse.objects.all()
+    qs = Warehouse.objects.for_user(request.user)
     is_active = request.GET.get('is_active')
     if is_active is not None:
         qs = qs.filter(is_active=is_active.lower() == 'true')
@@ -26,7 +28,7 @@ def warehouse_create(request):
     """创建仓库"""
     serializer = WarehouseSerializer(data=request.data)
     if serializer.is_valid():
-        serializer.save()
+        serializer.save(org_id=user_org_id(request.user))
         return Response(serializer.data, status=201)
     return Response(serializer.errors, status=400)
 
@@ -37,7 +39,7 @@ def warehouse_create(request):
 def warehouse_update(request, pk):
     """更新仓库"""
     try:
-        warehouse = Warehouse.objects.get(id=pk)
+        warehouse = Warehouse.objects.for_user(request.user).get(id=pk)
     except Warehouse.DoesNotExist:
         return Response({'error': '仓库不存在'}, status=404)
     serializer = WarehouseSerializer(warehouse, data=request.data, partial=True)
@@ -52,7 +54,7 @@ def warehouse_update(request, pk):
 @permission_classes([IsAdminUser])
 def warehouse_goods_list(request):
     """仓库商品列表"""
-    qs = WarehouseGoods.objects.select_related('warehouse', 'product', 'sku')
+    qs = WarehouseGoods.objects.for_user(request.user).select_related('warehouse', 'product', 'sku')
     warehouse_id = request.GET.get('warehouse_id')
     product_id = request.GET.get('product_id')
     if warehouse_id:
@@ -76,7 +78,7 @@ def warehouse_goods_list(request):
 def warehouse_goods_update(request, pk):
     """更新仓库商品（仅 min_quantity/location；数量与锁定为流水缓存，禁直改）"""
     try:
-        wg = WarehouseGoods.objects.get(id=pk)
+        wg = WarehouseGoods.objects.for_user(request.user).get(id=pk)
     except WarehouseGoods.DoesNotExist:
         return Response({'error': '记录不存在'}, status=404)
     if 'quantity' in request.data or 'locked_quantity' in request.data:
@@ -99,7 +101,7 @@ def warehouse_goods_adjust(request):
     sku = Sku.objects.filter(id=request.data.get('sku_id')).first()
     if sku is None:
         return Response({'error': 'SKU 不存在'}, status=404)
-    warehouse = Warehouse.objects.filter(id=request.data.get('warehouse_id')).first()
+    warehouse = Warehouse.objects.for_user(request.user).filter(id=request.data.get('warehouse_id')).first()
     if warehouse is None:
         return Response({'error': '仓库不存在'}, status=404)
 
@@ -133,7 +135,7 @@ def warehouse_goods_adjust(request):
 @permission_classes([IsAdminUser])
 def stock_movement_list(request):
     """库存流水列表（按 SKU/商品/仓库/业务类型/来源单据筛选）"""
-    qs = StockMovement.objects.select_related('sku', 'sku__product', 'warehouse')
+    qs = StockMovement.objects.for_user(request.user).select_related('sku', 'sku__product', 'warehouse')
     sku_id = request.GET.get('sku_id')
     product_id = request.GET.get('product_id')
     warehouse_id = request.GET.get('warehouse_id')

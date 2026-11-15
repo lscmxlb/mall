@@ -262,6 +262,16 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 - 落地 `roles/data_scope.py DataScopeManager.for_user()`：在采购/销售/库存/财务/工单的 QuerySet 上按 `self/department/department_below/all` 过滤。
 - 组织维度：新增 `Org`（对标 AD_Org，租户内组织树），单据带 `org_id`，数据权限按组织+部门双维。
 
+> 实现口径（已落地）：
+> - 模型声明三维修剪路径（`scope_user_field` / `scope_dept_field` / `scope_org_field`，支持跨关系如 `warehouse__org`、`purchase_order__org`）：
+>   采购单/生产单/库存流水/审批单（`created_by·operator` + `department` + `org`）、商城订单与仓库/仓库商品（仅 `org`，订单无员工归属人维度）、应付与付款（沿 `purchase_order__*`）。
+> - 组织可见范围 = 角色授权组织（`RoleOrg`）∪ 本人组织（`AdminProfile.org`）；**两者都未配置时组织维度整体跳过**（存量账号/单组织部署兼容）。
+> - `self` 档：命中归属人；模型无归属人维度时只剩组织裁剪，组织也未配置则不可见（防「无维度模型被整表放行」）。
+> - `department` / `department_below`：命中「角色授权部门（`RoleDept`）∪ 本人部门（及下级）」；本人无部门且角色未授权部门时退回本人口径。
+> - 创建时归属快照 `scope_kwargs(model, user)`：`org_id` 取本人组织（回退默认组织）、`department_id` 取本人部门；历史空归属行仅 `all` 档可见。
+> - 管理面：组织树/部门管理/角色「数据范围 + 授权组织·部门」/用户「所属组织·部门」四块界面（菜单 `settings:org:*`、`settings:staff:*`）。
+> - 测试：`roles/tests.py` 23 项（四档 × 组织维、无部门回退、无组织/无归属人维度、跨关系路径、归属快照、部门子树）；测试库全新迁移暴露并修复四处回填迁移缺 `users.0009_adminprofile_fix` 依赖（全新库 migrate 会因 `AdminProfile` 历史态无 `department_id` 崩溃）。
+
 ### 4.4 审计字段级 diff
 
 - `audit/signals.py`：`pre_save` 取旧值，`changes` 记 `{field: {old, new}}`（替换现仅 `{'new': 全量}`）。

@@ -7,6 +7,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 
+from roles.data_scope import scoped_manager
+
 class ApprovalFlow(models.Model):
     """审批流程定义"""
     name = models.CharField(max_length=100, verbose_name='流程名称')
@@ -97,6 +99,9 @@ class ApprovalRecord(models.Model):
         ('cancelled', '已取消'),
         ('expired', '已过期'),
     ]
+
+    # 数据权限（M0）：按发起人/部门/组织裁剪审批中心列表
+    objects = scoped_manager('created_by', 'department', 'org')
     
     flow = models.ForeignKey(
         ApprovalFlow, 
@@ -137,6 +142,14 @@ class ApprovalRecord(models.Model):
         null=True,
         related_name='approvals_initiated',
         verbose_name='发起人'
+    )
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='approval_records', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='approval_records', verbose_name='所属部门',
     )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')

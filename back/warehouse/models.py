@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 
+from roles.data_scope import scoped_manager
+
 
 class Warehouse(models.Model):
     """仓库管理"""
@@ -9,6 +11,14 @@ class Warehouse(models.Model):
         ('third_party', '第三方仓库'),
         ('store', '门店仓库'),
     ]
+
+    # 数据权限（M0）：仓库按组织归属，库存聚合视图随仓库组织裁剪
+    objects = scoped_manager(user_field=None, org_field='org')
+
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='warehouses', verbose_name='所属组织',
+    )
 
     name = models.CharField(max_length=100, verbose_name='仓库名称')
     code = models.CharField(max_length=50, unique=True, verbose_name='仓库编码')
@@ -42,6 +52,9 @@ class Warehouse(models.Model):
 
 class WarehouseGoods(models.Model):
     """仓库商品库存（缓存层）：数量/锁定仅允许经 warehouse.services 流水写入口变更，禁直改。"""
+    # 数据权限（M0）：库存聚合随仓库组织裁剪
+    objects = scoped_manager(user_field=None, org_field='warehouse__org')
+
     warehouse = models.ForeignKey(
         Warehouse, on_delete=models.CASCADE, related_name='goods',
         verbose_name='仓库'
@@ -75,8 +88,7 @@ class WarehouseGoods(models.Model):
 class StockMovement(models.Model):
     """库存流水账（单一事实源）：数量/锁定变动全部落流水，WarehouseGoods 为其汇总缓存。"""
     BIZ_TYPE_CHOICES = [
-        ('opening', '期初建账'),
-        ('purchase_in', '采购入库'),
+        ('opening', '期初建账'),        ('purchase_in', '采购入库'),
         ('sale_lock', '销售锁定'),
         ('sale_unlock', '取消释放'),
         ('sale_out', '销售出库'),
@@ -88,6 +100,17 @@ class StockMovement(models.Model):
         ('produce_in', '生产入库'),
     ]
 
+    # 数据权限（M0）：流水挂操作人/部门/组织，列表与聚合按双维裁剪
+    objects = scoped_manager('operator', 'department', 'org')
+
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='stock_movements', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='stock_movements', verbose_name='所属部门',
+    )
     sku = models.ForeignKey(
         'products.Sku', on_delete=models.CASCADE,
         related_name='stock_movements', verbose_name='SKU'

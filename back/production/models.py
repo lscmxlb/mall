@@ -3,6 +3,7 @@ from django.db import models
 
 from common_doc.doc_status import DocStatus
 from common_doc.models import ShadowDocStatusMixin
+from roles.data_scope import scoped_manager
 
 
 class Bom(models.Model):
@@ -104,6 +105,8 @@ class ProductionOrder(ShadowDocStatusMixin, models.Model):
         Status.CANCELLED: DocStatus.VOIDED,
     }
 
+    objects = scoped_manager('created_by', 'department', 'org')
+
     code = models.CharField(max_length=50, unique=True, verbose_name='生产单号')
     bom = models.ForeignKey(
         Bom, on_delete=models.PROTECT,
@@ -131,6 +134,14 @@ class ProductionOrder(ShadowDocStatusMixin, models.Model):
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='production_orders_created', verbose_name='创建人',
+    )
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='production_orders', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='production_orders', verbose_name='所属部门',
     )
     confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
     started_at = models.DateTimeField(null=True, blank=True, verbose_name='开工时间')

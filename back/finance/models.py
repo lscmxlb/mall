@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 
+from roles.data_scope import scoped_manager
+
 
 class AccountingProfile(models.Model):
     """租户会计档案（D10），每租户一条；开账后关键字段锁定。"""
@@ -141,6 +143,11 @@ class Payable(models.Model):
         PARTIAL = 'partial', '部分付款'
         PAID = 'paid', '已付清'
 
+    # 数据权限（M0）：应付/付款沿用采购单的归属（一采单一应付）
+    objects = scoped_manager(
+        'purchase_order__created_by', 'purchase_order__department', 'purchase_order__org',
+    )
+
     code = models.CharField(max_length=50, unique=True, verbose_name='应付单号')
     partner = models.ForeignKey(
         'partners.BusinessPartner', on_delete=models.PROTECT,
@@ -190,6 +197,12 @@ class PayablePayment(models.Model):
         ('cash', '现金'),
         ('other', '其他'),
     ]
+
+    objects = scoped_manager(
+        'payable__purchase_order__created_by',
+        'payable__purchase_order__department',
+        'payable__purchase_order__org',
+    )
 
     payable = models.ForeignKey(
         Payable, on_delete=models.CASCADE,

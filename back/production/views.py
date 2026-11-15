@@ -202,8 +202,9 @@ def bom_requirements(request):
 
 # ---------------------------------------------------------------- 生产单
 
-def _get_order(pk):
-    return ProductionOrder.objects.filter(pk=pk).first()
+def _get_order(pk, user):
+    """详情入口统一走数据范围：越权等同不存在（404）。"""
+    return ProductionOrder.objects.for_user(user).filter(pk=pk).first()
 
 
 @api_view(['GET'])
@@ -211,8 +212,8 @@ def _get_order(pk):
 @require_permission('production:order:view')
 def order_list(request):
     """生产单列表：status / sku_id / warehouse_id 筛选，parent_only=1 只看主单，q（单号、SKU 编码、商品标题）。"""
-    qs = ProductionOrder.objects.select_related(
-        'sku__product', 'bom', 'warehouse', 'created_by', 'parent_order',
+    qs = ProductionOrder.objects.for_user(request.user).select_related(
+        'sku__product', 'bom', 'warehouse', 'created_by', 'parent_order', 'org', 'department',
     ).prefetch_related('lines__sku__product')
     order_status = request.GET.get('status')
     if order_status:
@@ -286,7 +287,7 @@ def order_create(request):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('production:order:view')
 def order_detail(request, pk):
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     return Response(ProductionOrderSerializer(order, context={'include_approval': True}).data)
@@ -297,7 +298,7 @@ def order_detail(request, pk):
 @require_permission('production:order:update')
 def order_update(request, pk):
     """编辑生产单（仅草稿）。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -328,7 +329,7 @@ def order_update(request, pk):
 @require_permission('production:order:confirm')
 def order_confirm(request, pk):
     """确认生产单：命中审批策略返回 202（待审批，订单保持草稿）；否则落态返回 200。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     try:
@@ -353,7 +354,7 @@ def order_confirm(request, pk):
 @require_permission('production:order:issue')
 def order_issue(request, pk):
     """分批领料：实物出库（produce_issue 流水）。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = IssueSerializer(data=request.data)
@@ -373,7 +374,7 @@ def order_issue(request, pk):
 @require_permission('production:order:produce')
 def order_produce(request, pk):
     """分批产出：合格品入库（produce_in 流水）+ 废品登记，达标自动结单。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = ProduceSerializer(data=request.data)
@@ -395,7 +396,7 @@ def order_produce(request, pk):
 @require_permission('production:order:cancel')
 def order_cancel(request, pk):
     """取消生产单（仅 draft/confirmed，连带取消未开始子单）。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     reason = request.data.get('reason', '') if isinstance(request.data, dict) else ''
@@ -411,7 +412,7 @@ def order_cancel(request, pk):
 @require_permission('production:order:delete')
 def order_delete(request, pk):
     """删除生产单（仅草稿）。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     try:
@@ -425,7 +426,7 @@ def order_delete(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('production:order:view')
 def order_logs(request, pk):
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = ProductionOrderLogSerializer(order.logs.select_related('user'), many=True)
@@ -437,7 +438,7 @@ def order_logs(request, pk):
 @require_permission('production:cost:view')
 def order_costs(request, pk):
     """成本汇总：材料明细 + 工费合计 + 总成本 + 单位成本 + 产出/废品。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     return Response(_jsonable(costing.cost_summary(order)))
@@ -448,7 +449,7 @@ def order_costs(request, pk):
 @require_permission('production:cost:create')
 def order_cost_add(request, pk):
     """录入工费费用行（人工/制造费用；完工后成本封账）。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = ProductionCostWriteSerializer(data=request.data)
@@ -470,7 +471,7 @@ def order_cost_add(request, pk):
 @require_permission('production:cost:delete')
 def order_cost_delete(request, pk, cost_id):
     """删除工费费用行（完工后成本封账）。"""
-    order = _get_order(pk)
+    order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
     cost = order.cost_lines.filter(pk=cost_id).first()

@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.services import next_number
+from roles.data_scope import scope_kwargs
 from warehouse.models import Warehouse
 from warehouse.services import record_movement
 
@@ -80,6 +81,7 @@ def create_order(*, partner, items, operator=None, warehouse=None,
         expected_date=expected_date,
         note=note or '',
         created_by=operator,
+        **scope_kwargs(PurchaseOrder, operator),
     )
     total = 0
     for item in items:

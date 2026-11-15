@@ -4,6 +4,7 @@ from products.models import Product
 
 from common_doc.doc_status import DocStatus
 from common_doc.models import ShadowDocStatusMixin
+from roles.data_scope import scoped_manager
 
 
 class Channel(models.Model):
@@ -53,10 +54,14 @@ class Order(ShadowDocStatusMixin, models.Model):
         ('subscription', '订阅订单'),
     ]
 
+    # 商城订单无员工归属人维度：self/department 档位退化为组织裁剪
+    objects = scoped_manager(user_field=None, org_field='org')
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='orders', verbose_name='用户'
     )
+
     channel = models.ForeignKey(
         Channel, on_delete=models.PROTECT, related_name='orders', verbose_name='销售渠道'
     )
@@ -78,6 +83,11 @@ class Order(ShadowDocStatusMixin, models.Model):
     payment_method = models.CharField(max_length=50, verbose_name='支付方式')
     notes = models.TextField(blank=True, verbose_name='备注')
     merchant_remark = models.TextField(blank=True, default='', verbose_name='商家备注')
+    # 数据权限归属（M0）：商城订单无员工归属人维度，只挂组织
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='orders', verbose_name='所属组织',
+    )
 
     # 本地生活扩展
     appointment_time = models.DateTimeField(null=True, blank=True, verbose_name='预约时间')

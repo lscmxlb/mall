@@ -22,6 +22,9 @@ import BatchOperationDetail from '../views/batch/BatchOperationDetail';
 import BatchOperationCreate from '../views/batch/BatchOperationCreate';
 // 系统配置相关导入
 import SystemConfig from '../views/system/SystemConfig';
+import OrgManagement from '../views/system/OrgManagement';
+import DeptManagement from '../views/system/DeptManagement';
+import StaffScope from '../views/system/StaffScope';
 import Layout from '../components/layout/Layout';
 
 // 新增导入
@@ -132,6 +135,9 @@ const router = createBrowserRouter([
       { path: '', element: <Dashboard /> },
       { path: 'users', element: <Users /> },
       { path: 'roles', element: <Roles /> },
+      { path: 'settings/org', element: <OrgManagement /> },
+      { path: 'settings/dept', element: <DeptManagement /> },
+      { path: 'settings/staff', element: <StaffScope /> },
       { path: 'audit-logs', element: <AuditLogs /> },
       { path: 'audit-logs/detail/:id', element: <AuditLogDetail /> },
       // 新增路由

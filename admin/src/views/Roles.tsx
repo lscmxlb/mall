@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Modal, message, Input, Form, Select, Switch, Tag } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
-import { roleApi } from '../services/api';
+import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined, SafetyOutlined } from '@ant-design/icons';
+import { deptApi, orgApi, roleApi } from '../services/api';
 import Permission from '../components/auth/Permission';
 
 const { Search, TextArea } = Input;
@@ -22,10 +22,23 @@ const Roles: React.FC = () => {
   const [currentRole, setCurrentRole] = useState<any>(null);
   const [editForm] = Form.useForm();
   const [createForm] = Form.useForm();
+  const [scopeModal, setScopeModal] = useState(false);
+  const [scopeForm] = Form.useForm();
+  const [orgs, setOrgs] = useState<any[]>([]);
+  const [depts, setDepts] = useState<any[]>([]);
 
   useEffect(() => {
     fetchRoles();
   }, [searchText]);
+
+  useEffect(() => {
+    Promise.all([orgApi.list(), deptApi.list()])
+      .then(([orgRes, deptRes]: any[]) => {
+        setOrgs(orgRes.data?.results || []);
+        setDepts(deptRes.data?.results || []);
+      })
+      .catch(() => message.error('获取组织/部门失败'));
+  }, []);
 
   const fetchRoles = async () => {
     try {
@@ -90,6 +103,33 @@ const Roles: React.FC = () => {
     }
   };
 
+  const handleOpenScope = (record: any) => {
+    setCurrentRole(record);
+    scopeForm.setFieldsValue({
+      data_scope: record.data_scope,
+      org_ids: record.org_ids || [],
+      dept_ids: record.dept_ids || [],
+    });
+    setScopeModal(true);
+  };
+
+  const handleSaveScope = async (values: any) => {
+    if (!currentRole) return;
+    try {
+      await roleApi.updateScope(currentRole.id, {
+        data_scope: values.data_scope,
+        org_ids: values.org_ids || [],
+        dept_ids: values.dept_ids || [],
+      });
+      message.success('数据范围已更新');
+      setScopeModal(false);
+      scopeForm.resetFields();
+      fetchRoles();
+    } catch (error: any) {
+      message.error(error.message || '更新失败');
+    }
+  };
+
   const handleCreate = async (values: any) => {
     try {
       await roleApi.create(values);
@@ -124,6 +164,13 @@ const Roles: React.FC = () => {
       title: '数据范围',
       dataIndex: 'data_scope_label',
       key: 'data_scope_label',
+      render: (label: string, record: any) => (
+        <Space size={4}>
+          <span>{label}</span>
+          {record.org_ids?.length ? <Tag color="blue">{record.org_ids.length} 组织</Tag> : null}
+          {record.dept_ids?.length ? <Tag color="cyan">{record.dept_ids.length} 部门</Tag> : null}
+        </Space>
+      ),
     },
     {
       title: '用户数',
@@ -141,6 +188,15 @@ const Roles: React.FC = () => {
       key: 'action',
       render: (_: any, record: any) => (
         <Space size="middle">
+          <Permission required="settings:role:update">
+            <Button
+              icon={<SafetyOutlined />}
+              size="small"
+              onClick={() => handleOpenScope(record)}
+            >
+              数据范围
+            </Button>
+          </Permission>
           <Permission required="settings:role:update">
             <Button
               icon={<EditOutlined />}
@@ -215,6 +271,38 @@ const Roles: React.FC = () => {
           </Form.Item>
           <Form.Item name="status" label="启用" valuePropName="checked">
             <Switch />
+          </Form.Item>
+          <Form.Item>
+            <Button type="primary" htmlType="submit">保存</Button>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`数据范围 - ${currentRole?.name || ''}`}
+        open={scopeModal}
+        onCancel={() => { setScopeModal(false); scopeForm.resetFields(); }}
+        footer={null}
+      >
+        <Form form={scopeForm} onFinish={handleSaveScope} layout="vertical">
+          <Form.Item name="data_scope" label="数据范围" rules={[{ required: true, message: '请选择数据范围' }]}>
+            <Select options={DATA_SCOPE_OPTIONS} />
+          </Form.Item>
+          <Form.Item name="org_ids" label="授权组织" extra="留空表示不限制组织（未配置组织的账号不参与组织裁剪）">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="选择该角色可见的组织"
+              options={orgs.map((org) => ({ label: `${org.name}（${org.code}）`, value: org.id }))}
+            />
+          </Form.Item>
+          <Form.Item name="dept_ids" label="授权部门" extra="本部门/本部门及以下范围在授权部门内生效">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="选择该角色可见的部门"
+              options={depts.map((dept) => ({ label: dept.name, value: dept.id }))}
+            />
           </Form.Item>
           <Form.Item>
             <Button type="primary" htmlType="submit">保存</Button>

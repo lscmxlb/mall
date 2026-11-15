@@ -11,6 +11,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
+from roles.data_scope import scope_ownership
+
 from .models import (
     ApprovalAssignment,
     ApprovalLog,
@@ -207,6 +209,8 @@ def request_approval(doc_type, obj, operator=None, ctx=None):
 
     if record is None:
         record = ApprovalRecord(content_type=content_type, object_id=obj.pk)
+        for attr, value in scope_ownership(operator).items():
+            setattr(record, attr, value)
     record.doc_type = doc_type
     record.flow = policy.flow
     record.context = ctx

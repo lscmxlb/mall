@@ -3,6 +3,7 @@ from django.db import models
 
 from common_doc.doc_status import DocStatus
 from common_doc.models import ShadowDocStatusMixin
+from roles.data_scope import scoped_manager
 
 
 class PurchaseOrder(ShadowDocStatusMixin, models.Model):
@@ -30,7 +31,10 @@ class PurchaseOrder(ShadowDocStatusMixin, models.Model):
         Status.CANCELLED: DocStatus.VOIDED,
     }
 
+    objects = scoped_manager('created_by', 'department', 'org')
+
     code = models.CharField(max_length=50, unique=True, verbose_name='采购单号')
+
     partner = models.ForeignKey(
         'partners.BusinessPartner', on_delete=models.PROTECT,
         related_name='purchase_orders', verbose_name='供应商',
@@ -47,6 +51,15 @@ class PurchaseOrder(ShadowDocStatusMixin, models.Model):
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='purchase_orders_created', verbose_name='创建人',
+    )
+    # 数据权限归属快照（M0）：组织+部门双维，创建时取操作人组织/部门
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='purchase_orders', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='purchase_orders', verbose_name='所属部门',
     )
     confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
     received_at = models.DateTimeField(null=True, blank=True, verbose_name='收货完成时间')

@@ -15,8 +15,11 @@ from .models import (
     DataScope,
     Department,
     Menu,
+    Org,
     Role,
+    RoleDept,
     RoleMenu,
+    RoleOrg,
     validate_permission_key,  # noqa: F401  (对外统一从此模块引用)
 )
 
@@ -149,6 +152,58 @@ def department_subtree_ids(department_id, include_self=True):
         )
         ids.extend(frontier)
     return ids
+
+
+def default_org():
+    """默认组织（数据归属兜底）：优先 is_default，其次启用组织里 sort 最前的。"""
+    org = Org.objects.filter(is_default=True, status=True).first()
+    if org is not None:
+        return org
+    return Org.objects.filter(status=True).order_by('sort_order', 'id').first()
+
+
+def user_org_id(user):
+    """用户所属组织（未配置时回退默认组织）。"""
+    profile = getattr(user, 'admin_profile', None) if user is not None else None
+    org_id = getattr(profile, 'org_id', None) if profile is not None else None
+    if org_id:
+        return org_id
+    org = default_org()
+    return org.id if org is not None else None
+
+
+def user_org_ids(user):
+    """可见组织 = 角色授权组织 ∪ 本人所属组织。
+
+    返回 None 表示「完全没有组织配置」（既无角色授权也无本人组织），
+    此时组织维度跳过，按原有部门/本人口径过滤，避免存量账号被整体锁死。
+    """
+    grants = set(
+        RoleOrg.objects.filter(role__status=True, role__user_links__user=user)
+        .values_list('org_id', flat=True)
+    )
+    profile = getattr(user, 'admin_profile', None)
+    own = getattr(profile, 'org_id', None) if profile is not None else None
+    if own:
+        grants.add(own)
+    if not grants:
+        return None
+    return sorted(grants)
+
+
+def user_scope_dept_ids(user, scope):
+    """可见部门：角色授权部门 ∪ 本人部门（含下级取决于档位）。"""
+    ids = set(
+        RoleDept.objects.filter(role__status=True, role__user_links__user=user)
+        .values_list('dept_id', flat=True)
+    )
+    own = user_department_id(user)
+    if own:
+        if scope == DataScope.DEPARTMENT_BELOW:
+            ids.update(department_subtree_ids(own, include_self=True))
+        else:
+            ids.add(own)
+    return sorted(ids)
 
 
 def has_permission(user, permission_key):

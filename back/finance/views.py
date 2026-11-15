@@ -216,7 +216,7 @@ def payable_list(request):
     """应付账款列表：status / partner_id / q（应付单号、供应商名）筛选。"""
     from django.db.models import Q
 
-    qs = Payable.objects.select_related('partner', 'purchase_order')
+    qs = Payable.objects.for_user(request.user).select_related('partner', 'purchase_order')
     pay_status = request.GET.get('status')
     if pay_status:
         qs = qs.filter(status=pay_status)
@@ -239,7 +239,10 @@ def payable_list(request):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('finance:payable:view')
 def payable_detail(request, pk):
-    payable = Payable.objects.select_related('partner', 'purchase_order').prefetch_related('payments').filter(pk=pk).first()
+    payable = (
+        Payable.objects.for_user(request.user)
+        .select_related('partner', 'purchase_order').prefetch_related('payments').filter(pk=pk).first()
+    )
     if payable is None:
         return Response({'error': '应付单不存在'}, status=404)
     return Response(PayableDetailSerializer(payable).data)
@@ -250,7 +253,7 @@ def payable_detail(request, pk):
 @require_permission('finance:payable:pay')
 def payable_pay(request, pk):
     """付款登记：金额不得超过未付金额。"""
-    payable = Payable.objects.filter(pk=pk).first()
+    payable = Payable.objects.for_user(request.user).filter(pk=pk).first()
     if payable is None:
         return Response({'error': '应付单不存在'}, status=404)
     serializer = PayablePaySerializer(data=request.data)
@@ -276,7 +279,7 @@ def payable_pay(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('finance:payable:view')
 def payable_payments(request, pk):
-    payable = Payable.objects.filter(pk=pk).first()
+    payable = Payable.objects.for_user(request.user).filter(pk=pk).first()
     if payable is None:
         return Response({'error': '应付单不存在'}, status=404)
     serializer = PayablePaymentSerializer(payable.payments.select_related('operator'), many=True)
@@ -288,7 +291,7 @@ def payable_payments(request, pk):
 @require_permission('finance:payable:view')
 def payment_list(request):
     """付款流水列表：payable_id / partner_id / method 筛选。"""
-    qs = PayablePayment.objects.select_related('payable', 'payable__partner', 'operator')
+    qs = PayablePayment.objects.for_user(request.user).select_related('payable', 'payable__partner', 'operator')
     payable_id = request.GET.get('payable_id')
     if payable_id:
         qs = qs.filter(payable_id=payable_id)

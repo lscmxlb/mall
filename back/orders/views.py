@@ -35,7 +35,10 @@ def _can_read_order(user, order):
     owned = _owned_merchant_ids(user)
     if owned and order.merchant_id in owned:
         return True
-    return has_permission(user, 'mall:order:view')
+    if not has_permission(user, 'mall:order:view'):
+        return False
+    # 平台侧权限键之上再套数据范围（组织维度）：越权等同不存在
+    return Order.objects.for_user(user).filter(pk=order.pk).exists()
 
 
 def _can_operate_order(user, order):
@@ -44,7 +47,9 @@ def _can_operate_order(user, order):
     owned = _owned_merchant_ids(user)
     if owned and order.merchant_id in owned:
         return True
-    return has_permission(user, 'mall:order:update')
+    if not has_permission(user, 'mall:order:update'):
+        return False
+    return Order.objects.for_user(user).filter(pk=order.pk).exists()
 
 
 # ========== 渠道 ==========
@@ -74,12 +79,13 @@ def order_list(request):
         'items', 'sub_orders', 'sub_orders__items'
     ).all()
 
-    # 非管理员只能看自己的订单
+    # 非管理员：商户按主理商户、平台侧按数据范围、C 端只能看自己的订单
     if not user.is_superuser:
-        # 如果有商户身份，看本商户的订单（含子单，供履约处理）
         if hasattr(user, 'owned_merchants') and user.owned_merchants.exists():
             merchant_ids = user.owned_merchants.values_list('id', flat=True)
             qs = qs.filter(merchant_id__in=merchant_ids)
+        elif has_permission(user, 'mall:order:view'):
+            qs = qs.for_user(user)
         else:
             qs = qs.filter(user=user, parent_order__isnull=True)
 
@@ -347,6 +353,12 @@ def order_cancel(request, pk):
 def payment_list(request):
     """支付列表"""
     qs = Payment.objects.select_related('order').all()
+    user = request.user
+    if not user.is_superuser:
+        if has_permission(user, 'mall:order:view'):
+            qs = qs.filter(order__in=Order.objects.for_user(user).values('pk'))
+        else:
+            qs = qs.filter(order__user=user)
     order_id = request.GET.get('order')
     if order_id:
         qs = qs.filter(order_id=order_id)
@@ -371,6 +383,9 @@ def payment_create(request):
 @permission_classes([IsAuthenticated])
 def order_payments(request, order_id):
     """订单的支付记录"""
+    order = Order.objects.filter(pk=order_id).first()
+    if order is None or not _can_read_order(request.user, order):
+        return Response({'error': '订单不存在'}, status=404)
     payments = Payment.objects.filter(order_id=order_id)
     return Response(PaymentSerializer(payments, many=True).data)
 
@@ -554,6 +569,8 @@ def refund_list(request):
         if hasattr(user, 'owned_merchants') and user.owned_merchants.exists():
             merchant_ids = user.owned_merchants.values_list('id', flat=True)
             qs = qs.filter(merchant_id__in=merchant_ids)
+        elif has_permission(user, 'mall:order:view'):
+            qs = qs.filter(order__in=Order.objects.for_user(user).values('pk'))
         else:
             qs = qs.filter(order__user=user)
 
@@ -583,6 +600,8 @@ def refund_detail(request, pk):
     try:
         refund = Refund.objects.select_related('order', 'merchant', 'handled_by').get(pk=pk)
     except Refund.DoesNotExist:
+        return Response({'error': '退款不存在'}, status=404)
+    if not _can_read_order(request.user, refund.order):
         return Response({'error': '退款不存在'}, status=404)
     return Response(RefundDetailSerializer(refund).data)
 
@@ -672,6 +691,9 @@ def refund_reject(request, pk):
 @permission_classes([IsAuthenticated])
 def order_refunds(request, order_id):
     """订单的退款记录"""
+    order = Order.objects.filter(pk=order_id).first()
+    if order is None or not _can_read_order(request.user, order):
+        return Response({'error': '订单不存在'}, status=404)
     refunds = Refund.objects.filter(order_id=order_id)
     return Response(RefundListSerializer(refunds, many=True).data)
 
@@ -709,6 +731,8 @@ def order_items(request, order_id):
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
+        return Response({'error': '订单不存在'}, status=404)
+    if not _can_read_order(request.user, order):
         return Response({'error': '订单不存在'}, status=404)
     items = order.items.select_related('product', 'sku').all()
     serializer = OrderItemSerializer(items, many=True)

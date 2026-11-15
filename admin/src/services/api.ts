@@ -105,6 +105,29 @@ export const roleApi = {
   create: (data: any) => apiClient.post('/roles/', data),
   update: (id: number, data: any) => apiClient.put(`/roles/${id}/`, data),
   delete: (id: number) => apiClient.delete(`/roles/${id}/`),
+  updateScope: (id: number, data: { data_scope?: string; org_ids?: number[]; dept_ids?: number[] }) =>
+    apiClient.put(`/roles/${id}/scope/`, data),
+};
+
+// 组织 / 部门（数据权限双维归属）
+export const orgApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/roles/orgs/', params),
+  create: (data: any) => apiClient.post('/roles/orgs/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/roles/orgs/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/roles/orgs/${id}/delete/`),
+};
+
+export const deptApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/roles/depts/', params),
+  create: (data: any) => apiClient.post('/roles/depts/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/roles/depts/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/roles/depts/${id}/delete/`),
+};
+
+export const staffApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/roles/staff/', params),
+  updateScope: (userId: number, data: { org_id?: number | null; department_id?: number | null }) =>
+    apiClient.put(`/roles/staff/${userId}/scope/`, data),
 };
 
 // Re-export domain APIs
