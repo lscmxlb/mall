@@ -168,7 +168,7 @@ def _handle_record(request, pk, action):
         record = handler(record, request.user, comment=comment)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    record = _get_record(record.pk)
+    record = _get_record(record.pk, request.user)
     return Response(ApprovalRecordDetailSerializer(record).data)
 
 
