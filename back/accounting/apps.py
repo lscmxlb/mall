@@ -9,6 +9,7 @@ class AccountingConfig(AppConfig):
     def ready(self):
         from common_doc.registry import register_posting_adapter
 
-        from .posting import JournalPostingAdapter
+        from .posting import InvoicePostingAdapter, JournalPostingAdapter
 
         register_posting_adapter('journal', JournalPostingAdapter())
+        register_posting_adapter('invoice', InvoicePostingAdapter())

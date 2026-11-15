@@ -174,6 +174,14 @@ export const accountingApi = {
   repostJournal: (id: number) => apiClient.post(`/accounting/journals/${id}/repost/`),
   journalBatches: () => apiClient.get('/accounting/journal-batches/'),
   createJournalBatch: (data: any) => apiClient.post('/accounting/journal-batches/create/', data),
+  invoices: (params?: Record<string, any>) => apiClient.get('/accounting/invoices/', params),
+  invoiceDetail: (id: number) => apiClient.get(`/accounting/invoices/${id}/`),
+  createInvoice: (data: any) => apiClient.post('/accounting/invoices/create/', data),
+  updateInvoice: (id: number, data: any) => apiClient.put(`/accounting/invoices/${id}/`, data),
+  deleteInvoice: (id: number) => apiClient.delete(`/accounting/invoices/${id}/`),
+  invoiceAction: (id: number, action: string) =>
+    apiClient.post(`/accounting/invoices/${id}/action/`, { action }),
+  repostInvoice: (id: number) => apiClient.post(`/accounting/invoices/${id}/repost/`),
   ledgerSummary: (params?: Record<string, any>) => apiClient.get('/accounting/ledger/summary/', params),
   ledgerLines: (params?: Record<string, any>) => apiClient.get('/accounting/ledger/lines/', params),
 };

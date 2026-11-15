@@ -23,6 +23,11 @@ urlpatterns = [
     path('journals/<int:pk>/repost/', views.journal_repost, name='accounting_journal_repost'),
     path('journal-batches/', views.journal_batch_list, name='accounting_journal_batch_list'),
     path('journal-batches/create/', views.journal_batch_create, name='accounting_journal_batch_create'),
+    path('invoices/', views.invoice_list, name='accounting_invoice_list'),
+    path('invoices/create/', views.invoice_create, name='accounting_invoice_create'),
+    path('invoices/<int:pk>/', views.invoice_detail, name='accounting_invoice_detail'),
+    path('invoices/<int:pk>/action/', views.invoice_action, name='accounting_invoice_action'),
+    path('invoices/<int:pk>/repost/', views.invoice_repost, name='accounting_invoice_repost'),
     path('ledger/summary/', views.ledger_summary, name='accounting_ledger_summary'),
     path('ledger/lines/', views.ledger_detail, name='accounting_ledger_detail'),
 ]

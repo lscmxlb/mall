@@ -411,6 +411,15 @@ accounting.post(doc):
 - **段值**：组织/业务伙伴/产品/项目/作业(C_Activity)（对标 AcctSchemaElement），FactLine 携带，供多维报表与作业成本。
 - 入口三：Celery 批量 `post_pending`、单据 complete 同步可选、admin 手动"立即过账"按钮（对标 postImmediate）。
 
+已落地（M1-3，`accounting.0004` + `core.0011` + `roles.0022`）：
+
+- **通用过账引擎 `accounting/engine.py`**：`Entry`（科目/借贷/摘要/往来单位/产品/组织/数量/源行 id）→ `validate_entries`（空行、汇总科目、停用科目、负数、双边、借贷不平、组织段不平衡）→ 折算（按行 `amount × rate` 四舍五入到分，每组组织内尾差由同侧最大行吸收，最终本位币严格平衡）→ 幂等重建 `Fact`/`FactLine`（先删旧 ORIGINAL 再建）；`reverse_document_fact` 生成当日 `kind='reversal'` 反向分录并禁止二次冲销。期间开放、会计方案、币种由引擎在行锁内重取，不信任调用方快照。
+- **最小进销发票**：`Invoice`（`doc_type='invoice'`，`direction`=purchase/sales，PI/SI 取号）+ `InvoiceLine`（产品/数量/单价/税率，行不含税=`qty×price`、税额=行不含税×税率，均按分四舍五入）；`before_complete` 校验期间 + `validate_invoice`（行非空、产品必填、数量>0、单价>=0、0<=税率<1、外币汇率>0）。采购分录：借 库存商品（逐行）+ 借 进项税额 / 贷 应付账款（含税）；销售分录：贷 主营业务收入（逐行）+ 贷 销项税额 / 借 应收账款（含税）。
+- **适配器**：`InvoicePostingAdapter` 注册为 `'invoice'`，与 `'journal'` 并列；`post()` 在 savepoint 内落 `Fact` 并回写 `posted='Y'`/`posting_note`/`period`，失败由 `apply_action` 统一置 `posted='e'` + 备注。
+- **同步 + 异步补偿**：单据 `complete`（提交过账）走同步适配器；`accounting.tasks.post_pending`（`TenantTask`，幂等键=单据类型:主键+小时桶）扫描 `已完成/已关闭` 且 `未过账/过账错误/单据错误` 的 `Journal`/`Invoice` 重试，失败写 `posting_note` 留待下次；beat `accounting-post-pending` 每 10 分钟按租户派发。
+- **REST / admin**：`/api/accounting/invoices*`（列表/新建/详情/动作/重过账，权限键 `accounting:invoice:view|create|update|delete|post`）；admin `/finance/invoices` 进销发票页（方向/状态/过账筛选、行内产品/数量/单价/税率录入与实时不含税/税额/合计、提交过账/重试/重过账/冲销/删除）。会计方案默认科目缺失时过账报错，需先在「会计方案」页补齐映射。
+- **测试**：`accounting/tests/test_invoice.py` 24 项（引擎 5 校验 + 发票过账 9（采购/销售/免税多行/外币尾差/零数量/关期/幂等/冲销净额归零）+ 补偿任务 3 + API 7），`manage.py check`/`makemigrations --check` 干净；浏览器烟测 建单→过账→总账（1405 借 100、22210101 借 13、220201 贷 113、往来单位/产品段值正确）→冲销→余额归零。
+
 ### 5.5 应收应付 / 收付款 / 核销
 
 - 销售发票 complete → 生成 `Receivable`（对标现有 `Payable` 对称）；商城订单交付确认亦可生成应收（B2C 已收款则直接核销）。

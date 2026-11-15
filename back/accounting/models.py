@@ -1,4 +1,6 @@
-"""财务会计：科目/方案/期间（spec §5.2）与凭证/分录（spec §5.3）。"""
+"""财务会计：科目/方案/期间（spec §5.2）、凭证/分录（§5.3）与进销发票（§5.4）。"""
+from decimal import Decimal, ROUND_HALF_UP
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -527,6 +529,174 @@ class FactLine(models.Model):
 
     def __str__(self):
         return f'{self.account.code} dr={self.amount_acct_dr} cr={self.amount_acct_cr}'
+
+
+class Invoice(DocumentModel):
+    """进销发票（对标 C_Invoice）：采购/销售共用一张单据模型，方向决定过账分录。"""
+
+    class Direction(models.TextChoices):
+        PURCHASE = 'purchase', '采购发票'
+        SALES = 'sales', '销售发票'
+
+    doc_type = 'invoice'
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='发票号')
+    direction = models.CharField(max_length=16, choices=Direction.choices, verbose_name='发票方向')
+    doc_date = models.DateField(verbose_name='业务日期')
+    period = models.ForeignKey(
+        Period, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoices', verbose_name='会计期间',
+    )
+    schema = models.ForeignKey(
+        AcctSchema, on_delete=models.PROTECT,
+        related_name='invoices', verbose_name='会计方案',
+    )
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='invoices', verbose_name='源币种',
+    )
+    conversion_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=1,
+        verbose_name='折算汇率', help_text='源币 → 本位币；本位币发票固定为 1',
+    )
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='invoices', verbose_name='往来单位',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='invoices_created', verbose_name='制单人',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='invoices', verbose_name='所属组织',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '进销发票'
+        verbose_name_plural = '进销发票'
+        ordering = ['-doc_date', '-id']
+        indexes = [
+            models.Index(fields=['direction', 'doc_status'], name='idx_invoice_direction'),
+        ]
+
+    def __str__(self):
+        return f'{self.doc_no}（{self.get_direction_display()}）'
+
+    @property
+    def net_amount(self):
+        return sum((line.net_amount for line in self.lines.all()), Decimal('0'))
+
+    @property
+    def tax_amount(self):
+        return sum((line.tax_amount for line in self.lines.all()), Decimal('0'))
+
+    @property
+    def total_amount(self):
+        return self.net_amount + self.tax_amount
+
+    def save(self, *args, **kwargs):
+        if self.doc_date and self.period_id is None:
+            period = Period.objects.filter(
+                year=self.doc_date.year, period_no=self.doc_date.month,
+            ).first()
+            if period is not None:
+                self.period = period
+        return super().save(*args, **kwargs)
+
+    def before_complete(self, operator=None, **ctx):
+        from common_doc.exceptions import DocActionError
+
+        from . import services
+
+        try:
+            services.period_is_open(self.doc_date, self.doc_type)
+            validate_invoice(self)
+        except services.AccountingError as exc:
+            raise DocActionError(str(exc), code='invoice_not_postable', field='lines') from exc
+
+    def before_reverse(self, operator=None, **ctx):
+        from common_doc.doc_status import Posted
+        from common_doc.exceptions import DocActionError
+        from common_doc.registry import get_posting_adapter
+
+        if get_posting_adapter(self.doc_type) is None:
+            raise DocActionError('发票未注册过账适配器', code='invoice_not_postable', field='doc_status')
+        if self.posted != Posted.POSTED:
+            raise DocActionError('发票未过账，无需冲销', code='invoice_not_postable', field='posted')
+
+    def after_reverse(self, operator=None, **ctx):
+        from .posting import reverse_invoice
+
+        reverse_invoice(self)
+
+
+class InvoiceLine(models.Model):
+    """发票明细：数量 × 单价 = 不含税金额，行税额按税率单独计算。"""
+
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='发票',
+    )
+    line_no = models.PositiveSmallIntegerField(default=0, verbose_name='行号')
+    product = models.ForeignKey(
+        'products.Product', on_delete=models.PROTECT,
+        related_name='invoice_lines', verbose_name='产品',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoice_lines', verbose_name='SKU',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    quantity = models.DecimalField(max_digits=18, decimal_places=4, default=1, verbose_name='数量')
+    unit_price = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='不含税单价')
+    tax_rate = models.DecimalField(max_digits=6, decimal_places=4, default=0, verbose_name='税率')
+
+    class Meta:
+        verbose_name = '发票明细'
+        verbose_name_plural = '发票明细'
+        ordering = ['line_no', 'id']
+
+    def __str__(self):
+        return f'{self.invoice.doc_no}-{self.line_no} {self.product_id}'
+
+    @property
+    def net_amount(self):
+        return (self.quantity * self.unit_price).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    @property
+    def tax_amount(self):
+        return (self.net_amount * self.tax_rate).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def validate_invoice(invoice):
+    """发票可过账校验：非空、数量/单价/税率合法、金额大于 0、外币汇率。"""
+    from .services import AccountingError
+
+    lines = list(invoice.lines.select_related('product'))
+    if not lines:
+        raise AccountingError('发票至少需要一行明细')
+    total = Decimal('0')
+    for line in lines:
+        label = line.line_no or line.pk
+        if line.product_id is None:
+            raise AccountingError(f'第 {label} 行缺少产品')
+        if line.quantity <= 0:
+            raise AccountingError(f'第 {label} 行数量必须大于 0')
+        if line.unit_price < 0:
+            raise AccountingError(f'第 {label} 行单价不能为负数')
+        if line.tax_rate < 0 or line.tax_rate >= 1:
+            raise AccountingError(f'第 {label} 行税率必须在 [0, 1) 之间')
+        total += line.net_amount
+    if total <= 0:
+        raise AccountingError('发票不含税金额必须大于 0')
+    if invoice.currency_id != invoice.schema.currency_id:
+        if invoice.conversion_rate is None or invoice.conversion_rate <= 0:
+            raise AccountingError('外币发票必须填写大于 0 的折算汇率')
+    return total
 
 
 def validate_journal(journal):

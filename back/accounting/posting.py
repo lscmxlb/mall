@@ -1,4 +1,4 @@
-"""手工凭证过账/冲销（spec §5.3 §5.4）：Fact 是可重算的派生层，先删旧分录再重建。"""
+"""过账适配器（spec §5.3 §5.4）：Fact 是可重算的派生层，先删旧分录再重建。"""
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
@@ -6,8 +6,17 @@ from django.utils import timezone
 
 from common_doc.doc_status import DocStatus, Posted
 
-from .models import Fact, FactLine, Journal, validate_journal
-from .services import AccountingError, period_is_open
+from .engine import Entry, post_document_fact, reverse_document_fact
+from .models import (
+    Fact,
+    FactLine,
+    Invoice,
+    Journal,
+    SchemaDefaultAccount,
+    validate_invoice,
+    validate_journal,
+)
+from .services import AccountingError, period_is_open, resolve_account
 
 MONEY = Decimal('0.01')
 
@@ -165,11 +174,102 @@ def reverse_journal(journal):
     return reversal
 
 
+def _invoice_entries(invoice):
+    """采购：借 库存+进项税 / 贷 应付；销售：借 应收 / 贷 收入+销项税。"""
+    schema = invoice.schema
+    lines = list(invoice.lines.select_related('product').order_by('line_no', 'id'))
+    entries = []
+    if invoice.direction == Invoice.Direction.PURCHASE:
+        inventory = resolve_account(schema, SchemaDefaultAccount.Key.INVENTORY)
+        tax_input = resolve_account(schema, SchemaDefaultAccount.Key.TAX_INPUT)
+        payable = resolve_account(schema, SchemaDefaultAccount.Key.PAYABLE)
+        net_total = tax_total = Decimal('0')
+        for line in lines:
+            description = line.description or invoice.description
+            if line.net_amount > 0:
+                entries.append(Entry(
+                    account=inventory, debit=line.net_amount, description=description,
+                    product=line.product, quantity=line.quantity, source_line_id=line.pk,
+                ))
+            if line.tax_amount > 0:
+                entries.append(Entry(
+                    account=tax_input, debit=line.tax_amount, description=description,
+                    product=line.product, source_line_id=line.pk,
+                ))
+            net_total += line.net_amount
+            tax_total += line.tax_amount
+        entries.append(Entry(
+            account=payable, credit=net_total + tax_total, description=invoice.description,
+            partner=invoice.partner, source_line_id=None,
+        ))
+    else:
+        receivable = resolve_account(schema, SchemaDefaultAccount.Key.RECEIVABLE)
+        revenue = resolve_account(schema, SchemaDefaultAccount.Key.REVENUE)
+        tax_output = resolve_account(schema, SchemaDefaultAccount.Key.TAX_OUTPUT)
+        net_total = tax_total = Decimal('0')
+        for line in lines:
+            description = line.description or invoice.description
+            if line.net_amount > 0:
+                entries.append(Entry(
+                    account=revenue, credit=line.net_amount, description=description,
+                    product=line.product, quantity=line.quantity, source_line_id=line.pk,
+                ))
+            if line.tax_amount > 0:
+                entries.append(Entry(
+                    account=tax_output, credit=line.tax_amount, description=description,
+                    product=line.product, source_line_id=line.pk,
+                ))
+            net_total += line.net_amount
+            tax_total += line.tax_amount
+        entries.append(Entry(
+            account=receivable, debit=net_total + tax_total, description=invoice.description,
+            partner=invoice.partner, source_line_id=None,
+        ))
+    return entries
+
+
+@transaction.atomic
+def post_invoice(invoice):
+    """生成进销发票实际分录；重复调用幂等（引擎先删旧 Fact 再重建）。"""
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    validate_invoice(invoice)
+    return post_document_fact(invoice, _invoice_entries(invoice))
+
+
+@transaction.atomic
+def repost_invoice(invoice):
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    if invoice.doc_status in (DocStatus.REVERSED, DocStatus.VOIDED):
+        raise AccountingError('已冲销或作废的发票不能重过账')
+    return post_invoice(invoice)
+
+
+@transaction.atomic
+def reverse_invoice(invoice):
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    return reverse_document_fact(
+        invoice,
+        description=f'冲销 {invoice.doc_no}',
+        missing_note='发票没有原始过账分录，不能冲销',
+        reversed_note='发票已冲销',
+    )
+
+
 class JournalPostingAdapter:
     """common_doc 过账注册表适配器：journal complete 时由引擎调用。"""
 
     def post(self, doc):
         fact = post_journal(doc)
+        doc.posted = Posted.POSTED
+        doc.posting_note = ''
+        doc.period_id = fact.period_id
+
+
+class InvoicePostingAdapter:
+    """common_doc 过账注册表适配器：invoice complete 时由引擎调用。"""
+
+    def post(self, doc):
+        fact = post_invoice(doc)
         doc.posted = Posted.POSTED
         doc.posting_note = ''
         doc.period_id = fact.period_id

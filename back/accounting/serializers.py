@@ -6,11 +6,14 @@ from rest_framework import serializers
 from common_doc.doc_status import DocStatus
 from common_doc.models import Currency
 from core.services import next_number
+from partners.models import BusinessPartner
 
 from .models import (
     Account,
     AcctSchema,
     FactLine,
+    Invoice,
+    InvoiceLine,
     Journal,
     JournalBatch,
     JournalLine,
@@ -215,6 +218,143 @@ class JournalSerializer(serializers.ModelSerializer):
                 partner=row.get('partner'),
                 product=row.get('product'),
                 org=row.get('org') or journal.org,
+            )
+            for index, row in enumerate(lines_data)
+        ])
+
+
+class InvoiceLineSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.title', read_only=True)
+    sku_code = serializers.CharField(source='sku.code', read_only=True, default='')
+    net_amount = serializers.SerializerMethodField()
+    tax_amount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InvoiceLine
+        fields = [
+            'id', 'line_no', 'product', 'product_name', 'sku', 'sku_code',
+            'description', 'quantity', 'unit_price', 'tax_rate',
+            'net_amount', 'tax_amount',
+        ]
+        read_only_fields = ['id', 'line_no', 'net_amount', 'tax_amount']
+
+    def get_net_amount(self, obj):
+        return str(obj.net_amount)
+
+    def get_tax_amount(self, obj):
+        return str(obj.tax_amount)
+
+
+class InvoiceSerializer(serializers.ModelSerializer):
+    lines = InvoiceLineSerializer(many=True)
+    schema = serializers.PrimaryKeyRelatedField(queryset=AcctSchema.objects.all(), required=False)
+    currency = serializers.PrimaryKeyRelatedField(queryset=Currency.objects.all(), required=False)
+    partner = serializers.PrimaryKeyRelatedField(queryset=BusinessPartner.objects.all())
+    schema_name = serializers.CharField(source='schema.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    direction_display = serializers.CharField(source='get_direction_display', read_only=True)
+    period_label = serializers.SerializerMethodField()
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True, default='')
+    doc_status_display = serializers.CharField(source='get_doc_status_display', read_only=True)
+    posted_display = serializers.CharField(source='get_posted_display', read_only=True)
+    net_amount = serializers.SerializerMethodField()
+    tax_amount = serializers.SerializerMethodField()
+    total_amount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Invoice
+        fields = [
+            'id', 'doc_no', 'direction', 'direction_display', 'doc_date', 'period',
+            'period_label', 'schema', 'schema_name', 'currency', 'currency_code',
+            'conversion_rate', 'partner', 'partner_name', 'description',
+            'doc_status', 'doc_status_display', 'posted', 'posted_display', 'posting_note',
+            'created_by', 'created_by_name', 'org', 'created_at', 'updated_at',
+            'net_amount', 'tax_amount', 'total_amount', 'lines',
+        ]
+        read_only_fields = [
+            'id', 'doc_no', 'period', 'doc_status', 'posted', 'posting_note',
+            'created_by', 'created_at', 'updated_at',
+        ]
+
+    def get_period_label(self, obj):
+        return str(obj.period) if obj.period_id else ''
+
+    def get_net_amount(self, obj):
+        return str(obj.net_amount)
+
+    def get_tax_amount(self, obj):
+        return str(obj.tax_amount)
+
+    def get_total_amount(self, obj):
+        return str(obj.total_amount)
+
+    def validate(self, attrs):
+        instance = self.instance
+        schema = attrs.get('schema') or (instance.schema if instance else None)
+        if schema is None:
+            try:
+                schema = default_schema()
+            except AccountingError as exc:
+                raise serializers.ValidationError({'schema': str(exc)})
+            attrs['schema'] = schema
+
+        currency = attrs.get('currency') or (instance.currency if instance else schema.currency)
+        if currency is None:
+            raise serializers.ValidationError({'currency': '请选择源币种'})
+        attrs['currency'] = currency
+        rate = attrs.get('conversion_rate')
+        if currency.id == schema.currency_id:
+            attrs['conversion_rate'] = Decimal('1')
+        else:
+            if rate is None:
+                rate = instance.conversion_rate if instance else None
+            if rate is None or rate <= 0:
+                raise serializers.ValidationError({'conversion_rate': '外币发票必须填写大于 0 的折算汇率'})
+            attrs['conversion_rate'] = rate
+
+        if instance is not None:
+            if instance.doc_status != DocStatus.DRAFTED:
+                raise serializers.ValidationError({'doc_status': '只有草稿发票可以编辑'})
+            if attrs.get('direction') and attrs['direction'] != instance.direction:
+                raise serializers.ValidationError({'direction': '发票方向不允许修改'})
+        elif not attrs.get('direction'):
+            raise serializers.ValidationError({'direction': '请选择发票方向'})
+        if instance is None and not attrs.get('lines'):
+            raise serializers.ValidationError({'lines': '发票至少需要一行明细'})
+        return attrs
+
+    def create(self, validated_data):
+        lines_data = validated_data.pop('lines', [])
+        biz_type = (
+            'purchase_invoice' if validated_data['direction'] == Invoice.Direction.PURCHASE
+            else 'sales_invoice'
+        )
+        invoice = Invoice.objects.create(doc_no=next_number(biz_type), **validated_data)
+        self._replace_lines(invoice, lines_data)
+        return invoice
+
+    def update(self, instance, validated_data):
+        lines_data = validated_data.pop('lines', None)
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save()
+        if lines_data is not None:
+            instance.lines.all().delete()
+            self._replace_lines(instance, lines_data)
+        return instance
+
+    def _replace_lines(self, invoice, lines_data):
+        InvoiceLine.objects.bulk_create([
+            InvoiceLine(
+                invoice=invoice,
+                line_no=index + 1,
+                product=row['product'],
+                sku=row.get('sku'),
+                description=row.get('description', ''),
+                quantity=row.get('quantity') or Decimal('1'),
+                unit_price=row.get('unit_price') or Decimal('0'),
+                tax_rate=row.get('tax_rate') or Decimal('0'),
             )
             for index, row in enumerate(lines_data)
         ])

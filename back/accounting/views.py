@@ -13,6 +13,7 @@ from .models import Account, AcctSchema, Period, PeriodControl, SchemaDefaultAcc
 from .serializers import (
     AccountSerializer,
     AcctSchemaSerializer,
+    InvoiceSerializer,
     JournalBatchSerializer,
     JournalSerializer,
     PeriodSerializer,
@@ -447,6 +448,137 @@ def journal_batch_create(request):
         return _json_error(exc)
     batch = serializer.save(doc_no=doc_no)
     return Response(JournalBatchSerializer(batch).data, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------- 进销发票
+
+
+def _invoice_queryset():
+    from .models import Invoice
+
+    return Invoice.objects.select_related(
+        'schema', 'currency', 'partner', 'period', 'created_by',
+    ).prefetch_related('lines')
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:invoice:view')
+def invoice_list(request):
+    qs = _invoice_queryset()
+    for field in ('direction', 'doc_status', 'posted', 'partner'):
+        value = request.query_params.get(field)
+        if value:
+            qs = qs.filter(**{field: value})
+    date_from = request.query_params.get('date_from')
+    if date_from:
+        qs = qs.filter(doc_date__gte=date_from)
+    date_to = request.query_params.get('date_to')
+    if date_to:
+        qs = qs.filter(doc_date__lte=date_to)
+    search = (request.query_params.get('search') or '').strip()
+    if search:
+        qs = qs.filter(Q(doc_no__icontains=search) | Q(description__icontains=search))
+    data = InvoiceSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:invoice:create')
+def invoice_create(request):
+    from roles.services import user_org_id
+
+    from .models import Invoice
+
+    payload = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+    if not payload.get('org'):
+        payload['org'] = user_org_id(request.user)
+    serializer = InvoiceSerializer(data=payload)
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    invoice = serializer.save(created_by=request.user)
+    invoice = _invoice_queryset().get(pk=invoice.pk)
+    return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@authentication_classes(AUTH)
+@require_permission('accounting:invoice:view')
+def invoice_detail(request, pk):
+    from common_doc.doc_status import DocStatus
+
+    invoice = _invoice_queryset().filter(pk=pk).first()
+    if invoice is None:
+        return Response({'error': '发票不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(InvoiceSerializer(invoice).data)
+    if request.method == 'DELETE':
+        if not _has_key(request.user, 'accounting:invoice:delete'):
+            return Response(
+                {'detail': '权限不足：accounting:invoice:delete'}, status=status.HTTP_403_FORBIDDEN,
+            )
+        if invoice.doc_status != DocStatus.DRAFTED:
+            return _bad_request({'error': '只有草稿发票可以删除'})
+        invoice.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    if not _has_key(request.user, 'accounting:invoice:update'):
+        return Response(
+            {'detail': '权限不足：accounting:invoice:update'}, status=status.HTTP_403_FORBIDDEN,
+        )
+    serializer = InvoiceSerializer(invoice, data=request.data, partial=request.method == 'PATCH')
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    serializer.save()
+    invoice.refresh_from_db()
+    return Response(InvoiceSerializer(invoice).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:invoice:post')
+def invoice_action(request, pk):
+    from common_doc.doc_status import DocAction
+    from common_doc.engine import apply_action
+    from common_doc.exceptions import DocActionError
+
+    from .models import Invoice
+
+    invoice = Invoice.objects.filter(pk=pk).first()
+    if invoice is None:
+        return Response({'error': '发票不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        action = DocAction(request.data.get('action'))
+    except ValueError:
+        return _bad_request({'error': f'不支持的动作：{request.data.get("action")}'})
+    try:
+        apply_action(invoice, action, operator=request.user)
+    except DocActionError as exc:
+        return Response(exc.as_dict(), status=status.HTTP_400_BAD_REQUEST)
+    invoice.refresh_from_db()
+    return Response(InvoiceSerializer(invoice).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:invoice:post')
+def invoice_repost(request, pk):
+    from common_doc.doc_status import DocStatus
+
+    from . import posting
+    from .models import Invoice
+
+    invoice = Invoice.objects.filter(pk=pk).first()
+    if invoice is None:
+        return Response({'error': '发票不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if invoice.doc_status not in (DocStatus.COMPLETED, DocStatus.CLOSED):
+        return _bad_request({'error': '只有已完成发票可以重过账'})
+    try:
+        posting.repost_invoice(invoice)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    invoice.refresh_from_db()
+    return Response(InvoiceSerializer(invoice).data)
 
 
 # ---------------------------------------------------------------- 总账/明细账
