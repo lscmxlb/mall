@@ -32,7 +32,9 @@ fi
 cd "$REPO"
 PREV_SHA=$(git rev-parse HEAD)
 echo "== 拉取 origin/dev（当前 $PREV_SHA）=="
-git fetch --prune origin dev
+# 不带 refspec：宿主 git 版本旧，`fetch origin dev` 只写 FETCH_HEAD 不更新 origin/dev，
+# 会让下面的 reset 落到上一次的提交
+git fetch --prune origin
 git reset --hard origin/dev
 NEW_SHA=$(git rev-parse HEAD)
 echo "== 部署目标 $NEW_SHA =="
@@ -91,12 +93,13 @@ IMAGE_TAG=latest $COMPOSE up -d
 
 # ---------- 迁移与静态 ----------
 echo "== 迁移：租户平面 + 控制平面 + 全租户 =="
-$COMPOSE exec -T backend python manage.py migrate --noinput
-$COMPOSE exec -T backend python manage.py migrate --database=control --noinput
-$COMPOSE exec -T backend python manage.py migrate_all_tenants --noinput
+# exec 的 -T 会转发 stdin；脚本经 ssh 调用时 stdin 是会话通道，必须堵住
+$COMPOSE exec -T backend python manage.py migrate --noinput </dev/null
+$COMPOSE exec -T backend python manage.py migrate --database=control --noinput </dev/null
+$COMPOSE exec -T backend python manage.py migrate_all_tenants --noinput </dev/null
 
 echo "== collectstatic =="
-$COMPOSE exec -T backend python manage.py collectstatic --noinput
+$COMPOSE exec -T backend python manage.py collectstatic --noinput </dev/null
 
 echo "== 重启 worker/beat 以加载新代码 =="
 $COMPOSE restart worker beat
