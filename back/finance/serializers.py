@@ -1,9 +1,18 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from .models import (
     AccountingProfile,
     Allocation,
     AllocationLine,
+    Bank,
+    BankAccount,
+    BankStatement,
+    BankStatementLine,
+    Cash,
+    CashBook,
+    CashLine,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
@@ -11,7 +20,10 @@ from .models import (
     Payment,
     PaymentAllocate,
     Receivable,
-    TaxRate,
+    Tax,
+    TaxCategory,
+    TaxDeclaration,
+    TaxDeclarationLine,
 )
 
 
@@ -25,10 +37,26 @@ class AccountingProfileSerializer(serializers.ModelSerializer):
         read_only_fields = ['status', 'opened_at']
 
 
-class TaxRateSerializer(serializers.ModelSerializer):
+class TaxCategorySerializer(serializers.ModelSerializer):
     class Meta:
-        model = TaxRate
-        fields = ['id', 'code', 'name', 'rate', 'taxpayer_type', 'is_active', 'sort']
+        model = TaxCategory
+        fields = ['id', 'code', 'name', 'description', 'is_active']
+
+
+class TaxSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source='category.name', read_only=True, default='')
+    rate_display = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Tax
+        fields = [
+            'id', 'code', 'name', 'rate', 'rate_display', 'taxpayer_type', 'category',
+            'category_name', 'tax_type', 'valid_from', 'valid_to', 'is_active', 'sort',
+        ]
+
+    def get_rate_display(self, obj):
+        value = (Decimal(obj.rate) * 100).normalize()
+        return f'{value:f}%'
 
 
 class OpeningInventoryItemSerializer(serializers.ModelSerializer):
@@ -159,6 +187,7 @@ class PaymentSerializer(serializers.ModelSerializer):
     direction_display = serializers.CharField(source='get_direction_display', read_only=True)
     method_display = serializers.CharField(source='get_method_display', read_only=True)
     status_display = serializers.CharField(source='get_doc_status_display', read_only=True)
+    bank_account_name = serializers.CharField(source='bank_account.name', read_only=True, default='')
     allocated_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     unallocated_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     allocations = PaymentAllocateSerializer(many=True, read_only=True)
@@ -168,9 +197,9 @@ class PaymentSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'doc_no', 'direction', 'direction_display', 'doc_date', 'period',
             'currency', 'conversion_rate', 'partner', 'partner_name', 'amount', 'method',
-            'method_display', 'reference', 'note', 'applied', 'allocated_amount',
-            'unallocated_amount', 'doc_status', 'status_display', 'posted', 'posting_note',
-            'allocations', 'created_at', 'updated_at',
+            'method_display', 'bank_account', 'bank_account_name', 'reference', 'note',
+            'applied', 'allocated_amount', 'unallocated_amount', 'doc_status', 'status_display',
+            'posted', 'posting_note', 'allocations', 'created_at', 'updated_at',
         ]
 
 
@@ -179,6 +208,7 @@ class PaymentCreateSerializer(serializers.Serializer):
     partner = serializers.IntegerField()
     amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     method = serializers.ChoiceField(choices=Payment.Method.choices, required=False, default='bank')
+    bank_account = serializers.IntegerField(required=False, allow_null=True)
     doc_date = serializers.DateField(required=False)
     currency = serializers.IntegerField(required=False, allow_null=True)
     conversion_rate = serializers.DecimalField(
@@ -228,3 +258,233 @@ class AllocationCreateSerializer(serializers.Serializer):
     doc_date = serializers.DateField(required=False)
     currency = serializers.IntegerField(required=False, allow_null=True)
     note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+
+
+class BankSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Bank
+        fields = ['id', 'code', 'name', 'note', 'is_active', 'created_at']
+
+
+class BankAccountSerializer(serializers.ModelSerializer):
+    bank_name = serializers.CharField(source='bank.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    gl_account_code = serializers.CharField(source='gl_account.code', read_only=True)
+    gl_account_name = serializers.CharField(source='gl_account.name', read_only=True)
+    book_balance = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    statement_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BankAccount
+        fields = [
+            'id', 'code', 'name', 'bank', 'bank_name', 'account_no', 'currency',
+            'currency_code', 'gl_account', 'gl_account_code', 'gl_account_name',
+            'opening_balance', 'book_balance', 'org', 'note', 'is_active',
+            'statement_count', 'created_at', 'updated_at',
+        ]
+
+    def get_statement_count(self, obj):
+        return obj.statements.count()
+
+
+class BankCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Bank
+        fields = ['code', 'name', 'note', 'is_active']
+
+
+class BankAccountCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BankAccount
+        fields = [
+            'code', 'name', 'bank', 'account_no', 'currency', 'gl_account',
+            'opening_balance', 'org', 'note', 'is_active',
+        ]
+
+
+class BankStatementLineSerializer(serializers.ModelSerializer):
+    payment_doc_no = serializers.CharField(source='payment.doc_no', read_only=True, default='')
+    payment_amount = serializers.SerializerMethodField()
+    partner_name = serializers.SerializerMethodField()
+    direction = serializers.CharField(read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    status_display = serializers.CharField(source='get_match_status_display', read_only=True)
+
+    class Meta:
+        model = BankStatementLine
+        fields = [
+            'id', 'line_no', 'value_date', 'description', 'reference',
+            'deposit_amount', 'withdrawal_amount', 'amount', 'direction',
+            'match_status', 'status_display', 'payment', 'payment_doc_no', 'payment_amount',
+            'partner_name', 'matched_at', 'note',
+        ]
+
+    def get_partner_name(self, obj):
+        return obj.payment.partner.name if obj.payment_id and obj.payment else ''
+
+    def get_payment_amount(self, obj):
+        return str(obj.payment.amount) if obj.payment_id and obj.payment else None
+
+
+class BankStatementSerializer(serializers.ModelSerializer):
+    bank_account_name = serializers.CharField(source='bank_account.name', read_only=True)
+    bank_account_no = serializers.CharField(source='bank_account.account_no', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    deposits_total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    withdrawals_total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    line_count = serializers.SerializerMethodField()
+    unmatched_count = serializers.SerializerMethodField()
+    reconciliation = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BankStatement
+        fields = [
+            'id', 'statement_no', 'bank_account', 'bank_account_name', 'bank_account_no',
+            'statement_date', 'begin_balance', 'end_balance', 'status', 'status_display',
+            'deposits_total', 'withdrawals_total', 'line_count', 'unmatched_count',
+            'reconciliation', 'note', 'imported_by', 'created_at', 'updated_at',
+        ]
+
+    def get_line_count(self, obj):
+        return obj.lines.count()
+
+    def get_unmatched_count(self, obj):
+        return obj.lines.filter(match_status=BankStatementLine.MatchStatus.UNMATCHED).count()
+
+    def get_reconciliation(self, obj):
+        return obj.reconciliation()
+
+
+class BankStatementDetailSerializer(BankStatementSerializer):
+    lines = BankStatementLineSerializer(many=True, read_only=True)
+
+    class Meta(BankStatementSerializer.Meta):
+        fields = BankStatementSerializer.Meta.fields + ['lines']
+
+
+class BankStatementImportSerializer(serializers.Serializer):
+    bank_account = serializers.IntegerField()
+    statement_no = serializers.CharField(
+        max_length=50, required=False, allow_blank=True,
+        help_text='留空自动取号',
+    )
+    statement_date = serializers.DateField()
+    begin_balance = serializers.DecimalField(
+        max_digits=16, decimal_places=2, required=False, default=0,
+    )
+    end_balance = serializers.DecimalField(
+        max_digits=16, decimal_places=2, required=False, default=0,
+    )
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    rows = serializers.ListField(child=serializers.DictField(), required=False)
+    csv_text = serializers.CharField(required=False, allow_blank=True, style={'base_template': 'textarea.html'})
+
+
+class BankStatementMatchSerializer(serializers.Serializer):
+    payment = serializers.IntegerField()
+
+
+class BankStatementAutoMatchSerializer(serializers.Serializer):
+    window_days = serializers.IntegerField(required=False, min_value=0, max_value=90, default=7)
+
+
+class CashBookSerializer(serializers.ModelSerializer):
+    gl_account_code = serializers.CharField(source='gl_account.code', read_only=True)
+    gl_account_name = serializers.CharField(source='gl_account.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    balance = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CashBook
+        fields = [
+            'id', 'code', 'name', 'gl_account', 'gl_account_code', 'gl_account_name',
+            'currency', 'currency_code', 'org', 'note', 'is_active', 'balance', 'created_at',
+        ]
+
+    def get_balance(self, obj):
+        from django.db.models import Sum
+
+        from common_doc.doc_status import DocStatus, Posted
+
+        active = (DocStatus.COMPLETED, DocStatus.CLOSED)
+        inflow = CashLine.objects.filter(
+            cash__cash_book=obj, kind=CashLine.Kind.IN,
+            cash__posted=Posted.POSTED, cash__doc_status__in=active,
+        ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        outflow = CashLine.objects.filter(
+            cash__cash_book=obj, kind=CashLine.Kind.OUT,
+            cash__posted=Posted.POSTED, cash__doc_status__in=active,
+        ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        return inflow - outflow
+
+
+class CashBookCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CashBook
+        fields = ['code', 'name', 'gl_account', 'currency', 'org', 'note', 'is_active']
+
+
+class CashLineSerializer(serializers.ModelSerializer):
+    account_code = serializers.CharField(source='account.code', read_only=True)
+    account_name = serializers.CharField(source='account.name', read_only=True)
+    partner_name = serializers.CharField(source='partner.name', read_only=True, default='')
+    kind_display = serializers.CharField(source='get_kind_display', read_only=True)
+
+    class Meta:
+        model = CashLine
+        fields = [
+            'id', 'line_no', 'kind', 'kind_display', 'account', 'account_code',
+            'account_name', 'amount', 'description', 'partner', 'partner_name',
+        ]
+
+
+class CashSerializer(serializers.ModelSerializer):
+    cash_book_name = serializers.CharField(source='cash_book.name', read_only=True)
+    status_display = serializers.CharField(source='get_doc_status_display', read_only=True)
+    inflow = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    outflow = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    lines = CashLineSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Cash
+        fields = [
+            'id', 'doc_no', 'doc_date', 'period', 'cash_book', 'cash_book_name',
+            'description', 'inflow', 'outflow', 'doc_status', 'status_display', 'posted',
+            'posting_note', 'lines', 'created_at', 'updated_at',
+        ]
+
+
+class CashCreateSerializer(serializers.Serializer):
+    cash_book = serializers.IntegerField()
+    doc_date = serializers.DateField(required=False)
+    description = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    lines = serializers.ListField(child=serializers.DictField(), allow_empty=False)
+
+
+class TaxDeclarationLineSerializer(serializers.ModelSerializer):
+    tax_code = serializers.CharField(source='tax.code', read_only=True, default='')
+    tax_name = serializers.CharField(source='tax.name', read_only=True, default='')
+
+    class Meta:
+        model = TaxDeclarationLine
+        fields = [
+            'id', 'tax', 'tax_code', 'tax_name', 'rate', 'base_amount', 'tax_amount',
+        ]
+
+
+class TaxDeclarationSerializer(serializers.ModelSerializer):
+    period_label = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    type_display = serializers.CharField(source='get_declaration_type_display', read_only=True)
+    lines = TaxDeclarationLineSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = TaxDeclaration
+        fields = [
+            'id', 'period', 'period_label', 'declaration_type', 'type_display', 'status',
+            'status_display', 'taxable_amount', 'tax_amount', 'note', 'filed_at',
+            'created_by', 'lines', 'created_at', 'updated_at',
+        ]
+
+    def get_period_label(self, obj):
+        return f'{obj.period.year}-{obj.period.period_no:02d}'

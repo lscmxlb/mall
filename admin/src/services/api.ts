@@ -587,6 +587,57 @@ export const allocationApi = {
   create: (data: any) => apiClient.post('/finance/allocations/', data),
 };
 
+// 银行 / 现金 / 税 API（spec §5.6 §5.7）
+export const bankApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/banks/', params),
+  create: (data: any) => apiClient.post('/finance/banks/', data),
+};
+
+export const bankAccountApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/bank-accounts/', params),
+  detail: (id: number) => apiClient.get(`/finance/bank-accounts/${id}/`),
+  create: (data: any) => apiClient.post('/finance/bank-accounts/', data),
+  update: (id: number, data: any) => apiClient.patch(`/finance/bank-accounts/${id}/`, data),
+};
+
+export const bankStatementApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/bank-statements/', params),
+  detail: (id: number) => apiClient.get(`/finance/bank-statements/${id}/`),
+  create: (data: any) => apiClient.post('/finance/bank-statements/', data),
+  autoMatch: (id: number, windowDays = 7) =>
+    apiClient.post(`/finance/bank-statements/${id}/auto-match/`, { window_days: windowDays }),
+  matchLine: (statementId: number, lineId: number, payment: number) =>
+    apiClient.post(`/finance/bank-statements/${statementId}/lines/${lineId}/match/`, { payment }),
+  unmatchLine: (statementId: number, lineId: number) =>
+    apiClient.post(`/finance/bank-statements/${statementId}/lines/${lineId}/unmatch/`, {}),
+  ignoreLine: (statementId: number, lineId: number) =>
+    apiClient.post(`/finance/bank-statements/${statementId}/lines/${lineId}/ignore/`, {}),
+};
+
+export const cashApi = {
+  books: () => apiClient.get('/finance/cash-books/'),
+  createBook: (data: any) => apiClient.post('/finance/cash-books/', data),
+  list: (params?: Record<string, any>) => apiClient.get('/finance/cash/', params),
+  detail: (id: number) => apiClient.get(`/finance/cash/${id}/`),
+  create: (data: any) => apiClient.post('/finance/cash/', data),
+  action: (id: number, action: 'complete' | 'reverse') =>
+    apiClient.post(`/finance/cash/${id}/action/`, { action }),
+};
+
+export const taxApi = {
+  categories: () => apiClient.get('/finance/tax-categories/'),
+  createCategory: (data: any) => apiClient.post('/finance/tax-categories/', data),
+  list: (params?: Record<string, any>) => apiClient.get('/finance/taxes/', params),
+  create: (data: any) => apiClient.post('/finance/taxes/', data),
+  update: (id: number, data: any) => apiClient.patch(`/finance/taxes/${id}/`, data),
+  declarations: (params?: Record<string, any>) => apiClient.get('/finance/tax-declarations/', params),
+  declaration: (id: number) => apiClient.get(`/finance/tax-declarations/${id}/`),
+  generate: (data: { period: number; declaration_type: string; note?: string }) =>
+    apiClient.post('/finance/tax-declarations/', data),
+  file: (id: number) => apiClient.post(`/finance/tax-declarations/${id}/file/`, {}),
+  summary: (period: number) => apiClient.get('/finance/tax-declarations/summary/', { period }),
+};
+
 // 审批 API（D19：策略 + 审批流 + 审批单）
 export const approvalApi = {
   listPolicies: (params?: Record<string, any>) => apiClient.get('/workflow/approval-policies/', params),

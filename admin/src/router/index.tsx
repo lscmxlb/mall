@@ -121,6 +121,10 @@ import LedgerQuery from '../views/finance/LedgerQuery';
 import ReceivableManagement from '../views/finance/ReceivableManagement';
 import PaymentManagement from '../views/finance/PaymentManagement';
 import AllocationManagement from '../views/finance/AllocationManagement';
+import BankAccountManagement from '../views/finance/BankAccountManagement';
+import BankStatementManagement from '../views/finance/BankStatementManagement';
+import CashManagement from '../views/finance/CashManagement';
+import TaxManagement from '../views/finance/TaxManagement';
 import PolicyManagement from '../views/workflow/PolicyManagement';
 
 // Phase 3 生产 P3-5 - 新增
@@ -250,6 +254,10 @@ const router = createBrowserRouter([
       { path: 'finance/receivables', element: <ReceivableManagement /> },
       { path: 'finance/payments', element: <PaymentManagement /> },
       { path: 'finance/allocations', element: <AllocationManagement /> },
+      { path: 'finance/bank-accounts', element: <BankAccountManagement /> },
+      { path: 'finance/bank-statements', element: <BankStatementManagement /> },
+      { path: 'finance/cash', element: <CashManagement /> },
+      { path: 'finance/taxes', element: <TaxManagement /> },
       { path: 'workflow/policies', element: <PolicyManagement /> },
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },

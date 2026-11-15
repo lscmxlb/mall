@@ -13,18 +13,40 @@ from partners.models import BusinessPartner
 from .models import (
     AccountingProfile,
     Allocation,
+    Bank,
+    BankAccount,
+    BankStatement,
+    BankStatementLine,
+    Cash,
+    CashBook,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
     Payable,
     Payment,
     Receivable,
-    TaxRate,
+    Tax,
+    TaxCategory,
+    TaxDeclaration,
 )
 from .serializers import (
     AccountingProfileSerializer,
     AllocationCreateSerializer,
     AllocationSerializer,
+    BankAccountCreateSerializer,
+    BankAccountSerializer,
+    BankCreateSerializer,
+    BankSerializer,
+    BankStatementAutoMatchSerializer,
+    BankStatementDetailSerializer,
+    BankStatementImportSerializer,
+    BankStatementLineSerializer,
+    BankStatementMatchSerializer,
+    BankStatementSerializer,
+    CashBookCreateSerializer,
+    CashBookSerializer,
+    CashCreateSerializer,
+    CashSerializer,
     OpeningFundItemSerializer,
     OpeningInventoryItemSerializer,
     OpeningReceivablePayableSerializer,
@@ -37,11 +59,15 @@ from .serializers import (
     PaymentSerializer,
     ReceivableDetailSerializer,
     ReceivableSerializer,
-    TaxRateSerializer,
+    TaxCategorySerializer,
+    TaxDeclarationSerializer,
+    TaxSerializer,
 )
 from .services import (
+    CashError,
     allocate_payment,
     create_allocation,
+    create_cash,
     create_payment,
     register_payment,
     reverse_payment_document,
@@ -119,12 +145,15 @@ def accounting_open(request):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_accounting
 def tax_rate_list(request):
-    """适用税率表，可按纳税人身份筛选。"""
-    qs = TaxRate.objects.filter(is_active=True)
+    """适用税率表，可按纳税人身份/税种方向筛选。"""
+    qs = Tax.objects.select_related('category').filter(is_active=True)
     taxpayer_type = request.GET.get('taxpayer_type')
     if taxpayer_type:
         qs = qs.filter(taxpayer_type=taxpayer_type)
-    data = TaxRateSerializer(qs, many=True).data
+    tax_type = request.GET.get('tax_type')
+    if tax_type:
+        qs = qs.filter(tax_type__in=[tax_type, Tax.Type.BOTH])
+    data = TaxSerializer(qs, many=True).data
     return Response({'results': data, 'count': len(data)})
 
 
@@ -348,6 +377,24 @@ def _resolve_currency(currency_id):
     return currency
 
 
+def _resolve_bank_account(bank_account_id):
+    if not bank_account_id:
+        return None
+    account = BankAccount.objects.select_related('gl_account').filter(pk=bank_account_id).first()
+    if account is None:
+        raise ValueError('银行账户不存在')
+    return account
+
+
+def _resolve_account(account_id):
+    from accounting.models import Account
+
+    account = Account.objects.filter(pk=account_id).first()
+    if account is None:
+        raise ValueError('会计科目不存在')
+    return account
+
+
 def _allocation_specs(user, direction, raw_rows):
     specs = []
     for raw in raw_rows or ():
@@ -439,6 +486,7 @@ def payment_list(request):
     try:
         partner = _resolve_partner(data['partner'])
         currency = _resolve_currency(data.get('currency'))
+        bank_account = _resolve_bank_account(data.get('bank_account'))
         allocations = _allocation_specs(
             request.user, data['direction'], data.get('allocations'),
         )
@@ -447,6 +495,7 @@ def payment_list(request):
             partner=partner,
             amount=data['amount'],
             method=data.get('method') or Payment.Method.BANK,
+            bank_account=bank_account,
             doc_date=data.get('doc_date'),
             operator=request.user,
             currency=currency,
@@ -578,3 +627,499 @@ def allocation_detail(request, pk):
     if allocation is None:
         return Response({'error': '核销单不存在'}, status=404)
     return Response(AllocationSerializer(allocation).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def bank_list(request):
+    """银行主数据：列表（finance:bank:view）/ 新建（finance:bank:manage）。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:bank:view')
+        if denied is not None:
+            return denied
+        qs = Bank.objects.order_by('code')
+        q = request.GET.get('q')
+        if q:
+            from django.db.models import Q
+
+            qs = qs.filter(Q(code__icontains=q) | Q(name__icontains=q))
+        return Response({'results': BankSerializer(qs, many=True).data, 'count': qs.count()})
+
+    denied = _has_key(request, 'finance:bank:manage')
+    if denied is not None:
+        return denied
+    serializer = BankCreateSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    bank = serializer.save()
+    return Response(BankSerializer(bank).data, status=201)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def bank_account_list(request):
+    """银行账户：列表 / 新建（余额过账到指定明细科目）。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:bank:view')
+        if denied is not None:
+            return denied
+        qs = BankAccount.objects.select_related('bank', 'currency', 'gl_account').order_by('code')
+        if request.GET.get('is_active') in ('true', 'false'):
+            qs = qs.filter(is_active=request.GET['is_active'] == 'true')
+        return Response({
+            'results': BankAccountSerializer(qs, many=True).data, 'count': qs.count(),
+        })
+
+    denied = _has_key(request, 'finance:bank:manage')
+    if denied is not None:
+        return denied
+    serializer = BankAccountCreateSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    account = serializer.save()
+    return Response(BankAccountSerializer(account).data, status=201)
+
+
+@api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def bank_account_detail(request, pk):
+    denied = _has_key(
+        request, 'finance:bank:view' if request.method == 'GET' else 'finance:bank:manage',
+    )
+    if denied is not None:
+        return denied
+    account = BankAccount.objects.select_related('bank', 'currency', 'gl_account').filter(pk=pk).first()
+    if account is None:
+        return Response({'error': '银行账户不存在'}, status=404)
+    if request.method == 'GET':
+        return Response(BankAccountSerializer(account).data)
+    serializer = BankAccountCreateSerializer(account, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    account = serializer.save()
+    return Response(BankAccountSerializer(account).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def cash_book_list(request):
+    """现金账户：列表 / 新建。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:bank:view')
+        if denied is not None:
+            return denied
+        qs = CashBook.objects.select_related('gl_account', 'currency').order_by('code')
+        return Response({'results': CashBookSerializer(qs, many=True).data, 'count': qs.count()})
+
+    denied = _has_key(request, 'finance:bank:manage')
+    if denied is not None:
+        return denied
+    serializer = CashBookCreateSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    book = serializer.save()
+    return Response(CashBookSerializer(book).data, status=201)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def bank_statement_list(request):
+    """银行对账单：列表（bank:view）/ 导入（bank:manage），支持 rows 或 csv_text。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:bankstatement:view')
+        if denied is not None:
+            return denied
+        qs = BankStatement.objects.select_related('bank_account').order_by('-statement_date', '-id')
+        for field in ('bank_account', 'status'):
+            value = request.GET.get(field)
+            if value:
+                qs = qs.filter(**{field: value})
+        return _paginate(request, qs, BankStatementSerializer)
+
+    denied = _has_key(request, 'finance:bank:manage')
+    if denied is not None:
+        return denied
+    from core.services import next_number
+
+    from .bank_services import BankError, import_bank_statement
+
+    serializer = BankStatementImportSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    data = serializer.validated_data
+    account = BankAccount.objects.filter(pk=data['bank_account']).first()
+    if account is None:
+        return Response({'error': '银行账户不存在'}, status=400)
+    try:
+        statement = import_bank_statement(
+            bank_account=account,
+            statement_no=data.get('statement_no') or next_number('bank_statement'),
+            statement_date=data['statement_date'],
+            begin_balance=data.get('begin_balance') or 0,
+            end_balance=data.get('end_balance') or 0,
+            rows=data.get('rows') or None,
+            csv_text=data.get('csv_text') or '',
+            note=data.get('note', ''),
+            operator=request.user,
+        )
+    except BankError as exc:
+        return Response({'error': str(exc)}, status=400)
+    statement = BankStatement.objects.select_related('bank_account').get(pk=statement.pk)
+    return Response(BankStatementDetailSerializer(statement).data, status=201)
+
+
+def _statement_or_404(pk):
+    return (
+        BankStatement.objects.select_related('bank_account__gl_account')
+        .prefetch_related('lines__payment__partner')
+        .filter(pk=pk).first()
+    )
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:bankstatement:view')
+def bank_statement_detail(request, pk):
+    statement = _statement_or_404(pk)
+    if statement is None:
+        return Response({'error': '对账单不存在'}, status=404)
+    return Response(BankStatementDetailSerializer(statement).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:bank:match')
+def bank_statement_auto_match(request, pk):
+    from .bank_services import BankError, auto_match_statement
+
+    statement = BankStatement.objects.filter(pk=pk).first()
+    if statement is None:
+        return Response({'error': '对账单不存在'}, status=404)
+    serializer = BankStatementAutoMatchSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    try:
+        result = auto_match_statement(statement, serializer.validated_data['window_days'])
+    except BankError as exc:
+        return Response({'error': str(exc)}, status=400)
+    statement = _statement_or_404(pk)
+    return Response({
+        **result,
+        'statement': BankStatementDetailSerializer(statement).data,
+    })
+
+
+def _line_or_404(statement, line_id):
+    return BankStatementLine.objects.select_related('statement').filter(
+        pk=line_id, statement=statement,
+    ).first()
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:bank:match')
+def bank_statement_line_match(request, pk, line_id):
+    from .bank_services import BankError, match_statement_line
+
+    statement = BankStatement.objects.filter(pk=pk).first()
+    if statement is None:
+        return Response({'error': '对账单不存在'}, status=404)
+    line = _line_or_404(statement, line_id)
+    if line is None:
+        return Response({'error': '对账单明细不存在'}, status=404)
+    serializer = BankStatementMatchSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    payment = Payment.objects.filter(pk=serializer.validated_data['payment']).first()
+    if payment is None:
+        return Response({'error': '收付款单不存在'}, status=400)
+    try:
+        match_statement_line(line, payment, operator=request.user)
+    except BankError as exc:
+        return Response({'error': str(exc)}, status=400)
+    statement = _statement_or_404(pk)
+    return Response(BankStatementDetailSerializer(statement).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:bank:match')
+def bank_statement_line_unmatch(request, pk, line_id):
+    from .bank_services import unmatch_statement_line
+
+    statement = BankStatement.objects.filter(pk=pk).first()
+    if statement is None:
+        return Response({'error': '对账单不存在'}, status=404)
+    line = _line_or_404(statement, line_id)
+    if line is None:
+        return Response({'error': '对账单明细不存在'}, status=404)
+    unmatch_statement_line(line)
+    statement = _statement_or_404(pk)
+    return Response(BankStatementDetailSerializer(statement).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:bank:match')
+def bank_statement_line_ignore(request, pk, line_id):
+    from .bank_services import ignore_statement_line
+
+    statement = BankStatement.objects.filter(pk=pk).first()
+    if statement is None:
+        return Response({'error': '对账单不存在'}, status=404)
+    line = _line_or_404(statement, line_id)
+    if line is None:
+        return Response({'error': '对账单明细不存在'}, status=404)
+    ignore_statement_line(line)
+    statement = _statement_or_404(pk)
+    return Response(BankStatementDetailSerializer(statement).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def cash_list(request):
+    """现金单据：列表（cash:view）/ 登记（cash:create）。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:cash:view')
+        if denied is not None:
+            return denied
+        qs = Cash.objects.for_user(request.user).select_related('cash_book').prefetch_related(
+            'lines__account', 'lines__partner',
+        )
+        for field in ('cash_book', 'doc_status'):
+            value = request.GET.get(field)
+            if value:
+                qs = qs.filter(**{field: value})
+        return _paginate(request, qs.order_by('-doc_date', '-id'), CashSerializer)
+
+    denied = _has_key(request, 'finance:cash:create')
+    if denied is not None:
+        return denied
+    serializer = CashCreateSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    data = serializer.validated_data
+    book = CashBook.objects.select_related('gl_account').filter(pk=data['cash_book']).first()
+    if book is None:
+        return Response({'error': '现金账户不存在'}, status=400)
+    lines = []
+    try:
+        for raw in data['lines']:
+            lines.append({
+                'kind': raw.get('kind'),
+                'account': _resolve_account(raw.get('account')),
+                'amount': raw.get('amount'),
+                'description': raw.get('description', ''),
+                'partner': _resolve_partner(raw['partner']) if raw.get('partner') else None,
+            })
+        cash = create_cash(
+            cash_book=book,
+            lines=lines,
+            doc_date=data.get('doc_date'),
+            description=data.get('description', ''),
+            operator=request.user,
+        )
+    except CashError as exc:
+        return Response({'error': str(exc)}, status=400)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=400)
+    return Response(CashSerializer(cash).data, status=201)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:cash:view')
+def cash_detail(request, pk):
+    cash = (
+        Cash.objects.for_user(request.user)
+        .select_related('cash_book')
+        .prefetch_related('lines__account', 'lines__partner')
+        .filter(pk=pk).first()
+    )
+    if cash is None:
+        return Response({'error': '现金单据不存在'}, status=404)
+    return Response(CashSerializer(cash).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:cash:create')
+def cash_action(request, pk):
+    """现金单据动作：complete / reverse。"""
+    from common_doc.doc_status import DocAction
+    from common_doc.engine import apply_action
+    from common_doc.exceptions import DocActionError
+
+    cash = Cash.objects.for_user(request.user).filter(pk=pk).first()
+    if cash is None:
+        return Response({'error': '现金单据不存在'}, status=404)
+    action = request.data.get('action')
+    if action == DocAction.REVERSE:
+        denied = _has_key(request, 'finance:cash:reverse')
+        if denied is not None:
+            return denied
+    if action not in (DocAction.COMPLETE, DocAction.REVERSE):
+        return Response({'error': '不支持的现金单据动作'}, status=400)
+    try:
+        cash = apply_action(cash, action, operator=request.user)
+    except (DocActionError, AccountingError) as exc:
+        return Response({'error': str(exc)}, status=400)
+    cash.refresh_from_db()
+    return Response(CashSerializer(cash).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def tax_category_list(request):
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:tax:view')
+        if denied is not None:
+            return denied
+        qs = TaxCategory.objects.order_by('code')
+        return Response({
+            'results': TaxCategorySerializer(qs, many=True).data, 'count': qs.count(),
+        })
+
+    denied = _has_key(request, 'finance:tax:manage')
+    if denied is not None:
+        return denied
+    serializer = TaxCategorySerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    category = serializer.save()
+    return Response(TaxCategorySerializer(category).data, status=201)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def tax_list(request):
+    """税种：列表 / 新建。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:tax:view')
+        if denied is not None:
+            return denied
+        qs = Tax.objects.select_related('category').order_by('taxpayer_type', 'sort', 'id')
+        tax_type = request.GET.get('tax_type')
+        if tax_type:
+            qs = qs.filter(tax_type__in=[tax_type, Tax.Type.BOTH])
+        for field in ('taxpayer_type', 'category'):
+            value = request.GET.get(field)
+            if value:
+                qs = qs.filter(**{field: value})
+        if request.GET.get('is_active') in ('true', 'false'):
+            qs = qs.filter(is_active=request.GET['is_active'] == 'true')
+        return Response({'results': TaxSerializer(qs, many=True).data, 'count': qs.count()})
+
+    denied = _has_key(request, 'finance:tax:manage')
+    if denied is not None:
+        return denied
+    serializer = TaxSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    tax = serializer.save()
+    return Response(TaxSerializer(tax).data, status=201)
+
+
+@api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def tax_detail(request, pk):
+    denied = _has_key(
+        request, 'finance:tax:view' if request.method == 'GET' else 'finance:tax:manage',
+    )
+    if denied is not None:
+        return denied
+    tax = Tax.objects.select_related('category').filter(pk=pk).first()
+    if tax is None:
+        return Response({'error': '税种不存在'}, status=404)
+    if request.method == 'GET':
+        return Response(TaxSerializer(tax).data)
+    serializer = TaxSerializer(tax, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    tax = serializer.save()
+    return Response(TaxSerializer(tax).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def tax_declaration_list(request):
+    """税务申报：列表（tax:view）/ 按期间生成（tax:declare）。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:tax:view')
+        if denied is not None:
+            return denied
+        qs = TaxDeclaration.objects.select_related('period').prefetch_related(
+            'lines__tax',
+        ).order_by('-period__year', '-period__period_no', 'declaration_type')
+        if request.GET.get('period'):
+            qs = qs.filter(period_id=request.GET['period'])
+        if request.GET.get('year'):
+            qs = qs.filter(period__year=request.GET['year'])
+        return Response({
+            'results': TaxDeclarationSerializer(qs, many=True).data, 'count': qs.count(),
+        })
+
+    denied = _has_key(request, 'finance:tax:declare')
+    if denied is not None:
+        return denied
+    from accounting.models import Period
+
+    from .tax_services import TaxError, generate_tax_declaration, period_tax_summary
+
+    period = Period.objects.filter(pk=request.data.get('period')).first()
+    if period is None:
+        return Response({'error': '会计期间不存在'}, status=400)
+    declaration_type = request.data.get('declaration_type')
+    try:
+        declaration = generate_tax_declaration(
+            period, declaration_type, operator=request.user,
+            note=request.data.get('note', ''),
+        )
+    except TaxError as exc:
+        return Response({'error': str(exc)}, status=400)
+    return Response({
+        'declaration': TaxDeclarationSerializer(declaration).data,
+        'summary': period_tax_summary(period),
+    }, status=201)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:tax:view')
+def tax_declaration_detail(request, pk):
+    declaration = TaxDeclaration.objects.select_related('period').prefetch_related(
+        'lines__tax',
+    ).filter(pk=pk).first()
+    if declaration is None:
+        return Response({'error': '申报单不存在'}, status=404)
+    return Response(TaxDeclarationSerializer(declaration).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:tax:declare')
+def tax_declaration_file(request, pk):
+    from .tax_services import TaxError, file_tax_declaration
+
+    declaration = TaxDeclaration.objects.filter(pk=pk).first()
+    if declaration is None:
+        return Response({'error': '申报单不存在'}, status=404)
+    try:
+        declaration = file_tax_declaration(declaration, operator=request.user)
+    except TaxError as exc:
+        return Response({'error': str(exc)}, status=400)
+    return Response(TaxDeclarationSerializer(declaration).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:tax:view')
+def tax_summary(request):
+    from accounting.models import Period
+
+    from .tax_services import period_tax_summary
+
+    period = Period.objects.filter(pk=request.GET.get('period')).first()
+    if period is None:
+        return Response({'error': '会计期间不存在'}, status=400)
+    return Response(period_tax_summary(period))

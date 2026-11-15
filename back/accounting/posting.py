@@ -234,6 +234,9 @@ def post_invoice(invoice):
     invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
     validate_invoice(invoice)
     fact = post_document_fact(invoice, _invoice_entries(invoice))
+    from finance.tax_services import sync_invoice_taxes
+
+    sync_invoice_taxes(invoice)
     if invoice.direction == Invoice.Direction.SALES:
         from finance.services import ensure_receivable
 
@@ -252,6 +255,9 @@ def repost_invoice(invoice):
 @transaction.atomic
 def reverse_invoice(invoice):
     invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    from finance.tax_services import remove_invoice_taxes
+
+    remove_invoice_taxes(invoice)
     if invoice.direction == Invoice.Direction.SALES:
         from finance.services import remove_receivable
 

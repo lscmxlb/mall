@@ -18,11 +18,11 @@ PENDING_POSTED = (Posted.NOT_POSTED, Posted.ERROR, Posted.DOCUMENT_ERROR)
 def post_pending(self, tenant_code='', period=''):
     """按小时桶对每张待过账单据幂等重试；失败只记单据备注，不中断其它单据。"""
     from accounting.models import Invoice, Journal
-    from finance.models import Allocation, Payment
+    from finance.models import Allocation, Cash, Payment
 
     bucket = period or timezone.now().strftime('%Y%m%d%H')
     summary = {'posted': 0, 'failed': 0, 'skipped': 0}
-    for model in (Journal, Invoice, Payment, Allocation):
+    for model in (Journal, Invoice, Payment, Allocation, Cash):
         docs = model.objects.filter(
             doc_status__in=PENDING_STATUSES, posted__in=PENDING_POSTED,
         ).order_by('pk')

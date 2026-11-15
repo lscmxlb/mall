@@ -19,6 +19,8 @@ from roles.services import user_org_id
 from .models import (
     Allocation,
     AllocationLine,
+    Cash,
+    CashLine,
     Payable,
     Payment,
     PaymentAllocate,
@@ -116,7 +118,7 @@ def _check_target_currency(payment, target):
 @transaction.atomic
 def create_payment(*, direction, partner, amount, method='bank', doc_date=None, operator=None,
                    schema=None, currency=None, conversion_rate=None, reference='', note='',
-                   allocations=(), auto_complete=True):
+                   bank_account=None, allocations=(), auto_complete=True):
     """登记收付款（默认同步过账）：核销行可为空（预收/预付）。"""
     amount = _money(amount)
     if amount <= 0:
@@ -128,6 +130,12 @@ def create_payment(*, direction, partner, amount, method='bank', doc_date=None, 
     currency, rate = _resolve_payment_currency(schema, currency, conversion_rate)
     doc_date = doc_date or timezone.localdate()
 
+    if bank_account is not None:
+        if not bank_account.is_active:
+            raise ValueError('银行账户已停用')
+        if bank_account.currency_id != currency.pk:
+            raise ValueError('银行账户币种与收付款币种不一致')
+
     payment = Payment.objects.create(
         doc_no=next_number('payment'),
         direction=direction,
@@ -138,6 +146,7 @@ def create_payment(*, direction, partner, amount, method='bank', doc_date=None, 
         partner=partner,
         amount=amount,
         method=method or Payment.Method.BANK,
+        bank_account=bank_account,
         reference=reference or '',
         note=note or '',
         org_id=user_org_id(operator),
@@ -360,3 +369,72 @@ def payment_summary(payment):
         'allocated': payment.allocated_amount,
         'unallocated': payment.unallocated_amount,
     }
+
+
+class CashError(ValueError):
+    pass
+
+
+def validate_cash(cash, *, check_open=True):
+    from accounting.services import AccountingError, period_is_open
+
+    if check_open:
+        try:
+            period_is_open(cash.doc_date, cash.doc_type)
+        except AccountingError as exc:
+            raise CashError(str(exc)) from exc
+    book = cash.cash_book
+    if not book.is_active:
+        raise CashError('现金账户已停用')
+    lines = list(cash.lines.select_related('account'))
+    if not lines:
+        raise CashError('现金单据至少需要一行明细')
+    for index, line in enumerate(lines, start=1):
+        label = line.line_no or index
+        if line.kind not in CashLine.Kind.values:
+            raise CashError(f'第 {label} 行收付方向不正确')
+        if line.amount is None or line.amount <= 0:
+            raise CashError(f'第 {label} 行金额必须大于 0')
+        if line.account.is_summary:
+            raise CashError(f'第 {label} 行科目 {line.account.code} 是汇总科目，不能记账')
+        if not line.account.is_active:
+            raise CashError(f'第 {label} 行科目 {line.account.code} 未启用')
+    return lines
+
+
+@transaction.atomic
+def create_cash(*, cash_book, lines, doc_date=None, operator=None, description='',
+                auto_complete=True):
+    """登记现金收付：默认同步过账到现金账户科目。"""
+    doc_date = doc_date or timezone.localdate()
+    schema = default_schema()
+    currency = cash_book.currency or schema.currency
+    cash = Cash.objects.create(
+        doc_no=next_number('cash'),
+        doc_date=doc_date,
+        schema=schema,
+        currency=currency,
+        cash_book=cash_book,
+        description=description or '',
+        org_id=user_org_id(operator),
+        created_by=operator,
+    )
+    for index, spec in enumerate(lines or (), start=1):
+        amount = _money(spec.get('amount'))
+        if amount <= 0:
+            raise CashError('现金明细金额必须大于 0')
+        if spec.get('kind') not in CashLine.Kind.values:
+            raise CashError('现金明细方向不正确')
+        CashLine.objects.create(
+            cash=cash,
+            line_no=index,
+            kind=spec['kind'],
+            account=spec['account'],
+            amount=amount,
+            description=spec.get('description', '') or '',
+            partner=spec.get('partner'),
+        )
+    validate_cash(cash)
+    if auto_complete:
+        cash = apply_action(cash, DocAction.COMPLETE, operator=operator)
+    return cash

@@ -349,9 +349,9 @@ class MallOrderPostingTest(FinanceTestBase):
         return order
 
     def test_paid_order_posts_revenue_and_tax(self):
-        from finance.models import TaxRate
+        from finance.models import Tax
 
-        self.product.tax_rate = TaxRate.objects.get(code='vat_13')
+        self.product.tax_rate = Tax.objects.get(code='vat_13')
         self.product.save(update_fields=['tax_rate'])
         order = self._order()
         with patch('orders.services._default_warehouse', return_value=None):

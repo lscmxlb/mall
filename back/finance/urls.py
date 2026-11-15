@@ -29,4 +29,47 @@ urlpatterns = [
     # 手工核销单（应收↔应付对冲）
     path('allocations/', views.allocation_list, name='allocation_list'),
     path('allocations/<int:pk>/', views.allocation_detail, name='allocation_detail'),
+    # 银行 / 对账（M1-5）
+    path('banks/', views.bank_list, name='bank_list'),
+    path('bank-accounts/', views.bank_account_list, name='bank_account_list'),
+    path('bank-accounts/<int:pk>/', views.bank_account_detail, name='bank_account_detail'),
+    path('bank-statements/', views.bank_statement_list, name='bank_statement_list'),
+    path('bank-statements/<int:pk>/', views.bank_statement_detail, name='bank_statement_detail'),
+    path(
+        'bank-statements/<int:pk>/auto-match/', views.bank_statement_auto_match,
+        name='bank_statement_auto_match',
+    ),
+    path(
+        'bank-statements/<int:pk>/lines/<int:line_id>/match/', views.bank_statement_line_match,
+        name='bank_statement_line_match',
+    ),
+    path(
+        'bank-statements/<int:pk>/lines/<int:line_id>/unmatch/', views.bank_statement_line_unmatch,
+        name='bank_statement_line_unmatch',
+    ),
+    path(
+        'bank-statements/<int:pk>/lines/<int:line_id>/ignore/', views.bank_statement_line_ignore,
+        name='bank_statement_line_ignore',
+    ),
+    # 现金日记账
+    path('cash-books/', views.cash_book_list, name='cash_book_list'),
+    path('cash/', views.cash_list, name='cash_list'),
+    path('cash/<int:pk>/', views.cash_detail, name='cash_detail'),
+    path('cash/<int:pk>/action/', views.cash_action, name='cash_action'),
+    # 税种 / 税组 / 申报（M1-5）
+    path('taxes/', views.tax_list, name='tax_list'),
+    path('taxes/<int:pk>/', views.tax_detail, name='tax_detail'),
+    path('tax-categories/', views.tax_category_list, name='tax_category_list'),
+    path('tax-declarations/', views.tax_declaration_list, name='tax_declaration_list'),
+    path(
+        'tax-declarations/summary/', views.tax_summary, name='tax_declaration_summary',
+    ),
+    path(
+        'tax-declarations/<int:pk>/', views.tax_declaration_detail,
+        name='tax_declaration_detail',
+    ),
+    path(
+        'tax-declarations/<int:pk>/file/', views.tax_declaration_file,
+        name='tax_declaration_file',
+    ),
 ]

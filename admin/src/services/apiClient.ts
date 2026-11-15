@@ -100,6 +100,10 @@ export const apiClient = {
     return request(url, 'PUT', body);
   },
 
+  patch: (url: string, body?: any) => {
+    return request(url, 'PATCH', body);
+  },
+
   delete: (url: string) => {
     return request(url, 'DELETE');
   },

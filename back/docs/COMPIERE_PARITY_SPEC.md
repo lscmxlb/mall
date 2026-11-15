@@ -443,11 +443,29 @@ accounting.post(doc):
 - `BankAccount` 主数据 + 期初余额；`BankStatement` 导入（OFX/CSV，借鉴 `impexp/OFXFileBankStatementLoader`）+ 自动匹配（按金额/日期/对方）+ 手工勾对 + 生成未达账项调节表。
 - `CashBook` 现金日记账，`Cash` 单据过账。
 
+已落地（M1-5，`finance.0008–0012` / `core.0013` / `roles.0024`）：
+
+- **银行主数据**：`Bank` + `BankAccount`（编码、开户行、账号（可空）、币种、记账科目、期初余额、组织），账面余额 = 期初 + 已过账收款 - 已过账付款。
+- **对账单**：`BankStatement`（BS 取号，明细行 `BankStatementLine`）支持 CSV（列：日期/摘要/流水号/收入/支出，带表头别名）或结构化 rows 导入；状态 imported/partial/reconciled，`reconciliation()` 输出账面余额、未达收付、调整后账面、期末余额与差异。
+- **匹配**：`auto_match_statement` 按方向/金额/银行结算方式/日期窗口（默认 ±7 天）/未匹配/账户一致匹配已完成 `Payment`；支持手工匹配、取消匹配、忽略；同一收付款不可重复匹配。匹配时若收付款未指定银行账户，则归属到对账单账户并回写 `Payment.bank_account`（先校验其过账的银行存款科目与账户记账科目一致，否则拒绝匹配），保证账面余额与调节表口径一致。
+- **收付款银行账户**：`Payment.bank_account` 可选，银行结算时优先借记/贷记该账户的记账科目；admin 收付款下单在“银行结算”时提供账户选择。
+- **现金**：`CashBook` 现金账户 + `Cash`/`CashLine` 现金单据（CS 取号），明细分收入/支出、对方科目、往来单位；过账 借/贷 现金科目与对方科目，冲销生成反向分录；支持 API 与 admin 登记/详情/冲销。
+- **过账**：`CashPostingAdapter` 注册 `cash`；`CreateCash` 默认同步过账，`accounting.tasks.post_pending` 补偿扫描包含 Cash。
+
 ### 5.7 税务
 
 - `Tax`（税率/类型/有效期/邮编范围 C_TaxPostal）、`TaxCategory` 税组；物料挂税组。
 - 单据税额行 `OrderTax/InvoiceTax`：按行计税、价内/价外、汇总；`TaxDeclaration` 税务申报（销项-进项）。
 - 现有 `TaxRate` 字典升级为 `Tax`，`Product.tax_rate` 迁移。
+
+已落地（M1-5，`finance.0008–0012` / `core.0013` / `roles.0024`）：
+
+- **税种主数据**：原 `TaxRate` 原地升级为 `Tax`（保留表 `finance_taxrate` 与 6 条存量数据），新增税种方向（销项/进项/两者）、税组 `TaxCategory`（增值税/其他税费）、生效/失效日期与排序；`Product.tax_rate` 指向 `Tax`。
+- **发票税额行**：`InvoiceTax` 在发票过账时按行（商品税率 + 行税率）重建，记录计税金额与税额；发票冲销删除税额行。
+- **申报**：`TaxDeclaration`/`TaxDeclarationLine`（按期间 + 销项/进项唯一），从已过账发票税额行汇总生成，支持草稿→已申报；`period_tax_summary` 返回销项/进项/应纳（销项-进项）。
+- **REST**：`/api/finance/banks*`、`bank-accounts*`、`bank-statements*`（导入/自动匹配/行匹配/取消/忽略）、`cash-books*`、`cash*`（登记/动作）、`tax-categories*`、`taxes*`、`tax-declarations*`（生成/申报/汇总）；权限键 `finance:bank:view|manage|match`、`finance:bankstatement:view`、`finance:cash:view|create|reverse`、`finance:tax:view|manage|declare`。
+- **admin**：`/finance/bank-accounts`（银行+账户）、`/finance/bank-statements`（导入/调节表/匹配）、`/finance/cash`（余额+现金单据）、`/finance/taxes`（税种+申报）四页，菜单随 `roles.0024` 种下。
+- **测试**：`finance/tests_bank_tax.py` 24 项（CSV 解析/非法日期、自动/手工匹配与调节差 0、金额不一致拦截、未指定账户的收付款匹配合规回写与科目不一致拒绝、银行账户科目过账、现金过账/冲销/校验与 `finance:cash:reverse` 权限、发票税额行生成与冲销清理、销项/进项申报与申报后禁改、API 与 401/403）；`accounting`+`orders`+`finance` 180 项全绿。
 
 ### 5.8 汇率 / 预算 / 分摊 / 基金
 

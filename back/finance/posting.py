@@ -1,17 +1,32 @@
-"""收付款 / 核销过账适配器（spec §5.5）：统一 Payment 与手工 Allocation。"""
+"""收付款 / 核销 / 现金过账适配器（spec §5.5 §5.6）：统一 Payment、Allocation 与 Cash。"""
 from decimal import Decimal
 
 from django.db import transaction
 
 from accounting.engine import Entry, post_document_fact, reverse_document_fact
 from accounting.models import SchemaDefaultAccount
-from accounting.services import resolve_account
+from accounting.services import AccountingError, resolve_account
 from common_doc.doc_status import Posted
 
-from .models import Allocation, Payment, validate_allocation, validate_payment
+from .models import (
+    Allocation,
+    Cash,
+    CashLine,
+    Payment,
+    validate_allocation,
+    validate_payment,
+)
+from .services import validate_cash
 
 
 def _settlement_account(payment):
+    if payment.method == Payment.Method.BANK and payment.bank_account_id:
+        account = payment.bank_account.gl_account
+        if account.is_summary:
+            raise AccountingError(f'银行账户科目 {account.code} 是汇总科目，不能记账')
+        if not account.is_active:
+            raise AccountingError(f'银行账户科目 {account.code} 未启用')
+        return account
     key = (
         SchemaDefaultAccount.Key.CASH
         if payment.method == Payment.Method.CASH
@@ -152,6 +167,65 @@ class AllocationPostingAdapter:
 
     def post(self, doc):
         fact = post_allocation(doc)
+        doc.posted = Posted.POSTED
+        doc.posting_note = ''
+        doc.period_id = fact.period_id
+
+
+def _cash_entries(cash):
+    cash_account = cash.cash_book.gl_account
+    if cash_account.is_summary:
+        raise AccountingError(f'现金账户科目 {cash_account.code} 是汇总科目，不能记账')
+    if not cash_account.is_active:
+        raise AccountingError(f'现金账户科目 {cash_account.code} 未启用')
+    description = cash.description or f'现金收支 {cash.doc_no}'
+    entries = []
+    for line in cash.lines.select_related('account').order_by('line_no', 'id'):
+        line_description = line.description or description
+        if line.kind == CashLine.Kind.IN:
+            entries.append(Entry(
+                account=cash_account, debit=line.amount, description=line_description,
+                partner=line.partner, source_line_id=line.pk,
+            ))
+            entries.append(Entry(
+                account=line.account, credit=line.amount, description=line_description,
+                partner=line.partner, source_line_id=line.pk,
+            ))
+        else:
+            entries.append(Entry(
+                account=line.account, debit=line.amount, description=line_description,
+                partner=line.partner, source_line_id=line.pk,
+            ))
+            entries.append(Entry(
+                account=cash_account, credit=line.amount, description=line_description,
+                partner=line.partner, source_line_id=line.pk,
+            ))
+    return entries
+
+
+@transaction.atomic
+def post_cash(cash):
+    cash = Cash.objects.select_for_update().get(pk=cash.pk)
+    validate_cash(cash, check_open=False)
+    return post_document_fact(cash, _cash_entries(cash))
+
+
+@transaction.atomic
+def reverse_cash(cash):
+    cash = Cash.objects.select_for_update().get(pk=cash.pk)
+    return reverse_document_fact(
+        cash,
+        description=f'冲销现金单据 {cash.doc_no}',
+        missing_note='现金单据没有原始过账分录，不能冲销',
+        reversed_note='现金单据已冲销',
+    )
+
+
+class CashPostingAdapter:
+    """common_doc 注册表适配器：cash complete 时由引擎调用。"""
+
+    def post(self, doc):
+        fact = post_cash(doc)
         doc.posted = Posted.POSTED
         doc.posting_note = ''
         doc.period_id = fact.period_id

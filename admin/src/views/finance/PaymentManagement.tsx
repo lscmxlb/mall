@@ -5,7 +5,7 @@ import {
 } from 'antd';
 import { EyeOutlined, PlusOutlined, ReloadOutlined, RollbackOutlined, SwapOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { partnerApi, paymentApi, receivableApi, payableApi } from '../../services/api';
+import { partnerApi, paymentApi, receivableApi, payableApi, bankAccountApi } from '../../services/api';
 import Permission from '../../components/auth/Permission';
 
 const { Option } = Select;
@@ -29,6 +29,7 @@ const PaymentManagement: React.FC = () => {
   const [count, setCount] = useState(0);
   const [filters, setFilters] = useState<{ direction?: string; partner_id?: number; doc_status?: string }>({});
   const [partners, setPartners] = useState<any[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
 
   const [detailVisible, setDetailVisible] = useState(false);
   const [detail, setDetail] = useState<any>(null);
@@ -63,6 +64,9 @@ const PaymentManagement: React.FC = () => {
     fetchData(1);
     partnerApi.list({ is_active: 'true', page_size: 200 })
       .then((res) => setPartners(res.data?.results || []))
+      .catch(() => { /* 下拉失败不阻塞 */ });
+    bankAccountApi.list({ is_active: 'true', page_size: 200 })
+      .then((res) => setBankAccounts(res.data?.results || []))
       .catch(() => { /* 下拉失败不阻塞 */ });
   }, []);
 
@@ -102,6 +106,7 @@ const PaymentManagement: React.FC = () => {
         partner: values.partner,
         amount: values.amount,
         method: values.method,
+        bank_account: values.bank_account ?? null,
         doc_date: values.doc_date ? values.doc_date.format('YYYY-MM-DD') : undefined,
         note: values.note || '',
         allocations,
@@ -282,6 +287,7 @@ const PaymentManagement: React.FC = () => {
               <Descriptions.Item label="日期">{detail.doc_date}</Descriptions.Item>
               <Descriptions.Item label="金额">¥{detail.amount}</Descriptions.Item>
               <Descriptions.Item label="结算方式">{detail.method_display}</Descriptions.Item>
+              <Descriptions.Item label="银行账户">{detail.bank_account_name || '-'}</Descriptions.Item>
               <Descriptions.Item label="已核销 / 未核销">¥{detail.allocated_amount} / ¥{detail.unallocated_amount}</Descriptions.Item>
               <Descriptions.Item label="状态">
                 {detail.status_display}（{POSTED_META[detail.posted] || detail.posted}）
@@ -351,6 +357,22 @@ const PaymentManagement: React.FC = () => {
               <Option value="cash">现金</Option>
               <Option value="other">其他</Option>
             </Select>
+          </Form.Item>
+          <Form.Item
+            noStyle
+            shouldUpdate={(prev, cur) => prev.method !== cur.method}
+          >
+            {({ getFieldValue }) => getFieldValue('method') === 'bank' && (
+              <Form.Item name="bank_account" label="银行账户（用于对账）">
+                <Select allowClear showSearch optionFilterProp="children" placeholder="选择收付款对应的银行账户">
+                  {bankAccounts.map((a) => (
+                    <Option key={a.id} value={a.id}>
+                      {a.name}{a.account_no ? `（${a.account_no}）` : ''}
+                    </Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            )}
           </Form.Item>
           <Form.Item name="doc_date" label="业务日期">
             <DatePicker style={{ width: '100%' }} />
