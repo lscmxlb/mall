@@ -92,6 +92,11 @@ echo "== 起 postgres/redis/backend/worker/beat =="
 IMAGE_TAG=latest $COMPOSE up -d
 
 # ---------- 迁移与静态 ----------
+# ---------- 迁移与静态 ----------
+# static/media 是 bind mount，容器内以 uid 1000 运行；宿主目录若由 docker 自动创建会是 root 所有
+mkdir -p "$BASE/static" "$BASE/media"
+chown -R 1000:1000 "$BASE/static" "$BASE/media"
+
 echo "== 迁移：租户平面 + 控制平面 + 全租户 =="
 # exec 的 -T 会转发 stdin；脚本经 ssh 调用时 stdin 是会话通道，必须堵住
 $COMPOSE exec -T backend python manage.py migrate --noinput </dev/null
