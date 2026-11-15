@@ -6,6 +6,8 @@ import path from 'path'
 const apiTarget = process.env.API_PROXY_TARGET || 'http://127.0.0.1:8020'
 
 export default defineConfig({
+  // 子路径部署（dev 测试服务器 /admin/）时由 VITE_BASE 注入，本机开发仍是 /
+  base: process.env.VITE_BASE || '/',
   plugins: [react()],
   resolve: {
     alias: {

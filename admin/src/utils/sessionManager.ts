@@ -5,6 +5,7 @@
 
 import { message } from 'antd';
 import { isUserLoggedIn as isAuthenticated, clearAuthData } from './auth';
+import { withBase } from './basePath';
 
 // 会话超时时间（秒），与后端 SESSION_COOKIE_AGE 保持一致
 const SESSION_TIMEOUT_SECONDS = 3600; // 1 hour
@@ -35,7 +36,7 @@ export const resetActivityTimer = (): void => {
 const handleSessionTimeout = (): void => {
   message.error('会话已过期，请重新登录');
   clearAuthData();
-  window.location.href = '/login';
+  window.location.href = withBase('/login');
 };
 
 // 初始化会话监控
@@ -63,7 +64,7 @@ export const logout = (): void => {
   if (logoutTimer) clearTimeout(logoutTimer);
   
   clearAuthData();
-  window.location.href = '/login';
+  window.location.href = withBase('/login');
 };
 
 // 检查会话是否有效（通过API调用验证）

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Tag, message } from 'antd';
 import { PlusOutlined, EyeOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { fetchBatchOperations } from '../../services/batchService';
+import { withBase } from '../../../utils/basePath';
 
 interface BatchOperation {
   id: string;
@@ -106,14 +107,14 @@ const BatchOperationList: React.FC = () => {
           <Button 
             icon={<EyeOutlined />} 
             size="small"
-            onClick={() => window.location.href = `/batch/operations/${record.id}`}
+            onClick={() => window.location.href = withBase(`/batch/operations/${record.id}`)}
           >
             详情
           </Button>
           <Button 
             icon={<EditOutlined />} 
             size="small"
-            onClick={() => window.location.href = `/batch/operations/${record.id}/edit`}
+            onClick={() => window.location.href = withBase(`/batch/operations/${record.id}/edit`)}
           >
             编辑
           </Button>
@@ -125,7 +126,7 @@ const BatchOperationList: React.FC = () => {
               // 简化删除逻辑，实际应使用 Modal 确认
               if (window.confirm('确定要删除此批量操作吗？')) {
                 // 这里应该调用 deleteBatchOperation，但为了简化示例，只做跳转
-                window.location.href = `/batch/operations/${record.id}/delete`;
+                window.location.href = withBase(`/batch/operations/${record.id}/delete`);
               }
             }}
           >
@@ -143,7 +144,7 @@ const BatchOperationList: React.FC = () => {
         <Button 
           type="primary" 
           icon={<PlusOutlined />}
-          onClick={() => window.location.href = '/batch/operations/create'}
+          onClick={() => window.location.href = withBase('/batch/operations/create')}
         >
           创建批量操作
         </Button>

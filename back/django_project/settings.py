@@ -116,6 +116,10 @@ CSRF_TRUSTED_ORIGINS = [
     'http://localhost:3300', 'http://127.0.0.1:3300',
     'http://localhost:3301', 'http://127.0.0.1:3301',
     'http://localhost:3302', 'http://127.0.0.1:3302',
+] + [
+    origin.strip()
+    for origin in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',')
+    if origin.strip()
 ]
 
 ROOT_URLCONF = 'django_project.urls'
@@ -218,11 +222,12 @@ USE_I18N = True
 USE_TZ = True
 
 # Static files (CSS, JavaScript, Images)
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = Path(os.environ.get('STATIC_ROOT', BASE_DIR / 'staticfiles'))
 
 # Media files (本地存储降级：OSS 插件未启用时上传落盘到 BASE_DIR/media)
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(os.environ.get('MEDIA_ROOT', BASE_DIR / 'media'))
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

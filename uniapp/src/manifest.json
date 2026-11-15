@@ -65,6 +65,12 @@
     "mp-toutiao" : {
         "usingComponents" : true
     },
+    /* H5 特有相关：子路径部署时由 scripts/build-h5.mjs 注入 router.base */
+    "h5" : {
+        "router" : {
+            "base" : "/"
+        }
+    },
     "uniStatistics": {  
         "enable": false
     },

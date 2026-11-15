@@ -10,6 +10,9 @@ psutil==7.2.2
 psycopg[binary]==3.3.9
 celery==5.7.0
 
+# 部署（dev 测试服务器容器内跑 WSGI）
+gunicorn==23.0.0
+
 # 测试
 pytest==9.1.1
 selenium==4.50.0

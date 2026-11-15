@@ -1,0 +1,144 @@
+# mall dev 测试服务器编排（共享生产机 → 独立 project / 网络 / 卷，端口一律绑 127.0.0.1）
+#
+#   docker compose -f docker-compose.dev-server.yml --env-file /www/wwwroot/dev-mall/.env up -d
+#
+# 前端不常驻容器：deploy_dev.sh 用一次性 node 容器构建，产物落 ../{h5,admin,uni}，
+# 由宿主 nginx 直接服务（省内存：本机仅 2 核 / 可用 2.9G / 无 swap）。
+# 口令与密钥只放 ../.env（不入库）。
+
+name: mall-dev
+
+x-back-env: &back-env
+  DB_ENGINE: postgresql
+  # 容器网络内走服务名与容器端口，不是宿主映射端口
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  POSTGRES_USER: ${POSTGRES_USER:-mall}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?需在 .env 设置 POSTGRES_PASSWORD}
+  POSTGRES_DB: ${POSTGRES_DB:-mall_dev}
+  POSTGRES_CONTROL_DB: ${POSTGRES_CONTROL_DB:-mall_control}
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  CELERY_TASK_ALWAYS_EAGER: 'false'
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?需在 .env 设置 DJANGO_SECRET_KEY}
+  # dev 测试服保留 DEBUG=true：支付/短信/OSS/抖音插件的确定性 mock 依赖它
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-dev-mall.top66.net,localhost,127.0.0.1}
+  CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-https://dev-mall.top66.net}
+  STATIC_ROOT: /app/staticfiles
+  MEDIA_ROOT: /app/media
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  postgres:
+    # 必须用 Debian 版而非 alpine：测试服务器是 CentOS 7 + libseccomp 2.3.1，
+    # 认不出 musl 用到的新 syscall，Docker 默认 seccomp 会回 EPERM，
+    # 导致 initdb 写 postmaster.pid / pg_wal 失败并无限重启。
+    image: postgres:16
+    container_name: mall-dev-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mall}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?需在 .env 设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-mall_dev}
+      POSTGRES_CONTROL_DB: ${POSTGRES_CONTROL_DB:-mall_control}
+    ports:
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/docker/pg-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-mall} -d ${POSTGRES_DB:-mall_dev}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    logging: *logging
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: mall-dev-redis
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6380:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+    logging: *logging
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./back
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+    image: mall-dev-backend:${IMAGE_TAG:-latest}
+    container_name: mall-dev-backend
+    environment: *back-env
+    ports:
+      - '127.0.0.1:8120:8020'
+    volumes:
+      - ../media:/app/media
+      - ../static:/app/staticfiles
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8020/api/products/',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    mem_limit: 768m
+    logging: *logging
+    restart: unless-stopped
+
+  worker:
+    image: mall-dev-backend:${IMAGE_TAG:-latest}
+    container_name: mall-dev-worker
+    command: ['celery', '-A', 'scheduling', 'worker', '-l', 'info', '--concurrency', '2']
+    working_dir: /app
+    environment: *back-env
+    volumes:
+      - ../media:/app/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    mem_limit: 512m
+    logging: *logging
+    restart: unless-stopped
+
+  beat:
+    image: mall-dev-backend:${IMAGE_TAG:-latest}
+    container_name: mall-dev-beat
+    command: ['celery', '-A', 'scheduling', 'beat', '-l', 'info']
+    working_dir: /app
+    environment: *back-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    mem_limit: 256m
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:

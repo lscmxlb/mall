@@ -2,6 +2,7 @@
  * 认证工具函数 - 使用Django Session认证
  */
 import { message } from 'antd';
+import { withBase } from './basePath';
 
 // 检查用户是否已登录（通过检查是否存在sessionid cookie）
 export const isUserLoggedIn = (): boolean => {
@@ -57,7 +58,7 @@ export const handleAuthError = (error: any): void => {
   if (error?.message?.includes('Unauthorized') || error?.status === 401) {
     message.error('登录已过期，请重新登录');
     clearAuthData();
-    window.location.href = '/login';
+    window.location.href = withBase('/login');
   } else if (error?.status === 403) {
     message.error('您没有执行此操作的权限');
   }

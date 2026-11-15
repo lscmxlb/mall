@@ -5,6 +5,8 @@
  * - 401 时清理控制台会话并跳转 /platform/login；
  * - 平台菜单/权限键来自 /console/api/menus/mine/（D13 后端驱动）。
  */
+import { withBase } from '../utils/basePath';
+
 export const CONSOLE_TOKEN_KEY = 'console_token';
 export const CONSOLE_USER_KEY = 'console_user';
 export const CONSOLE_PERM_KEY = 'console_permission_keys';
@@ -186,8 +188,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (response.status === 401) {
     clearConsoleAuth();
-    if (!window.location.pathname.startsWith('/platform/login')) {
-      window.location.href = '/platform/login';
+    if (!window.location.pathname.startsWith(withBase('/platform/login'))) {
+      window.location.href = withBase('/platform/login');
     }
     throw new Error(data?.detail || '平台登录已过期，请重新登录');
   }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Result, Spin } from 'antd';
 import { rbacApi } from '../../services/rbacApi';
 import { getPermissionKeys, setPermissionKeys, RBAC_MENU_CACHE } from '../../utils/permissions';
+import { withBase } from '../../utils/basePath';
 
 // 入驻商工作台路由守卫（P4-5）：需持有 merchant:* 权限键；权限键未初始化时先拉菜单树
 const MerchantRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -30,7 +31,7 @@ const MerchantRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         status="403"
         title="403"
         subTitle="当前账号无入驻商工作台权限"
-        extra={<a href="/" onClick={(e) => { e.preventDefault(); window.location.href = '/'; }}>返回首页</a>}
+        extra={<a href={withBase('/')} onClick={(e) => { e.preventDefault(); window.location.href = withBase('/'); }}>返回首页</a>}
       />
     );
   }

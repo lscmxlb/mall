@@ -1,0 +1,47 @@
+name: deploy-dev
+
+# push dev → 自动部署到 dev 测试服务器（47.89.177.195）
+# 独立于 ci.yml 的测试 job：测试红不阻塞部署（仓库有 pre-existing 失败项）
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 准备 SSH（主机公钥已固化，防中间人）
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s %s\n' "$SSH_HOST" \
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAdSF6el4i+iG2yLG3xwu03re3cDvaa79nqpATudMd59' \
+            > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: 执行部署脚本
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          ssh -i ~/.ssh/id_deploy \
+              -o IdentitiesOnly=yes \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=20 \
+              "$SSH_USER@$SSH_HOST" \
+              'bash /www/wwwroot/dev-mall/repo/scripts/deploy_dev.sh'
+
+      - name: 清理私钥
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
