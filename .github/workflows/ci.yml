@@ -30,7 +30,7 @@ jobs:
           products cart orders tools settlement express brand articles content
           roles api_management data_visualization merchants social batch users
           marketing reviews authentication audit warehouse core finance
-          console tenants partners purchase production listings
+          console tenants partners purchase production listings accounting
           common_doc scheduling
 
   # D29：PG 上跑同一套回归，暴露 SQLite 掩盖的方言/事务差异（spec §4.1）
@@ -103,7 +103,7 @@ jobs:
           products cart orders tools settlement express brand articles content
           roles api_management data_visualization merchants social batch users
           marketing reviews authentication audit warehouse core finance
-          console tenants partners purchase production listings
+          console tenants partners purchase production listings accounting
           common_doc scheduling
 
   admin:
