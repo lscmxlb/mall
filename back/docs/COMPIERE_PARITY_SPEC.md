@@ -363,6 +363,14 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 - `Journal` 手工凭证：行借贷必平（`sum(dr)==sum(cr)`），支持外币（源币+本位币），过账生成 `Fact`。
 - 总账/明细账查询：按科目+期间+组织+段值聚合 `FactLine`，支持穿透到源单据。
 
+已落地（M1-2，`accounting.0003`）：
+
+- `Journal` 挂 `DocumentModel`（doc_type=journal，GL 取号）、`JournalLine` 行（借贷 18,2、行摘要、往来单位/产品/组织段值）、`JournalBatch` 批次（JB 取号）；仅草稿可改，`before_complete` 校验期间开放 + 借贷平衡 + 启用明细科目 + 外币折算率 > 0，失败抛 `DocActionError(code='journal_not_postable')`。
+- `Fact` 表头唯一约束 `(doc_type, doc_id, schema, posting_type, kind)` 保证幂等；`FactLine` 同时存源币（`amount_source_dr/cr`）与本位币（`amount_acct_dr/cr`），带组织/往来单位/产品段值与 `source_line_id` 供穿透。凭证级 `conversion_rate` 折算，尾差由同侧金额最大行吸收，保证本位币严格平衡。
+- 过账适配器 `accounting/posting.py` 经 `common_doc.register_posting_adapter('journal', JournalPostingAdapter())` 在 `AccountingAppConfig.ready()` 注册；重过账先删旧 original Fact 再重建（幂等），冲销生成当日 `kind='reversal'` Fact 并调换借贷，已冲销/已作废拒绝重过账。
+- REST：`/api/accounting/journals*`（列表/新建/详情/动作/重过账）与 `/api/accounting/journal-batches*`；`ledger/summary` 返回期初/本期借贷/期末（按科目方向签名，期初由独立查询集计算），`ledger/lines` 返回含来源单据类型/单号/单据 id 的明细。
+- admin：`/finance/journals` 凭证管理（行内借贷录入、实时合计与平衡提示、提交过账/重试/重过账/冲销/删除）与 `/finance/ledger` 总账查询（期间/科目/段值筛选 + 余额表下钻明细账）两页，菜单与权限键随 `roles.0021` 种下。
+
 ### 5.4 自动过账引擎（核心）
 
 借鉴 Compiere `Doc.post()`：

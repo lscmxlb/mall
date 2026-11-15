@@ -1,6 +1,10 @@
-"""财务会计主数据：科目 / 会计方案 / 会计期间（Compiere M1，spec §5.2）。"""
+"""财务会计：科目/方案/期间（spec §5.2）与凭证/分录（spec §5.3）。"""
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+
+from common_doc.doc_status import DocStatus
+from common_doc.models import DocumentModel
 
 
 class Account(models.Model):
@@ -240,3 +244,317 @@ class PeriodControl(models.Model):
 
     def __str__(self):
         return f'{self.period}:{self.doc_type}={self.status}'
+
+
+class JournalBatch(models.Model):
+    """凭证批（对标 GL_JournalBatch）：同一批手工凭证的分组与合计口径。"""
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='批次号')
+    doc_date = models.DateField(verbose_name='业务日期')
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='说明')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '凭证批'
+        verbose_name_plural = '凭证批'
+        ordering = ['-doc_date', '-id']
+
+    def __str__(self):
+        return self.doc_no
+
+
+class Journal(DocumentModel):
+    """手工凭证（对标 GL_Journal）：借贷必平，过账生成 Fact/FactLine。"""
+
+    doc_type = 'journal'
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='凭证号')
+    doc_date = models.DateField(verbose_name='业务日期')
+    batch = models.ForeignKey(
+        JournalBatch, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='journals', verbose_name='凭证批',
+    )
+    period = models.ForeignKey(
+        Period, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='journals', verbose_name='会计期间',
+    )
+    schema = models.ForeignKey(
+        AcctSchema, on_delete=models.PROTECT,
+        related_name='journals', verbose_name='会计方案',
+    )
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='journals', verbose_name='源币种',
+    )
+    conversion_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=1,
+        verbose_name='折算汇率', help_text='源币 → 本位币；本位币凭证固定为 1',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='journals_created', verbose_name='制单人',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='journals', verbose_name='所属组织',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '手工凭证'
+        verbose_name_plural = '手工凭证'
+        ordering = ['-doc_date', '-id']
+
+    def __str__(self):
+        return f'{self.doc_no}（{self.get_doc_status_display()}）'
+
+    @property
+    def total_debit(self):
+        return sum((line.debit for line in self.lines.all()), start=0)
+
+    @property
+    def total_credit(self):
+        return sum((line.credit for line in self.lines.all()), start=0)
+
+    @property
+    def is_balanced(self):
+        return self.total_debit == self.total_credit
+
+    def save(self, *args, **kwargs):
+        if self.doc_date and self.period_id is None:
+            period = Period.objects.filter(
+                year=self.doc_date.year, period_no=self.doc_date.month,
+            ).first()
+            if period is not None:
+                self.period = period
+        return super().save(*args, **kwargs)
+
+    def before_complete(self, operator=None, **ctx):
+        """提交即校验：期间开放 + 借贷平衡 + 科目有效（不平衡/关期直接拒绝）。"""
+        from common_doc.exceptions import DocActionError
+
+        from . import services
+
+        try:
+            services.period_is_open(self.doc_date, self.doc_type)
+            validate_journal(self)
+        except services.AccountingError as exc:
+            raise DocActionError(str(exc), code='journal_not_postable', field='lines') from exc
+
+    def before_reverse(self, operator=None, **ctx):
+        from common_doc.doc_status import Posted
+        from common_doc.exceptions import DocActionError
+        from common_doc.registry import get_posting_adapter
+
+        if get_posting_adapter(self.doc_type) is None:
+            raise DocActionError('凭证未注册过账适配器', code='journal_not_postable', field='doc_status')
+        if self.posted != Posted.POSTED:
+            raise DocActionError('凭证未过账，无需冲销', code='journal_not_postable', field='posted')
+
+    def after_reverse(self, operator=None, **ctx):
+        from .posting import reverse_journal
+
+        reverse_journal(self)
+
+
+class JournalLine(models.Model):
+    """凭证明细行（对标 GL_JournalLine）：单行只填借或贷一边。"""
+
+    journal = models.ForeignKey(
+        Journal, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='凭证',
+    )
+    line_no = models.PositiveSmallIntegerField(default=0, verbose_name='行号')
+    account = models.ForeignKey(
+        Account, on_delete=models.PROTECT,
+        related_name='journal_lines', verbose_name='科目',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    debit = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='借方金额')
+    credit = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='贷方金额')
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='journal_lines', verbose_name='往来单位',
+    )
+    product = models.ForeignKey(
+        'products.Product', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='journal_lines', verbose_name='产品',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='journal_lines', verbose_name='组织',
+    )
+
+    class Meta:
+        verbose_name = '凭证明细'
+        verbose_name_plural = '凭证明细'
+        ordering = ['line_no', 'id']
+
+    def __str__(self):
+        return f'{self.journal.doc_no}-{self.line_no} {self.account.code}'
+
+    def clean(self):
+        errors = {}
+        if (self.debit or 0) < 0:
+            errors['debit'] = '借方金额不能为负数'
+        if (self.credit or 0) < 0:
+            errors['credit'] = '贷方金额不能为负数'
+        if (self.debit or 0) > 0 and (self.credit or 0) > 0:
+            errors['credit'] = '同一行不能同时填写借方和贷方'
+        if errors:
+            raise ValidationError(errors)
+
+
+class Fact(models.Model):
+    """过账事实头（对标 Fact_Acct 的抬头口径）：单据 × 方案 × 过账类型。"""
+
+    class PostingType(models.TextChoices):
+        ACTUAL = 'actual', '实际'
+        BUDGET = 'budget', '预算'
+        COMMITMENT = 'commitment', '承诺'
+        RESERVATION = 'reservation', '预留'
+
+    class Kind(models.TextChoices):
+        ORIGINAL = 'original', '原始分录'
+        REVERSAL = 'reversal', '冲销分录'
+
+    doc_type = models.CharField(max_length=32, verbose_name='源单据类型')
+    doc_id = models.PositiveBigIntegerField(verbose_name='源单据ID')
+    doc_no = models.CharField(max_length=32, blank=True, default='', verbose_name='源单据号')
+    schema = models.ForeignKey(
+        AcctSchema, on_delete=models.PROTECT,
+        related_name='facts', verbose_name='会计方案',
+    )
+    posting_type = models.CharField(
+        max_length=16, choices=PostingType.choices, default=PostingType.ACTUAL,
+        verbose_name='过账类型',
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.ORIGINAL, verbose_name='分录类型')
+    reversal_of = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='reversals', verbose_name='被冲销分录',
+    )
+    date_acct = models.DateField(verbose_name='记账日期')
+    period = models.ForeignKey(
+        Period, on_delete=models.PROTECT,
+        related_name='facts', verbose_name='会计期间',
+    )
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='facts', verbose_name='源币种',
+    )
+    conversion_rate = models.DecimalField(max_digits=18, decimal_places=8, default=1, verbose_name='折算汇率')
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='facts', verbose_name='组织',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='facts_created', verbose_name='过账人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '过账事实'
+        verbose_name_plural = '过账事实'
+        ordering = ['-date_acct', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['doc_type', 'doc_id', 'schema', 'posting_type', 'kind'],
+                name='uniq_fact_source',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['doc_type', 'doc_id'], name='idx_fact_source'),
+            models.Index(fields=['date_acct', 'schema'], name='idx_fact_date_schema'),
+        ]
+
+    def __str__(self):
+        return f'{self.doc_type}:{self.doc_no or self.doc_id}@{self.date_acct}'
+
+
+class FactLine(models.Model):
+    """分录行（对标 Fact_Acct）：源币/本位币双金额 + 组织/往来/产品段值。"""
+
+    fact = models.ForeignKey(
+        Fact, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='过账事实',
+    )
+    line_no = models.PositiveSmallIntegerField(default=0, verbose_name='行号')
+    account = models.ForeignKey(
+        Account, on_delete=models.PROTECT,
+        related_name='fact_lines', verbose_name='科目',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    amount_source_dr = models.DecimalField(
+        max_digits=18, decimal_places=2, default=0, verbose_name='源币借方',
+    )
+    amount_source_cr = models.DecimalField(
+        max_digits=18, decimal_places=2, default=0, verbose_name='源币贷方',
+    )
+    amount_acct_dr = models.DecimalField(
+        max_digits=18, decimal_places=2, default=0, verbose_name='本位币借方',
+    )
+    amount_acct_cr = models.DecimalField(
+        max_digits=18, decimal_places=2, default=0, verbose_name='本位币贷方',
+    )
+    quantity = models.DecimalField(max_digits=18, decimal_places=4, default=0, verbose_name='数量')
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='fact_lines', verbose_name='往来单位',
+    )
+    product = models.ForeignKey(
+        'products.Product', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='fact_lines', verbose_name='产品',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='fact_lines', verbose_name='组织',
+    )
+    source_line_id = models.PositiveBigIntegerField(null=True, blank=True, verbose_name='源单据行ID')
+
+    class Meta:
+        verbose_name = '分录行'
+        verbose_name_plural = '分录行'
+        ordering = ['line_no', 'id']
+        indexes = [
+            models.Index(fields=['account', 'fact'], name='idx_factline_account'),
+        ]
+
+    def __str__(self):
+        return f'{self.account.code} dr={self.amount_acct_dr} cr={self.amount_acct_cr}'
+
+
+def validate_journal(journal):
+    """凭证可过账校验：非空、单边、明细科目、借贷平衡、外币汇率。"""
+    from .services import AccountingError
+
+    lines = list(journal.lines.select_related('account'))
+    if not lines:
+        raise AccountingError('凭证至少需要一行分录')
+    total_debit = 0
+    total_credit = 0
+    for line in lines:
+        if line.debit < 0 or line.credit < 0:
+            raise AccountingError(f'第 {line.line_no or line.pk} 行金额不能为负数')
+        if line.debit > 0 and line.credit > 0:
+            raise AccountingError(f'第 {line.line_no or line.pk} 行不能同时填写借方和贷方')
+        account = line.account
+        if account.is_summary:
+            raise AccountingError(f'科目 {account.code} 是汇总科目，不能直接记账')
+        if not account.is_active:
+            raise AccountingError(f'科目 {account.code} 未启用，不能记账')
+        total_debit += line.debit
+        total_credit += line.credit
+    if total_debit <= 0 or total_credit <= 0:
+        raise AccountingError('凭证必须同时包含借方和贷方金额')
+    if total_debit != total_credit:
+        raise AccountingError(f'借贷不平衡：借方 {total_debit} ≠ 贷方 {total_credit}')
+    if journal.currency_id != journal.schema.currency_id:
+        if journal.conversion_rate is None or journal.conversion_rate <= 0:
+            raise AccountingError('外币凭证必须填写大于 0 的折算汇率')
+    return total_debit

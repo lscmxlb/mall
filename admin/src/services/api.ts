@@ -164,6 +164,18 @@ export const accountingApi = {
     apiClient.post(`/accounting/periods/${id}/action/`, { action }),
   setPeriodControl: (id: number, data: { doc_type: string; status: 'open' | 'closed' }) =>
     apiClient.post(`/accounting/periods/${id}/controls/`, data),
+  journals: (params?: Record<string, any>) => apiClient.get('/accounting/journals/', params),
+  journalDetail: (id: number) => apiClient.get(`/accounting/journals/${id}/`),
+  createJournal: (data: any) => apiClient.post('/accounting/journals/create/', data),
+  updateJournal: (id: number, data: any) => apiClient.put(`/accounting/journals/${id}/`, data),
+  deleteJournal: (id: number) => apiClient.delete(`/accounting/journals/${id}/`),
+  journalAction: (id: number, action: string) =>
+    apiClient.post(`/accounting/journals/${id}/action/`, { action }),
+  repostJournal: (id: number) => apiClient.post(`/accounting/journals/${id}/repost/`),
+  journalBatches: () => apiClient.get('/accounting/journal-batches/'),
+  createJournalBatch: (data: any) => apiClient.post('/accounting/journal-batches/create/', data),
+  ledgerSummary: (params?: Record<string, any>) => apiClient.get('/accounting/ledger/summary/', params),
+  ledgerLines: (params?: Record<string, any>) => apiClient.get('/accounting/ledger/lines/', params),
 };
 
 export const staffApi = {

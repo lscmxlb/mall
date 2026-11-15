@@ -16,4 +16,13 @@ urlpatterns = [
     path('periods/<int:pk>/', views.period_detail, name='accounting_period_detail'),
     path('periods/<int:pk>/action/', views.period_action, name='accounting_period_action'),
     path('periods/<int:pk>/controls/', views.period_control_set, name='accounting_period_control'),
+    path('journals/', views.journal_list, name='accounting_journal_list'),
+    path('journals/create/', views.journal_create, name='accounting_journal_create'),
+    path('journals/<int:pk>/', views.journal_detail, name='accounting_journal_detail'),
+    path('journals/<int:pk>/action/', views.journal_action, name='accounting_journal_action'),
+    path('journals/<int:pk>/repost/', views.journal_repost, name='accounting_journal_repost'),
+    path('journal-batches/', views.journal_batch_list, name='accounting_journal_batch_list'),
+    path('journal-batches/create/', views.journal_batch_create, name='accounting_journal_batch_create'),
+    path('ledger/summary/', views.ledger_summary, name='accounting_ledger_summary'),
+    path('ledger/lines/', views.ledger_detail, name='accounting_ledger_detail'),
 ]

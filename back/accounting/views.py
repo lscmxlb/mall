@@ -13,6 +13,8 @@ from .models import Account, AcctSchema, Period, PeriodControl, SchemaDefaultAcc
 from .serializers import (
     AccountSerializer,
     AcctSchemaSerializer,
+    JournalBatchSerializer,
+    JournalSerializer,
     PeriodSerializer,
     SchemaDefaultAccountSerializer,
 )
@@ -277,3 +279,275 @@ def period_control_set(request, pk):
         period=period, doc_type=doc_type, defaults={'status': control_status},
     )
     return Response({'id': control.id, 'doc_type': control.doc_type, 'status': control.status})
+
+
+# ---------------------------------------------------------------- 手工凭证
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:view')
+def journal_list(request):
+    from .models import Journal
+
+    qs = Journal.objects.select_related(
+        'schema', 'currency', 'batch', 'period', 'created_by',
+    ).prefetch_related('lines')
+    doc_status = request.query_params.get('doc_status')
+    if doc_status:
+        qs = qs.filter(doc_status=doc_status)
+    posted = request.query_params.get('posted')
+    if posted:
+        qs = qs.filter(posted=posted)
+    schema = request.query_params.get('schema')
+    if schema:
+        qs = qs.filter(schema_id=schema)
+    date_from = request.query_params.get('date_from')
+    if date_from:
+        qs = qs.filter(doc_date__gte=date_from)
+    date_to = request.query_params.get('date_to')
+    if date_to:
+        qs = qs.filter(doc_date__lte=date_to)
+    search = (request.query_params.get('search') or '').strip()
+    if search:
+        qs = qs.filter(Q(doc_no__icontains=search) | Q(description__icontains=search))
+    data = JournalSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:create')
+def journal_create(request):
+    from roles.services import user_org_id
+
+    from .models import Journal
+
+    payload = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+    if not payload.get('org'):
+        payload['org'] = user_org_id(request.user)
+    serializer = JournalSerializer(data=payload)
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    journal = serializer.save(created_by=request.user)
+    journal = Journal.objects.select_related(
+        'schema', 'currency', 'batch', 'period', 'created_by',
+    ).prefetch_related('lines').get(pk=journal.pk)
+    return Response(JournalSerializer(journal).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:view')
+def journal_detail(request, pk):
+    from common_doc.doc_status import DocStatus
+
+    from .models import Journal
+
+    journal = Journal.objects.select_related(
+        'schema', 'currency', 'batch', 'period', 'created_by',
+    ).prefetch_related('lines').filter(pk=pk).first()
+    if journal is None:
+        return Response({'error': '凭证不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(JournalSerializer(journal).data)
+    if request.method == 'DELETE':
+        if not _has_key(request.user, 'accounting:journal:delete'):
+            return Response(
+                {'detail': '权限不足：accounting:journal:delete'}, status=status.HTTP_403_FORBIDDEN,
+            )
+        if journal.doc_status != DocStatus.DRAFTED:
+            return _bad_request({'error': '只有草稿凭证可以删除'})
+        journal.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    if not _has_key(request.user, 'accounting:journal:update'):
+        return Response(
+            {'detail': '权限不足：accounting:journal:update'}, status=status.HTTP_403_FORBIDDEN,
+        )
+    serializer = JournalSerializer(journal, data=request.data, partial=request.method == 'PATCH')
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    serializer.save()
+    journal.refresh_from_db()
+    return Response(JournalSerializer(journal).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:post')
+def journal_action(request, pk):
+    from common_doc.doc_status import DocAction
+    from common_doc.engine import apply_action
+    from common_doc.exceptions import DocActionError
+
+    from .models import Journal
+
+    journal = Journal.objects.filter(pk=pk).first()
+    if journal is None:
+        return Response({'error': '凭证不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        action = DocAction(request.data.get('action'))
+    except ValueError:
+        return _bad_request({'error': f'不支持的动作：{request.data.get("action")}'})
+    try:
+        apply_action(journal, action, operator=request.user)
+    except DocActionError as exc:
+        return Response(exc.as_dict(), status=status.HTTP_400_BAD_REQUEST)
+    journal.refresh_from_db()
+    return Response(JournalSerializer(journal).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:post')
+def journal_repost(request, pk):
+    from common_doc.doc_status import DocStatus
+
+    from . import posting
+    from .models import Journal
+
+    journal = Journal.objects.filter(pk=pk).first()
+    if journal is None:
+        return Response({'error': '凭证不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if journal.doc_status not in (DocStatus.COMPLETED, DocStatus.CLOSED):
+        return _bad_request({'error': '只有已完成凭证可以重过账'})
+    try:
+        posting.repost_journal(journal)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    journal.refresh_from_db()
+    return Response(JournalSerializer(journal).data)
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:view')
+def journal_batch_list(request):
+    from .models import JournalBatch
+
+    qs = JournalBatch.objects.all()
+    data = JournalBatchSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:create')
+def journal_batch_create(request):
+    from core.services import NumberRuleError, next_number
+
+    from .models import JournalBatch
+
+    serializer = JournalBatchSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    try:
+        doc_no = next_number('journal_batch')
+    except NumberRuleError as exc:
+        return _json_error(exc)
+    batch = serializer.save(doc_no=doc_no)
+    return Response(JournalBatchSerializer(batch).data, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------- 总账/明细账
+
+
+def _ledger_context(request):
+    from datetime import date
+
+    from .models import Account, AcctSchema, Period
+
+    schema_id = request.query_params.get('schema')
+    if schema_id:
+        schema = AcctSchema.objects.filter(pk=schema_id).first()
+        if schema is None:
+            raise services.AccountingError('会计方案不存在')
+    else:
+        schema = services.default_schema()
+
+    date_from = date_to = None
+    period_id = request.query_params.get('period')
+    if period_id:
+        period = Period.objects.filter(pk=period_id).first()
+        if period is None:
+            raise services.AccountingError('会计期间不存在')
+        date_from, date_to = period.start_date, period.end_date
+    for name in ('date_from', 'date_to'):
+        raw = (request.query_params.get(name) or '').strip()
+        if not raw:
+            continue
+        try:
+            parsed = date.fromisoformat(raw)
+        except ValueError:
+            raise services.AccountingError(f'{name} 日期格式应为 YYYY-MM-DD')
+        if name == 'date_from':
+            date_from = parsed
+        else:
+            date_to = parsed
+
+    def _int_param(name):
+        raw = request.query_params.get(name)
+        if not raw:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            raise services.AccountingError(f'{name} 必须是整数 ID')
+
+    account = None
+    account_id = _int_param('account')
+    if account_id is not None:
+        account = Account.objects.filter(pk=account_id).first()
+        if account is None:
+            raise services.AccountingError('科目不存在')
+    return {
+        'schema': schema,
+        'date_from': date_from,
+        'date_to': date_to,
+        'org': _int_param('org'),
+        'partner': _int_param('partner'),
+        'product': _int_param('product'),
+        'posting_type': request.query_params.get('posting_type') or None,
+        'account': account,
+        'account_code': (request.query_params.get('account_code') or '').strip() or None,
+    }
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:ledger:view')
+def ledger_summary(request):
+    from . import ledger
+
+    try:
+        ctx = _ledger_context(request)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    try:
+        rows = ledger.ledger_summary(
+            ctx.pop('schema'), include_zero=request.query_params.get('include_zero') in ('1', 'true'),
+            **ctx,
+        )
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    return Response({'results': rows, 'count': len(rows)})
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:ledger:view')
+def ledger_detail(request):
+    from . import ledger
+
+    try:
+        ctx = _ledger_context(request)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    try:
+        limit = int(request.query_params.get('limit') or 1000)
+    except ValueError:
+        return _bad_request({'error': 'limit 必须是整数'})
+    limit = max(1, min(limit, 5000))
+    schema = ctx.pop('schema')
+    rows, total = ledger.ledger_lines(schema, limit=limit, **ctx)
+    return Response({'results': rows, 'count': total, 'limit': limit})

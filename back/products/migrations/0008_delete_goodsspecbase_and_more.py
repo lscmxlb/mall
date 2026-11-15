@@ -35,6 +35,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('cart', '0002_alter_cartitem_sku'),
+        ('core', '0002_seed_number_rules'),
         ('finance', '0003_alter_openinginventoryitem_sku'),
         ('orders', '0010_alter_goodsinventorylog_sku'),
         ('products', '0007_remove_goodsspecbase_product_and_more'),

@@ -115,6 +115,8 @@ import PayableManagement from '../views/finance/PayableManagement';
 import AccountManagement from '../views/finance/AccountManagement';
 import AcctSchemaManagement from '../views/finance/AcctSchemaManagement';
 import PeriodManagement from '../views/finance/PeriodManagement';
+import JournalManagement from '../views/finance/JournalManagement';
+import LedgerQuery from '../views/finance/LedgerQuery';
 import PolicyManagement from '../views/workflow/PolicyManagement';
 
 // Phase 3 生产 P3-5 - 新增
@@ -238,6 +240,8 @@ const router = createBrowserRouter([
       { path: 'finance/accounts', element: <AccountManagement /> },
       { path: 'finance/schemas', element: <AcctSchemaManagement /> },
       { path: 'finance/periods', element: <PeriodManagement /> },
+      { path: 'finance/journals', element: <JournalManagement /> },
+      { path: 'finance/ledger', element: <LedgerQuery /> },
       { path: 'workflow/policies', element: <PolicyManagement /> },
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },
