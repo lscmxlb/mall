@@ -13,7 +13,9 @@
     python scripts/migrate_sqlite_to_pg.py verify
 
 dump 强制 DB_ENGINE=sqlite3，load/verify 强制 DB_ENGINE=postgresql，无需手工切换环境变量。
-load 幂等：重复执行会覆盖同主键记录（loaddata 语义），但请先确认目标库没有需要保留的新数据。
+load 会先 flush 目标库再 loaddata：migrate 的数据迁移已经播下 i18n 等种子行，
+不清掉就会和 fixture 里的同 key 记录撞唯一约束。因此 load 是**破坏性**的，
+目标库中任何需要保留的数据都会被清空，只能对新建的空库执行。
 """
 import argparse
 import json
@@ -59,8 +61,11 @@ def dump_exclusions():
     from django.apps import apps
 
     installed = {cfg.label for cfg in apps.get_app_configs()}
-    # contenttypes / auth.Permission 用自然键，避免两库主键错位
-    candidates = [('contenttypes', None), ('auth', 'Permission'), ('sessions', 'Session'), ('admin', 'LogEntry')]
+    # auth.Permission 由 post_migrate 重建，用自然键引用 content type。
+    # contenttypes 必须随 fixture 一起搬：源库里存在模型已删除的历史 content type，
+    # 目标库 post_migrate 不会重建它们，排除掉会让引用它们的 FK 解析失败。
+    # natural_primary=True 下 ContentType 以 (app_label, model) 为键，不会主键错位。
+    candidates = [('auth', 'Permission'), ('sessions', 'Session'), ('admin', 'LogEntry')]
     return [f'{app}.{model}' if model else app for app, model in candidates if app in installed]
 
 
@@ -69,12 +74,17 @@ def snapshot(alias, labels):
     from django.apps import apps
     from django.db.models import Sum
 
+    # 只比对真正搬运的表：auth.Permission 等由 post_migrate 重建，
+    # 源库还留着已删除模型的孤儿权限，行数天然对不上。
+    excluded = set(dump_exclusions())
     counts, aggregates = {}, {}
     for label in labels:
         for model in apps.get_app_config(label).get_models():
             if model._meta.abstract or model._meta.proxy:
                 continue
             key = model._meta.label
+            if key in excluded:
+                continue
             counts[key] = model.objects.using(alias).count()
     for key, field in AGGREGATES:
         if key.split('.')[0] not in set(labels):
@@ -185,6 +195,7 @@ def do_load(outdir):
     entries = manifest['databases']
 
     call_command('migrate', database=settings.CONTROL_DB_ALIAS, interactive=False, verbosity=0)
+    call_command('flush', database=settings.CONTROL_DB_ALIAS, interactive=False, verbosity=0)
     call_command('loaddata', str(outdir / entries['control']['fixture']),
                  database=settings.CONTROL_DB_ALIAS, verbosity=0)
     reset_sequences(settings.CONTROL_DB_ALIAS, app_labels_for('control'))
@@ -204,6 +215,7 @@ def do_load(outdir):
         created = create_tenant_database(tenant.db_name)
         migrate_tenant(tenant)
         with tenant_db(tenant):
+            call_command('flush', database=settings.TENANT_DB_ALIAS, interactive=False, verbosity=0)
             call_command('loaddata', str(outdir / entry['fixture']),
                          database=settings.TENANT_DB_ALIAS, verbosity=0)
             reset_sequences(settings.TENANT_DB_ALIAS, tenant_labels)
@@ -231,7 +243,10 @@ def do_verify(outdir):
 
     def compare(key, entry, alias, labels):
         counts, aggregates = snapshot(alias, labels)
+        excluded = set(dump_exclusions())
         for model, expected in entry['counts'].items():
+            if model in excluded:
+                continue
             actual = counts.get(model, 0)
             if actual != expected:
                 failures.append(f'{key} {model} 行数 {actual} != 源 {expected}')
