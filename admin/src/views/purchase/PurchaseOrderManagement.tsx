@@ -8,7 +8,7 @@ import {
   CheckOutlined, InboxOutlined, StopOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { purchaseApi, partnerApi, warehouseApi, productApi } from '../../services/api';
+import { purchaseApi, partnerApi, warehouseApi, productApi, uomApi } from '../../services/api';
 import Permission from '../../components/auth/Permission';
 
 const { Option } = Select;
@@ -50,7 +50,7 @@ const SkuSelect: React.FC<{
           .map((s: any) => ({
             label: `${s.spec_display || s.code}（¥${s.price}）`,
             value: s.id,
-            sku: s,
+            sku: { ...s, uom: p.uom, uom_symbol: p.uom_symbol },
           })),
       })).filter((g: any) => g.options.length);
       setGroups(list.length ? list : seedOptions);
@@ -90,6 +90,7 @@ const PurchaseOrderManagement: React.FC = () => {
   const [filters, setFilters] = useState<{ status?: string; partner_id?: number; q?: string }>({});
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [uoms, setUoms] = useState<any[]>([]);
 
   const [modalVisible, setModalVisible] = useState(false);
   const [editing, setEditing] = useState<any>(null);
@@ -128,12 +129,14 @@ const PurchaseOrderManagement: React.FC = () => {
 
   const fetchOptions = async () => {
     try {
-      const [pRes, wRes] = await Promise.all([
+      const [pRes, wRes, uRes]: any = await Promise.all([
         partnerApi.list({ type: 'supplier', is_active: 'true', page_size: 200 }),
         warehouseApi.list(),
+        uomApi.list({ is_active: 'true' }),
       ]);
       setSuppliers(pRes.data?.results || []);
       setWarehouses(wRes.data?.results || wRes.data || []);
+      setUoms(uRes.data?.results || []);
     } catch { /* 下拉数据失败不阻塞列表 */ }
   };
 
@@ -156,7 +159,7 @@ const PurchaseOrderManagement: React.FC = () => {
     const current: SkuOption[] = currentItems.map((it: any) => ({
       label: `${it.product_title} / ${it.sku_code}`,
       value: it.sku,
-      sku: { id: it.sku, price: it.unit_price },
+      sku: { id: it.sku, price: it.unit_price, uom: it.uom, uom_symbol: it.uom_symbol },
     }));
     if (current.length) seed.unshift({ label: '本单商品', options: current });
     setSkuSeed(seed);
@@ -183,6 +186,7 @@ const PurchaseOrderManagement: React.FC = () => {
       note: order.note,
       items: (order.items || []).map((it: any) => ({
         sku_id: it.sku, quantity: it.quantity, unit_price: Number(it.unit_price),
+        uom_id: it.uom, qty_entered: Number(it.qty_entered || it.quantity),
       })),
     });
     await loadSkuSeed(order.items || []);
@@ -197,9 +201,11 @@ const PurchaseOrderManagement: React.FC = () => {
       order_date: values.order_date ? values.order_date.format('YYYY-MM-DD') : undefined,
       expected_date: values.expected_date ? values.expected_date.format('YYYY-MM-DD') : null,
       note: values.note || '',
-      items: (values.items || []).map((it: any) => ({
-        sku_id: it.sku_id, quantity: it.quantity, unit_price: it.unit_price,
-      })),
+      items: (values.items || []).map((it: any) => (
+        it.uom_id
+          ? { sku_id: it.sku_id, unit_price: it.unit_price, uom_id: it.uom_id, qty_entered: it.qty_entered ?? it.quantity }
+          : { sku_id: it.sku_id, quantity: it.quantity, unit_price: it.unit_price }
+      )),
     };
     try {
       if (editing) {
@@ -437,11 +443,21 @@ const PurchaseOrderManagement: React.FC = () => {
                   <Space key={key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
                     <Form.Item {...rest} name={[name, 'sku_id']} rules={[{ required: true, message: '请选择 SKU' }]} style={{ width: 320 }}>
                       <SkuSelect seedOptions={skuSeed} onChange={(_, opt) => {
-                        if (opt?.sku) form.setFieldValue(['items', name, 'unit_price'], Number(opt.sku.price));
+                        if (opt?.sku) {
+                          form.setFieldValue(['items', name, 'unit_price'], Number(opt.sku.price));
+                          form.setFieldValue(['items', name, 'uom_id'], opt.sku.uom);
+                        }
                       }} />
                     </Form.Item>
+                    <Form.Item {...rest} name={[name, 'uom_id']} style={{ width: 130 }}>
+                      <Select
+                        allowClear
+                        placeholder="单位"
+                        options={uoms.map((u: any) => ({ label: `${u.symbol}`, value: u.id }))}
+                      />
+                    </Form.Item>
                     <Form.Item {...rest} name={[name, 'quantity']} rules={[{ required: true, message: '数量' }]}>
-                      <InputNumber min={1} placeholder="数量" style={{ width: 100 }} />
+                      <InputNumber min={0.0001} placeholder="数量" style={{ width: 110 }} />
                     </Form.Item>
                     <Form.Item {...rest} name={[name, 'unit_price']} rules={[{ required: true, message: '单价' }]}>
                       <InputNumber min={0} precision={2} placeholder="单价" style={{ width: 120 }} />
@@ -497,7 +513,12 @@ const PurchaseOrderManagement: React.FC = () => {
               columns={[
                 { title: '商品', dataIndex: 'product_title', key: 'product_title' },
                 { title: 'SKU', dataIndex: 'sku_code', key: 'sku_code' },
-                { title: '数量', dataIndex: 'quantity', key: 'quantity' },
+                {
+                  title: '数量',
+                  key: 'qty_entered',
+                  render: (_: any, it: any) => `${Number(it.qty_entered || it.quantity)} ${it.uom_symbol || ''}`,
+                },
+                { title: '基本数量', dataIndex: 'quantity', key: 'quantity' },
                 { title: '单价', dataIndex: 'unit_price', key: 'unit_price', render: (v: string) => `¥${v}` },
                 { title: '金额', dataIndex: 'amount', key: 'amount', render: (v: string) => `¥${v}` },
                 { title: '已收', dataIndex: 'received_quantity', key: 'received_quantity' },

@@ -41,6 +41,7 @@ def index(request):
             "appnav": "/api/appnav/",
             "storage": "/api/storage/",
             "finance": "/api/finance/",
+            "common": "/api/common/",
             "service-plugins": "/api/service-plugins/",
         }
     })
@@ -100,6 +101,7 @@ urlpatterns = [
     path('api/', include('orders.urls_p5')),
     # Phase 0 URLs
     path('api/finance/', include('finance.urls')),
+    path('api/common/', include('common_doc.urls')),
     # Phase 2 URLs
     path('api/partners/', include('partners.urls')),
     path('api/purchase/', include('purchase.urls')),

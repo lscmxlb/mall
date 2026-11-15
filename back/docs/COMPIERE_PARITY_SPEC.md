@@ -289,10 +289,29 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 - `UOM`（对标 C_UOM：名称/符号/精度/是否基础单位）、`UOMConversion`（C_UOM_Conversion：源/目标/乘率/除率）。
 - 物料 `Product` 加 `uom_id`；单据行支持 `uom_id + qty_entered + qty_converted`（基本单位）。
 
+> 实现口径（已落地）：
+> - 模型（`common_doc/models.py`）：`UOM`（`symbol` 唯一、`precision` 默认 2、`is_base`、`is_active`）、`UOMConversion`（`from_uom`/`to_uom` + `multiply`/`divide`，`(from,to)` 唯一，`clean()` 禁自换算且率必须 > 0）。
+> - 换算语义（`common_doc/uom.py`，对齐 Compiere）：`to = from * multiply / divide`；无正向行时用反向行按 `divide/multiply` 兜底；都缺抛 `UomError`。`quantize_quantity()` 按目标单位精度 `ROUND_HALF_UP`。
+> - 基本单位口径：`product.uom` → `default_uom()`（优先 `pcs`，否则首个 `is_base`）；`integral_base_quantity()` 要求折算后的基本单位数量为**整数**（存量库存/过账数量均为整数），小数直接报错。
+> - 单据行接线：`Product.uom`（PROTECT，可空）+ 采购行/商城订单行/生产领料行各加 `uom`/`qty_entered`/`qty_converted`；`quantity` 继续表示**基本单位数量**（库存/过账口径），四租户迁移回填存量行 `uom=SKU 物料单位`、`qty_entered=qty_converted=quantity`，历史空 `Product.uom` 回填 `pcs`。
+> - 采购链：`PurchaseOrderItemWriteSerializer` 接受 `uom_id + qty_entered`（或旧 `quantity`）；服务层 `_validate_items` 统一折算，命中 UOM 时校验 `qty_entered > 0` 与整数基本数量，持久化 `uom`/`qty_entered`/`qty_converted`。商城下单与生产领料当前按物料基本单位快照写入。
+> - 管理面：`/api/common/uoms*`、`/api/common/uom-conversions*`（`settings:uom:{view,create,update,delete}`），admin「系统设置 → 计量单位」页；产品表单新增「计量单位」下拉；采购单行可选单位与录入数量（SKU 切换默认带出物料单位）。
+> - 种子（`common_doc.0002`，控制库跳过、可逆）：件/箱/千克/克（`kg`、`pcs` 为基础单位），`箱→件 12`、`千克→克 1000`。
+> - 测试：`common_doc/tests/test_uom.py` 13 项 + `purchase/tests.py` 3 项（箱→件折算、旧整数口径兼容、小数基本数量拒绝）。
+
 ### 4.6 汇率（common_doc）
 
 - `Currency`（C_Currency：ISO 码/精度/符号）、`ConversionRate`（C_ConversionRate：源/目标/日期/乘率/除率/类型）。
 - 外币单据折算本位币（过账引擎用，§5.4）。
+
+> 实现口径（已落地）：
+> - 模型（`common_doc/models.py`）：`Currency`（`code` 三位 ISO 唯一、`precision`、`is_base`）、`ConversionRate`（源/目标 + `rate_date` + `rate_type`（即期/公司/平均）+ `multiply`/`divide`，四字段唯一）；`clean()` 禁同币种且率必须 > 0。
+> - 取数语义（`common_doc/fx.py`）：取 `rate_date <= 业务日期` 的**最近一条**（默认业务日期 = 当天），无正向行时反向兜底；都缺抛 `FxError`。
+> - 本位币解析顺序：`finance.AccountingProfile.currency` → `Currency.is_base` → `'CNY'`；`to_base_amount()` 供过账引擎（§5.4）调用，`quantize_amount()` 按目标币种精度 `ROUND_HALF_UP`。
+> - **范围取舍**：本期只落地主数据 + 折算服务/查询 API，**不给业务单据加币种快照字段**——当前无 accounting app/过账引擎，单据级币种、汇率快照与汇兑差额属 §5.4 过账口径，留待 M1 一并设计（避免先加字段后改语义）。
+> - 管理面：`/api/common/currencies*`、`/api/common/conversion-rates*`、`/api/common/fx/convert/`（`settings:currency:{view,create,update,delete}`），admin「系统设置 → 币种汇率」页（本位币不可删、已有汇率引用的币种不可删）。
+> - 种子（`common_doc.0002`，控制库跳过、可逆）：CNY（本位币）/USD/EUR，2026-01-01 即期 USD→CNY 7.1、EUR→CNY 7.8。
+> - 测试：`common_doc/tests/test_fx.py` 11 项（本位币解析、最近生效日、反向兜底、精度、汇率类型隔离、缺汇率报错）。
 
 ---
 

@@ -5,9 +5,12 @@ D19 审批策略：confirm 入口查 ApprovalPolicy，命中则发起审批（�
 兜底确认；未命中 = 免审直通（出厂默认）。审批结果回调注册见 register_approval_handler（apps.ready 调用）。
 库存变更统一经 warehouse.services.record_movement 落流水，本层不直改 WarehouseGoods。
 """
+from decimal import Decimal
+
 from django.db import transaction
 from django.utils import timezone
 
+from common_doc.uom import integral_base_quantity, product_base_uom
 from core.services import next_number
 from roles.data_scope import scope_kwargs
 from warehouse.models import Warehouse
@@ -44,22 +47,41 @@ def _validate_partner(partner):
 
 
 def _validate_items(items):
+    """校验并归一化明细：录入单位折算到物料基本单位，返回服务层标准入参。"""
     if not items:
         raise ValueError('采购单至少需要一条明细')
     seen = set()
+    normalized = []
     for item in items:
         sku = item.get('sku')
-        quantity = item.get('quantity')
         unit_price = item.get('unit_price')
         if sku is None:
             raise ValueError('明细必须指定 SKU')
-        if not isinstance(quantity, int) or quantity <= 0:
-            raise ValueError('采购数量必须为正整数')
         if unit_price is None or unit_price < 0:
             raise ValueError('采购单价不能为负')
         if sku.id in seen:
             raise ValueError(f'同一 SKU 不能重复出现：{sku.code}')
         seen.add(sku.id)
+
+        uom = item.get('uom')
+        qty_entered = item.get('qty_entered')
+        if uom is not None and qty_entered is not None:
+            qty_entered = Decimal(qty_entered)
+            if qty_entered <= 0:
+                raise ValueError('采购数量必须大于 0')
+            quantity = integral_base_quantity(qty_entered, uom, sku.product)
+        else:
+            quantity = item.get('quantity')
+            if not isinstance(quantity, int) or quantity <= 0:
+                raise ValueError('采购数量必须为正整数')
+            uom = product_base_uom(sku.product)
+            qty_entered = Decimal(quantity)
+
+        normalized.append({
+            'sku': sku, 'quantity': quantity, 'unit_price': unit_price,
+            'uom': uom, 'qty_entered': qty_entered,
+        })
+    return normalized
 
 
 @transaction.atomic
@@ -67,7 +89,7 @@ def create_order(*, partner, items, operator=None, warehouse=None,
                  order_date=None, expected_date=None, note=''):
     """创建采购单（草稿）：D20 取号 → 落单明细 → 计算金额。"""
     _validate_partner(partner)
-    _validate_items(items)
+    items = _validate_items(items)
 
     warehouse = warehouse or _default_warehouse()
     if warehouse is None:
@@ -88,6 +110,8 @@ def create_order(*, partner, items, operator=None, warehouse=None,
         PurchaseOrderItem.objects.create(
             order=order, sku=item['sku'],
             quantity=item['quantity'], unit_price=item['unit_price'],
+            uom=item['uom'], qty_entered=item['qty_entered'],
+            qty_converted=item['quantity'],
         )
         total += item['unit_price'] * item['quantity']
     order.total_amount = total
@@ -115,12 +139,14 @@ def update_order(order, *, operator=None, partner=None, items=None, warehouse=No
     if note is not None:
         order.note = note
     if items is not None:
-        _validate_items(items)
+        items = _validate_items(items)
         order.items.all().delete()
         for item in items:
             PurchaseOrderItem.objects.create(
                 order=order, sku=item['sku'],
                 quantity=item['quantity'], unit_price=item['unit_price'],
+                uom=item['uom'], qty_entered=item['qty_entered'],
+                qty_converted=item['quantity'],
             )
         order.total_amount = sum(i['unit_price'] * i['quantity'] for i in items)
     order.save()

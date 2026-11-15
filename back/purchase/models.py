@@ -91,7 +91,19 @@ class PurchaseOrderItem(models.Model):
         'products.Sku', on_delete=models.PROTECT,
         related_name='purchase_order_items', verbose_name='SKU',
     )
-    quantity = models.PositiveIntegerField(verbose_name='采购数量')
+    quantity = models.PositiveIntegerField(verbose_name='采购数量', help_text='基本单位数量（库存/过账口径）')
+    uom = models.ForeignKey(
+        'common_doc.UOM', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='purchase_order_items', verbose_name='录入单位',
+    )
+    qty_entered = models.DecimalField(
+        max_digits=12, decimal_places=4, default=0, verbose_name='录入数量',
+        help_text='按录入单位填写的数量；quantity 为其折算后的基本单位数量',
+    )
+    qty_converted = models.DecimalField(
+        max_digits=12, decimal_places=4, default=0, verbose_name='折算后数量',
+        help_text='折算到物料基本单位后的数量（应等于 quantity）',
+    )
     unit_price = models.DecimalField(max_digits=12, decimal_places=2, verbose_name='采购单价')
     received_quantity = models.PositiveIntegerField(default=0, verbose_name='累计收货数量')
     created_at = models.DateTimeField(auto_now_add=True)

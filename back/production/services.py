@@ -369,6 +369,8 @@ def _do_confirm(order, operator=None):
         )
         line = ProductionOrderLine.objects.create(
             order=order, sku=item.sku, required_quantity=required,
+            uom=item.sku.product.uom,
+            qty_entered=required, qty_converted=required,
         )
         lines.append(f'{line.sku.code} x{required}')
 

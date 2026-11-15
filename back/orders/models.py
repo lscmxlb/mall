@@ -244,7 +244,13 @@ class OrderItem(models.Model):
     sku = models.ForeignKey(
         'products.Sku', on_delete=models.PROTECT, related_name='order_items', verbose_name='SKU'
     )
-    quantity = models.PositiveIntegerField(default=1, verbose_name='数量')
+    quantity = models.PositiveIntegerField(default=1, verbose_name='数量', help_text='基本单位数量（库存/过账口径）')
+    uom = models.ForeignKey(
+        'common_doc.UOM', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='order_items', verbose_name='计量单位',
+    )
+    qty_entered = models.DecimalField(max_digits=12, decimal_places=4, default=0, verbose_name='录入数量')
+    qty_converted = models.DecimalField(max_digits=12, decimal_places=4, default=0, verbose_name='折算后数量')
     unit_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='单价')
     total_price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='总价')
     sku_code = models.CharField(max_length=100, verbose_name='SKU编码（快照）')

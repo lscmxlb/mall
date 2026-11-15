@@ -124,6 +124,28 @@ export const deptApi = {
   delete: (id: number) => apiClient.delete(`/roles/depts/${id}/delete/`),
 };
 
+// 计量单位 / 币种汇率（spec §4.5/§4.6）
+export const uomApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/common/uoms/', params),
+  create: (data: any) => apiClient.post('/common/uoms/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/common/uoms/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/common/uoms/${id}/delete/`),
+  conversions: (params?: Record<string, any>) => apiClient.get('/common/uom-conversions/', params),
+  createConversion: (data: any) => apiClient.post('/common/uom-conversions/create/', data),
+  deleteConversion: (id: number) => apiClient.delete(`/common/uom-conversions/${id}/delete/`),
+};
+
+export const currencyApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/common/currencies/', params),
+  create: (data: any) => apiClient.post('/common/currencies/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/common/currencies/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/common/currencies/${id}/delete/`),
+  rates: (params?: Record<string, any>) => apiClient.get('/common/conversion-rates/', params),
+  createRate: (data: any) => apiClient.post('/common/conversion-rates/create/', data),
+  deleteRate: (id: number) => apiClient.delete(`/common/conversion-rates/${id}/delete/`),
+  convert: (params: Record<string, any>) => apiClient.get('/common/fx/convert/', params),
+};
+
 export const staffApi = {
   list: (params?: Record<string, any>) => apiClient.get('/roles/staff/', params),
   updateScope: (userId: number, data: { org_id?: number | null; department_id?: number | null }) =>

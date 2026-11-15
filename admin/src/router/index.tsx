@@ -25,6 +25,8 @@ import SystemConfig from '../views/system/SystemConfig';
 import OrgManagement from '../views/system/OrgManagement';
 import DeptManagement from '../views/system/DeptManagement';
 import StaffScope from '../views/system/StaffScope';
+import UomManagement from '../views/system/UomManagement';
+import CurrencyManagement from '../views/system/CurrencyManagement';
 import Layout from '../components/layout/Layout';
 
 // 新增导入
@@ -138,6 +140,8 @@ const router = createBrowserRouter([
       { path: 'settings/org', element: <OrgManagement /> },
       { path: 'settings/dept', element: <DeptManagement /> },
       { path: 'settings/staff', element: <StaffScope /> },
+      { path: 'settings/uom', element: <UomManagement /> },
+      { path: 'settings/currency', element: <CurrencyManagement /> },
       { path: 'audit-logs', element: <AuditLogs /> },
       { path: 'audit-logs/detail/:id', element: <AuditLogDetail /> },
       // 新增路由

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Form, Input, Button, Select, Space, message, Checkbox, InputNumber, Alert, Divider, Image } from 'antd';
 import { DollarOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
-import { productApi, categoryApi, tagApi } from '../../services/api';
+import { productApi, categoryApi, tagApi, uomApi } from '../../services/api';
 import SkuManagement from './SkuManagement';
 
 const { Option } = Select;
@@ -14,6 +14,7 @@ interface ProductFormData {
   content: string;
   status: 'draft' | 'published' | 'archived';
   material_type: 'raw' | 'semi' | 'finished';
+  uom?: number;
   has_specs: boolean;
   is_featured: boolean;
   categories: number[];
@@ -33,6 +34,7 @@ const ProductForm: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<any[]>([]);
   const [tags, setTags] = useState<any[]>([]);
+  const [uoms, setUoms] = useState<any[]>([]);
   const [featuredImageUrl, setFeaturedImageUrl] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const hasSpecs = Form.useWatch('has_specs', form);
@@ -40,9 +42,12 @@ const ProductForm: React.FC = () => {
   // 分类与标签选项
   const fetchCategoriesAndTags = async () => {
     try {
-      const [catRes, tagRes] = await Promise.all([categoryApi.listFlat(), tagApi.list()]);
+      const [catRes, tagRes, uomRes]: any = await Promise.all([
+        categoryApi.listFlat(), tagApi.list(), uomApi.list({ is_active: 'true' }),
+      ]);
       setCategories(catRes.data?.results || []);
       setTags(tagRes.data?.results || []);
+      setUoms(uomRes.data?.results || []);
     } catch (error) {
       console.error('获取分类和标签失败:', error);
       message.error('获取分类和标签失败');
@@ -61,6 +66,7 @@ const ProductForm: React.FC = () => {
         content: product.content,
         status: product.status,
         material_type: product.material_type,
+        uom: product.uom,
         has_specs: product.has_specs,
         is_featured: product.is_featured,
         categories: (product.categories || []).map((cat: any) => cat.id),
@@ -88,6 +94,7 @@ const ProductForm: React.FC = () => {
         content: values.content || '',
         status: values.status,
         material_type: values.material_type,
+        uom: values.uom ?? null,
         has_specs: !!values.has_specs,
         is_featured: !!values.is_featured,
         categories: values.categories || [],
@@ -187,8 +194,8 @@ const ProductForm: React.FC = () => {
           </Form.Item>
         </div>
 
-        {/* 物料类型与规格 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
+        {/* 物料类型、单位与规格 */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24, marginBottom: 24 }}>
           <Form.Item
             name="material_type"
             label="物料类型"
@@ -198,6 +205,14 @@ const ProductForm: React.FC = () => {
               <Option value="raw">原材料</Option>
               <Option value="semi">半成品</Option>
               <Option value="finished">成品</Option>
+            </Select>
+          </Form.Item>
+
+          <Form.Item name="uom" label="计量单位" tooltip="库存/过账基本单位；采购等单据可录入其他单位并按换算折算">
+            <Select allowClear placeholder="默认 件">
+              {uoms.map((uom) => (
+                <Option key={uom.id} value={uom.id}>{uom.name}（{uom.symbol}）</Option>
+              ))}
             </Select>
           </Form.Item>
 

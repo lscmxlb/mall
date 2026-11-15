@@ -42,6 +42,8 @@ class ProductSerializer(serializers.ModelSerializer):
     featured_image = MediaFileSerializer(read_only=True)
     material_type_display = serializers.CharField(source='get_material_type_display', read_only=True)
     tax_rate_name = serializers.CharField(source='tax_rate.name', read_only=True, default='')
+    uom_name = serializers.CharField(source='uom.name', read_only=True, default='')
+    uom_symbol = serializers.CharField(source='uom.symbol', read_only=True, default='')
     is_featured = serializers.SerializerMethodField()
     listing_status = serializers.SerializerMethodField()
     merchant_id = serializers.SerializerMethodField()
@@ -60,6 +62,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'featured_image', 'material_type', 'material_type_display', 'has_specs',
             'weight', 'dimensions', 'is_featured', 'listing_status',
             'merchant_id', 'merchant_name', 'tax_rate', 'tax_rate_name',
+            'uom', 'uom_name', 'uom_symbol',
             'min_order_quantity', 'max_purchase_quantity',
             'skus', 'price_min', 'price_max', 'stock',
         ]
@@ -146,7 +149,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             'title', 'summary', 'content', 'status',
             'published_at', 'categories', 'tags', 'featured_image',
             'material_type', 'has_specs', 'weight', 'dimensions', 'is_featured',
-            'min_order_quantity', 'max_purchase_quantity', 'skus', 'price', 'tax_rate',
+            'min_order_quantity', 'max_purchase_quantity', 'skus', 'price', 'tax_rate', 'uom',
         ]
 
     def validate(self, attrs):

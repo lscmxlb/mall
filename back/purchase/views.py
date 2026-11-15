@@ -4,6 +4,7 @@ from rest_framework.authentication import TokenAuthentication, SessionAuthentica
 from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
+from common_doc.models import UOM
 from partners.models import BusinessPartner
 from products.models import Sku
 from roles.permissions import require_permission
@@ -26,15 +27,29 @@ def _get_order(pk, user):
 
 
 def _resolve_items(validated_items):
-    """把 [{'sku_id','quantity','unit_price'}] 解析为服务层入参 [{sku, quantity, unit_price}]。"""
+    """把 [{'sku_id','quantity','unit_price','uom_id','qty_entered'}] 解析为服务层入参。"""
     sku_ids = [entry['sku_id'] for entry in validated_items]
-    skus = {sku.id: sku for sku in Sku.objects.filter(id__in=sku_ids)}
+    uom_ids = [entry['uom_id'] for entry in validated_items if entry.get('uom_id')]
+    skus = {sku.id: sku for sku in Sku.objects.filter(id__in=sku_ids).select_related('product')}
+    uoms = {uom.id: uom for uom in UOM.objects.filter(id__in=uom_ids)}
     items = []
     for entry in validated_items:
         sku = skus.get(entry['sku_id'])
         if sku is None:
             return None, Response({'error': f'SKU 不存在：{entry["sku_id"]}'}, status=status.HTTP_400_BAD_REQUEST)
-        items.append({'sku': sku, 'quantity': entry['quantity'], 'unit_price': entry['unit_price']})
+        uom = None
+        if entry.get('uom_id'):
+            uom = uoms.get(entry['uom_id'])
+            if uom is None:
+                return None, Response(
+                    {'error': f'计量单位不存在：{entry["uom_id"]}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        items.append({
+            'sku': sku, 'quantity': entry.get('quantity'),
+            'unit_price': entry['unit_price'],
+            'uom': uom, 'qty_entered': entry.get('qty_entered'),
+        })
     return items, None
 
 

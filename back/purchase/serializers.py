@@ -6,6 +6,8 @@ from .models import PurchaseOrder, PurchaseOrderItem, PurchaseOrderLog
 class PurchaseOrderItemSerializer(serializers.ModelSerializer):
     sku_code = serializers.CharField(source='sku.code', read_only=True)
     product_title = serializers.CharField(source='sku.product.title', read_only=True)
+    uom_name = serializers.CharField(source='uom.name', read_only=True, default='')
+    uom_symbol = serializers.CharField(source='uom.symbol', read_only=True, default='')
     amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     unreceived_quantity = serializers.IntegerField(read_only=True)
 
@@ -13,7 +15,8 @@ class PurchaseOrderItemSerializer(serializers.ModelSerializer):
         model = PurchaseOrderItem
         fields = [
             'id', 'sku', 'sku_code', 'product_title',
-            'quantity', 'unit_price', 'amount',
+            'quantity', 'uom', 'uom_name', 'uom_symbol', 'qty_entered', 'qty_converted',
+            'unit_price', 'amount',
             'received_quantity', 'unreceived_quantity',
         ]
 
@@ -60,9 +63,24 @@ class PurchaseOrderListSerializer(PurchaseOrderSerializer):
 
 
 class PurchaseOrderItemWriteSerializer(serializers.Serializer):
+    """明细入参：quantity 为基本单位数量；指定 uom_id 时以 qty_entered 折算基本单位。"""
+
     sku_id = serializers.IntegerField()
-    quantity = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1, required=False)
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0)
+    uom_id = serializers.IntegerField(required=False)
+    qty_entered = serializers.DecimalField(
+        max_digits=12, decimal_places=4, min_value=0, required=False,
+    )
+
+    def validate(self, attrs):
+        if attrs.get('uom_id') and attrs.get('qty_entered') is None:
+            raise serializers.ValidationError('指定计量单位时请提供 qty_entered')
+        if not attrs.get('uom_id') and attrs.get('quantity') is None:
+            raise serializers.ValidationError('请提供 quantity（基本单位）或 uom_id + qty_entered')
+        if attrs.get('qty_entered') is not None and attrs['qty_entered'] <= 0:
+            raise serializers.ValidationError('qty_entered 必须大于 0')
+        return attrs
 
 
 class PurchaseOrderWriteSerializer(serializers.Serializer):

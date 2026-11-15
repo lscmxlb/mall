@@ -136,6 +136,9 @@ def _create_items_and_lock(order, item_snapshots, warehouse, user):
             product_name=product.title,
             product_image=product_image_url(product),
             quantity=snap['quantity'],
+            uom=product.uom,
+            qty_entered=snap['quantity'],
+            qty_converted=snap['quantity'],
             unit_price=snap['unit_price'],
             total_price=snap['total_price'],
         )
