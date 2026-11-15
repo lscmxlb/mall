@@ -117,7 +117,9 @@ scheduling(Celery) ──> accounting/warehouse/workflow/request/performance
 
 ## 3. 统一单据框架（common_doc，核心机制）
 
-借鉴 Compiere `ad/.../process/DocAction.java`、`StateEngine.java`、`doc/DocStatus.txt`。
+借鉴 Compiere `ad/src/org/compiere/process/DocAction.java`、`DocumentEngine.java`、`doc/DocStatus.txt`。
+（勘误：v1.0 写的 `StateEngine.java` 是**流程**状态机「Process State Engine, based on OMG Workflow State」，
+单据状态机在 `DocumentEngine.java`，824 行。）
 
 ### 3.1 DocStatus 状态机
 
@@ -133,34 +135,67 @@ Drafted(DR) → InProgress(IP) → Completed(CO) → Closed(CL)
 |---|---|---|---|
 | Drafted | DR | 草稿 | prepare, complete, void |
 | InProgress | IP | 处理中(已提交待审批/待履约) | approve, reject, complete, void |
-| Completed | CO | 已完成(履约+过账) | close, reverse, reactivate |
-| Closed | CL | 已关闭 | reopen(受限) |
+| Completed | CO | 已完成(履约+过账) | close, reverse, reactivate, void |
+| Closed | CL | 已关闭 | reactivate |
 | Voided | VO | 已作废 | — |
 | Reversed | RE | 已冲销 | — |
 | NotApproved | NA | 审批未通过 | reactivate, void |
 
+> 口径（2026-11-15 拍板）：**七态简化**，不引入 Compiere 的 AP/IN/WP/WC/?? 等历史状态。
+> `reactivate` 在 CO/CL 上要求先撤销过账（`posted=Y` 时拒绝，错误码 `doc_posted_locked`）；
+> CO 且已过账时 `void` 由引擎转为 `reverse` 生成红冲（对标 `MInvoice.voidIt → reverseCorrectIt`）。
+
 ### 3.2 DocAction 动作
 
-`prepare / complete / approve / reject / void / reverse / close / reactivate / reActivate`。
+`prepare / complete / approve / reject / void / reverse / close / reactivate`（**8 个**）。
+
+> 勘误：v1.0 把 `reactivate / reActivate` 并列写成 9 个，实为同一动作的重复大小写。
 
 - 端点约定：`POST /api/{domain}/{doc}/{id}/{action}/`（如 `/api/procurement/purchase-order/12/complete/`）。
 - 动作模板（借鉴 `DocActionTemplate`）：`before{Action}` 校验 → 状态迁移 → `after{Action}` 钩子（过账/库存/审批/审计）。
-- `complete` 钩子链：库存单据 → `record_movement`；财务相关 → `accounting.post(doc)`；审批命中策略 → 转 `InProgress` 等审批回调。
+  钩子只有 before/after 两个时机，`before` 抛 `DocActionError` 即中止迁移、状态不变。
+- `complete` 钩子链：库存单据 → `record_movement`；财务相关 → 过账适配器注册表（§2.2）；审批命中策略 → 转 `InProgress` 等审批回调。
+- 审批回调再次 `complete` 时须带 `approval_granted=True`，否则会对同一单据反复发起审批。
 
 ### 3.3 与现有状态机兼容映射
 
 | 现有 | 现状态 | 映射 DocStatus | 迁移策略 |
 |---|---|---|---|
-| `orders.Order` | pending/confirmed/shipped/delivered/cancelled/refunded | DR/IP/CO/CO/VO/RE | 加 `doc_status` 影子字段，双写过渡，旧字段保留供商城前端 |
+| `orders.Order` | pending/confirmed/shipped/delivered/cancelled/refunded | DR/IP/CO/CO/VO/RE | 加 `doc_status` 影子字段，旧字段保留供商城前端 |
 | `purchase.PurchaseOrder` | draft/confirmed/partial_received/received/cancelled | DR/IP/IP/CO/VO | 同上 |
-| `production.ProductionOrder` | draft/confirmed/in_progress/completed | DR/IP/IP/CO | 同上 |
+| `production.ProductionOrder` | draft/confirmed/in_progress/completed/cancelled | DR/IP/IP/CO/VO | 同上 |
 | `settlement.Settlement` | pending/confirmed/paid | DR/IP/CO | 同上 |
 
-> 原则：**新增 `doc_status` 字段统一驱动过账/审批/打印**，旧 `status` 字段保留并由信号同步，避免破坏现有前端与 E2E。
+> 原则：**旧 `status` 仍是唯一事实源**，`doc_status` 是派生影子字段，统一供过账/审批/打印/报表使用。
+>
+> 勘误（实现口径）：v1.0 写的「由信号同步」在本仓库行不通——四个旧单据的状态写入全部走
+> `save(update_fields=[...])` 白名单，`post_save` 里改 instance 不落库，补一次 `save()` 又会二次触发
+> 全局审计（`audit/signals.py` 无 sender 过滤）。改为 `common_doc.models.ShadowDocStatusMixin`
+> 在 `save()` 内派生并把 `doc_status` 补进 `update_fields`：单条 UPDATE、原子、不重复审计。
+> 存量行由各 app 的 `00xx_backfill_*_doc_status` 数据迁移按映射回填。
+> 影子单据**不走** `apply_action`（引擎会拒绝，错误码 `doc_legacy_shadow`），仍走各自服务层改 `status`。
 
 ### 3.4 过账状态 Posted（独立于 DocStatus）
 
-`Posted ∈ {N 未过账, b 过账中, p 已过账, e 过账错误, i 忽略, Y 已选待过账}`（借鉴 Compiere）。`complete` 不阻塞于过账：过账异步（Celery）或同步可选，失败写 `PostingError` _note_ 并置 `e`，支持重过账（先删旧分录）。
+Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:41-57`，AD_Reference_ID=234，**大小写敏感**）：
+
+| 码 | 常量 | 含义 |
+|---|---|---|
+| N | STATUS_NotPosted | 未过账 |
+| b | STATUS_NotBalanced | 借贷不平衡 |
+| c | STATUS_NotConvertible | 无法折算 |
+| p | STATUS_PeriodClosed | 期间已关闭 |
+| i | STATUS_InvalidAccount | 科目无效 |
+| y | STATUS_PostPrepared | 已选待过账 |
+| Y | STATUS_Posted | 已过账 |
+| E | STATUS_Error | 过账错误 |
+| e | STATUS_DocumentError | 单据错误 |
+
+> 勘误：v1.0 写的 `{N 未过账, b 过账中, p 已过账, e 过账错误, i 忽略, Y 已选待过账}` 六码且释义错位
+> （`p` 是期间关闭不是已过账，`Y` 才是已过账，`y` 是已选待过账）。
+
+`complete` 不阻塞于过账：过账异步（Celery）或同步可选，失败置 `posted=e` 并写 `posting_note`，支持重过账（先删旧分录）。
+过账适配器用 savepoint 包住：PG 下适配器抛错会污染外层事务，不回滚到保存点就写不进 `posted=e`。
 
 ### 3.5 横切约定
 
@@ -177,16 +212,27 @@ Drafted(DR) → InProgress(IP) → Completed(CO) → Closed(CL)
 ### 4.1 PostgreSQL 迁移（D29）
 
 - `settings.py`：`default`（租户平面）与 `control`（控制平面）均改 `django.db.backends.postgresql`，连接参数走环境变量；`db_routers.py` 路由逻辑不变。
+  实现：`DB_ENGINE` 开关（`postgresql` 默认 / `sqlite3` 回退），单测自动走 `TEST_DB_ENGINE`（默认 sqlite3）。
 - `docker-compose.yml`：postgres 16 + redis 7 + back + admin + front + uniapp(H5)。
+  实现：默认只起基础设施（`docker compose up -d`），应用服务在 `apps` profile（`--profile apps`）；
+  worker/beat 独立服务；`scripts/docker/pg-init/01-control-db.sh` 首次初始化建控制平面库。
 - 迁移脚本：`scripts/migrate_sqlite_to_pg.py`（逐租户 dump→load，校验行数/关键聚合）；SQLite 文件归档不删。
+  实现：三段式 `dump` / `load` / `verify`，产物落 `back/archive_sqlite/<时间戳>/`（已 gitignore）；
+  load 后必须重置 PG 序列（loaddata 保留原主键，序列不前进会导致后续插入冲突）；
+  `Tenant.db_name` 由 SQLite 文件名改写为 PG 库名。
 - 租户开通 `provision_tenant` 改为 `CREATE DATABASE`（替换 SQLite 建文件），`migrate_tenant` 不变。
-- 单测可用 SQLite 临时库加速，但 CI 增加 PG 服务跑全量回归。
+  实现：`tenants.services.create_tenant_database()` 走维护库 + autocommit（`CREATE DATABASE` 不能在事务块内执行），
+  库名用 `psycopg.sql.Identifier` 参数化；默认库名 `default_tenant_db_name(code)` 按引擎给出。
+- 单测可用 SQLite 临时库加速，但 CI 增加 PG 服务跑全量回归（`.github/workflows/ci.yml` 的 `back-pg` job）。
 
 ### 4.2 Celery + Redis（D30）
 
 - `scheduling` app：Celery app 实例、beat  schedule、任务基类 `TenantTask`（执行前 `activate_tenant`，执行后复位）。
+  实现：`TenantTask` 复用 `tenants.services.tenant_db`（恢复到「进入前」的连接配置而非基础库，防 worker 进程串租户）。
 - 任务幂等：以 `(tenant, biz_type, biz_id, period)` 去重；失败重试+死信日志。
-- beat 任务清单：
+  实现：`scheduling.TaskRunLog`（控制平面）+ `task_run()` 上下文管理器，
+  幂等键 = sha256(`tenant|task|biz_type|biz_id|period`) 唯一约束；超过 `max_retries` 置 `dead`。
+- beat 任务清单（**M0 只落已实现的两项**，其余随所属里程碑接入）：
 
 | 任务 | 频率 | 对标 Compiere |
 |---|---|---|
@@ -201,6 +247,15 @@ Drafted(DR) → InProgress(IP) → Completed(CO) → Closed(CL)
 | `production.run_mrp`[增强] | 每日 | M_Demand/Replenish |
 
 - 替换 `tools` 的 `time.sleep(1)` mock 调度为真实 Celery 触发。
+  实现：`ScheduledTask.celery_task` 存任务路径，`run_task_now` 建 `TaskExecutionLog` 后
+  `scheduling.tasks.run_scheduled_task.apply_async(...)` 立即返回（不再阻塞请求线程），
+  执行结果由任务回填日志；未配置任务路径返回 400 而非假成功。
+
+> 任务名口径：Celery 按模块生成名字，实际注册名是 `scheduling.tasks.*`
+> （如 `scheduling.tasks.workflow_expire_timeouts`），beat 与 `dispatch_tenant_task` 均用全名。
+> M0 已落地：`ping` / `dispatch_tenant_task` / `workflow_expire_timeouts` / `expire_subscriptions` / `run_scheduled_task`。
+> 订阅宽限期天数尚未拍板（`Subscription` 无 `grace_days` 字段），当前口径为 `end_date` 已过即置 `expired`，
+> `grace` 状态留给人工置位；审批超时过期只写 `ApprovalLog(action=timeout)`，不回调业务单据（无 `expired` 处理器）。
 
 ### 4.3 数据权限接线
 

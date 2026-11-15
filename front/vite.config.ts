@@ -16,19 +16,23 @@ function h5FallbackPlugin() {
   }
 }
 
+// docker compose 里后端服务名是 back，本机开发仍是 127.0.0.1:8020
+const apiTarget = process.env.API_PROXY_TARGET || 'http://127.0.0.1:8020'
+
 export default defineConfig({
   plugins: [react(), h5FallbackPlugin()],
   server: {
+    host: process.env.DEV_SERVER_HOST || 'localhost',
     port: 3301,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8020',
+        target: apiTarget,
         changeOrigin: true,
         cookieDomainRewrite: 'localhost',
         cookiePathRewrite: '/',
       },
       '/media': {
-        target: 'http://127.0.0.1:8020',
+        target: apiTarget,
         changeOrigin: true,
       }
     }

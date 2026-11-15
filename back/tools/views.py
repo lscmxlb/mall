@@ -5,9 +5,11 @@ from django.http import JsonResponse, HttpResponseForbidden
 from django.views.decorators.csrf import csrf_exempt
 from django.db import transaction
 from django.contrib.contenttypes.models import ContentType
+from django.utils import timezone
 from .models import ScheduledTask, TaskExecutionLog, WorkerStatus
 from users.models import User as CustomUser
 from audit.models import OperationLog
+from scheduling.tasks import run_scheduled_task
 
 @login_required
 def scheduled_tasks_list(request):
@@ -51,6 +53,7 @@ def create_scheduled_task(request):
                 name=name,
                 description=description,
                 cron_expression=cron_expression,
+                celery_task=request.POST.get('celery_task', '').strip(),
                 created_by=request.user
             )
             
@@ -67,34 +70,27 @@ def create_scheduled_task(request):
 @login_required
 @csrf_exempt
 def run_task_now(request, pk):
-    """立即执行任务"""
+    """立即执行任务：提交 Celery 异步执行后立刻返回，执行结果由任务回填日志。"""
     if request.method != 'POST':
         return JsonResponse({'error': '只支持POST请求'}, status=405)
-    
+
     try:
         task = get_object_or_404(ScheduledTask, pk=pk)
-        
-        # 创建执行日志
+        if not task.celery_task:
+            return JsonResponse({'error': '该任务未配置 Celery 任务路径（celery_task）'}, status=400)
+
         log = TaskExecutionLog.objects.create(
             task=task,
             status='started',
             start_time=timezone.now(),
-            output='任务开始执行...'
+            output=f'已提交 Celery：{task.celery_task}'
         )
-        
-        # 这里应该调用实际的任务执行逻辑
-        # 模拟执行
-        import time
-        time.sleep(1)  # 模拟任务执行时间
-        
-        # 更新日志
-        log.status = 'success'
-        log.end_time = timezone.now()
-        log.duration_seconds = (log.end_time - log.start_time).total_seconds()
-        log.output = '任务执行成功'
-        log.save()
-        
-        # 记录操作日志
+        tenant = getattr(request, 'tenant', None)
+        result = run_scheduled_task.apply_async(kwargs={
+            'log_id': log.id,
+            'tenant_code': tenant.code if tenant else '',
+        })
+
         OperationLog.objects.create(
             user=request.user,
             action='UPDATE',
@@ -106,16 +102,18 @@ def run_task_now(request, pk):
             changes={
                 'previous_status': task.status,
                 'new_status': 'executed',
-                'execution_id': log.id
+                'execution_id': log.id,
+                'celery_task_id': result.id,
             }
         )
-        
+
         return JsonResponse({
             'success': True,
             'log_id': log.id,
-            'message': '任务执行成功'
+            'celery_task_id': result.id,
+            'message': '任务已提交执行'
         })
-        
+
     except Exception as e:
         return JsonResponse({'error': str(e)}, status=500)
 

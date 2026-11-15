@@ -1,6 +1,9 @@
 from django.conf import settings
 from django.db import models
 
+from common_doc.doc_status import DocStatus
+from common_doc.models import ShadowDocStatusMixin
+
 
 class Bom(models.Model):
     """物料清单（D24）：目标 SKU × 版本 × 状态。
@@ -74,7 +77,7 @@ class BomItem(models.Model):
         return self.quantity * (1 + self.loss_rate / 100)
 
 
-class ProductionOrder(models.Model):
+class ProductionOrder(ShadowDocStatusMixin, models.Model):
     """生产单（D24）：单层领料 + 半成品自动子单（多层经子单分层卷积）。
 
     状态机：draft → confirmed →（分批领料/产出）in_progress → completed；
@@ -91,6 +94,15 @@ class ProductionOrder(models.Model):
         IN_PROGRESS = 'in_progress', '生产中'
         COMPLETED = 'completed', '已完工'
         CANCELLED = 'cancelled', '已取消'
+
+    # doc_status 影子映射（D26）：旧 status 仍是唯一事实源
+    DOC_STATUS_MAP = {
+        Status.DRAFT: DocStatus.DRAFTED,
+        Status.CONFIRMED: DocStatus.IN_PROGRESS,
+        Status.IN_PROGRESS: DocStatus.IN_PROGRESS,
+        Status.COMPLETED: DocStatus.COMPLETED,
+        Status.CANCELLED: DocStatus.VOIDED,
+    }
 
     code = models.CharField(max_length=50, unique=True, verbose_name='生产单号')
     bom = models.ForeignKey(

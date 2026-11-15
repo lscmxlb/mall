@@ -8,6 +8,9 @@
 from django.conf import settings
 from django.db import models
 
+from common_doc.doc_status import DocStatus
+from common_doc.models import ShadowDocStatusMixin
+
 
 class CommissionRule(models.Model):
     """类目抽佣规则：category 为空 = 全局默认规则（同类目仅允许一条，服务层校验）。"""
@@ -32,7 +35,7 @@ class CommissionRule(models.Model):
         return f'{self.name}（{target} {self.rate * 100}%）'
 
 
-class Settlement(models.Model):
+class Settlement(ShadowDocStatusMixin, models.Model):
     """结算单：按入驻商 + 周期聚合台账。
 
     金额口径：settlement_amount = total_sales - platform_commission - refund_amount
@@ -44,6 +47,13 @@ class Settlement(models.Model):
         ('confirmed', '已确认'),
         ('paid', '已打款'),
     ]
+
+    # doc_status 影子映射（D26）：旧 status 仍是唯一事实源
+    DOC_STATUS_MAP = {
+        'pending': DocStatus.DRAFTED,
+        'confirmed': DocStatus.IN_PROGRESS,
+        'paid': DocStatus.COMPLETED,
+    }
 
     number = models.CharField(max_length=50, unique=True, verbose_name='结算单号')
     merchant = models.ForeignKey(

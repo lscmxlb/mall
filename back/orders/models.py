@@ -2,6 +2,9 @@ from django.db import models
 from django.conf import settings
 from products.models import Product
 
+from common_doc.doc_status import DocStatus
+from common_doc.models import ShadowDocStatusMixin
+
 
 class Channel(models.Model):
     """销售渠道注册表（D1/D17：订单核心带渠道来源，渠道专属字段放扩展表）"""
@@ -21,7 +24,7 @@ class Channel(models.Model):
         return f'{self.name}({self.code})'
 
 
-class Order(models.Model):
+class Order(ShadowDocStatusMixin, models.Model):
     """
     订单核心（D17：渠道来源 + 渠道扩展表 + 状态机）
     """
@@ -33,6 +36,16 @@ class Order(models.Model):
         ('cancelled', '已取消'),
         ('refunded', '已退款'),
     ]
+
+    # doc_status 影子映射（D26）：旧 status 仍是唯一事实源，供商城/渠道前端继续使用
+    DOC_STATUS_MAP = {
+        'pending': DocStatus.DRAFTED,
+        'confirmed': DocStatus.IN_PROGRESS,
+        'shipped': DocStatus.COMPLETED,
+        'delivered': DocStatus.COMPLETED,
+        'cancelled': DocStatus.VOIDED,
+        'refunded': DocStatus.REVERSED,
+    }
 
     ORDER_TYPES = [
         ('product', '产品订单'),

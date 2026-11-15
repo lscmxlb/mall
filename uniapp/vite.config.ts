@@ -5,7 +5,7 @@ import uni from "@dcloudio/vite-plugin-uni";
 export default defineConfig({
   plugins: [uni()],
   server: {
-    host: "127.0.0.1",
+    host: process.env.DEV_SERVER_HOST || "127.0.0.1",
     port: 3302,
   },
 });

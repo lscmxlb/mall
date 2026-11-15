@@ -89,6 +89,9 @@ INSTALLED_APPS = [
     'production',
     # 插件层（控制平面，D25）
     'service_plugins',
+    # M0 基础设施（D26 统一单据框架 / D30 Celery 调度）
+    'common_doc',
+    'scheduling',
 ]
 
 MIDDLEWARE = [
@@ -135,27 +138,60 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'django_project.wsgi.application'
 
-# Database（双平面）
-#  default = 租户平面（当前租户库，后续由域名路由中间件按请求切换）
-#  control = 控制平面库（租户/域名/订阅/模块注册表，仅 tenants app 使用）
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    },
-    'control': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db_control.sqlite3',
-    },
-}
-CONTROL_DB_ALIAS = 'control'
-TENANT_DB_ALIAS = 'default'
-TENANT_HOST_CACHE_TTL = 60  # 域名→租户路由缓存秒数
-
 # 测试环境（manage.py test / pytest）关闭域名路由中间件的租户解析：
 # 测试请求走 default（测试库即租户 #1），避免查询控制库触发 DatabaseOperationForbidden。
 TESTING = 'test' in sys.argv or 'PYTEST_VERSION' in os.environ
 TENANT_ROUTING_ENABLED = not TESTING
+
+# Database（双平面，D29：生产 PostgreSQL，SQLite 仅保留单测临时库）
+#  default = 租户平面（当前租户库，后续由域名路由中间件按请求切换）
+#  control = 控制平面库（租户/域名/订阅/模块注册表，仅 tenants app 使用）
+#  DB_ENGINE=postgresql|sqlite3；单测默认 sqlite3，CI 的 PG 全量回归设 TEST_DB_ENGINE=postgresql。
+DB_ENGINE = os.environ.get('DB_ENGINE', 'postgresql').strip().lower()
+if TESTING:
+    DB_ENGINE = os.environ.get('TEST_DB_ENGINE', 'sqlite3').strip().lower()
+
+PG_CONNECT_TIMEOUT = int(os.environ.get('POSTGRES_CONNECT_TIMEOUT', '10'))
+# CREATE DATABASE 不能在事务内执行，需连到维护库并 autocommit。
+PG_MAINTENANCE_DB = os.environ.get('POSTGRES_MAINTENANCE_DB', 'postgres')
+
+
+def _postgres_config(name):
+    return {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': name,
+        'USER': os.environ.get('POSTGRES_USER', 'mall'),
+        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+        'HOST': os.environ.get('POSTGRES_HOST', '127.0.0.1'),
+        'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+        'CONN_MAX_AGE': int(os.environ.get('POSTGRES_CONN_MAX_AGE', '60')),
+        'OPTIONS': {'connect_timeout': PG_CONNECT_TIMEOUT},
+    }
+
+
+def _sqlite_config(filename):
+    return {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / filename,
+    }
+
+
+if DB_ENGINE == 'postgresql':
+    DATABASES = {
+        'default': _postgres_config(os.environ.get('POSTGRES_DB', 'mall_dev')),
+        'control': _postgres_config(os.environ.get('POSTGRES_CONTROL_DB', 'mall_control')),
+    }
+elif DB_ENGINE == 'sqlite3':
+    DATABASES = {
+        'default': _sqlite_config(os.environ.get('SQLITE_DB_NAME', 'db.sqlite3')),
+        'control': _sqlite_config(os.environ.get('SQLITE_CONTROL_DB_NAME', 'db_control.sqlite3')),
+    }
+else:
+    raise ValueError(f'不支持的 DB_ENGINE：{DB_ENGINE}（可选 postgresql / sqlite3）')
+
+CONTROL_DB_ALIAS = 'control'
+TENANT_DB_ALIAS = 'default'
+TENANT_HOST_CACHE_TTL = 60  # 域名→租户路由缓存秒数
 
 DATABASE_ROUTERS = ['django_project.db_routers.ControlPlaneRouter']
 
@@ -233,3 +269,18 @@ CORS_ALLOWED_ORIGINS = [
     'http://localhost:3300',
     'http://127.0.0.1:3300',
 ]
+
+# Celery（D30）：broker/backend 走 Redis；单测默认 eager，免 Redis 即可验证任务逻辑。
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0')
+CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://127.0.0.1:6379/1')
+CELERY_TASK_ALWAYS_EAGER = TESTING or os.environ.get('CELERY_TASK_ALWAYS_EAGER', '').strip().lower() in ('1', 'true', 'yes', 'on')
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = True
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_TRACK_STARTED = True
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# 租户上下文由 TenantTask 显式激活/复位，禁止 worker 复用连接串到别的租户库
+CELERY_WORKER_MAX_TASKS_PER_CHILD = int(os.environ.get('CELERY_WORKER_MAX_TASKS_PER_CHILD', '200'))

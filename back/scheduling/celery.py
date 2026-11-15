@@ -1,0 +1,31 @@
+"""Celery 应用实例（D30）。
+
+worker 启动：celery -A scheduling worker -l info
+beat  启动：celery -A scheduling beat -l info
+"""
+import os
+
+from celery import Celery
+from celery.schedules import crontab
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'django_project.settings')
+
+app = Celery('mall')
+app.config_from_object('django.conf:settings', namespace='CELERY')
+app.autodiscover_tasks()
+
+# M0 只登记已落地的任务。spec §4.2 其余 beat 项随所属里程碑接入：
+# accounting.post_pending / run_dunning（M1）、warehouse.run_replenish（M2）、
+# request.process_escalation / performance.calc_sla / production.run_mrp（M4）、
+# scheduling.run_alerts（M4 告警域）。
+app.conf.beat_schedule = {
+    'workflow-expire-timeouts': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(minute=0),
+        'args': ('scheduling.tasks.workflow_expire_timeouts',),
+    },
+    'tenants-expire-subscriptions': {
+        'task': 'scheduling.tasks.expire_subscriptions',
+        'schedule': crontab(hour=2, minute=0),
+    },
+}

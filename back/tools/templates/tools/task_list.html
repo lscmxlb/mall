@@ -123,7 +123,7 @@ function runTask(taskId) {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                alert('任务执行成功');
+                alert(data.message || '任务已提交执行');
                 location.reload();
             } else {
                 alert('任务执行失败: ' + data.error);

@@ -1,8 +1,11 @@
 from django.conf import settings
 from django.db import models
 
+from common_doc.doc_status import DocStatus
+from common_doc.models import ShadowDocStatusMixin
 
-class PurchaseOrder(models.Model):
+
+class PurchaseOrder(ShadowDocStatusMixin, models.Model):
     """采购单（D9：供应商往来 → 采购单 → 应付）。
 
     状态机：draft → confirmed →（部分/全部收货）partial_received → received；
@@ -17,6 +20,15 @@ class PurchaseOrder(models.Model):
         PARTIAL_RECEIVED = 'partial_received', '部分收货'
         RECEIVED = 'received', '已收货'
         CANCELLED = 'cancelled', '已取消'
+
+    # doc_status 影子映射（D26）：旧 status 仍是唯一事实源，供商城/采购前端继续使用
+    DOC_STATUS_MAP = {
+        Status.DRAFT: DocStatus.DRAFTED,
+        Status.CONFIRMED: DocStatus.IN_PROGRESS,
+        Status.PARTIAL_RECEIVED: DocStatus.IN_PROGRESS,
+        Status.RECEIVED: DocStatus.COMPLETED,
+        Status.CANCELLED: DocStatus.VOIDED,
+    }
 
     code = models.CharField(max_length=50, unique=True, verbose_name='采购单号')
     partner = models.ForeignKey(

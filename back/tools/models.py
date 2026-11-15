@@ -40,6 +40,13 @@ class ScheduledTask(models.Model):
         verbose_name='Cron表达式',
         help_text='例如: "0 2 * * *" 表示每天凌晨2点执行'
     )
+    celery_task = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        verbose_name='Celery 任务路径',
+        help_text='如 scheduling.tasks.workflow_expire_timeouts；留空则「立即执行」拒绝提交'
+    )
     last_run = models.DateTimeField(null=True, blank=True, verbose_name='最后执行时间')
     next_run = models.DateTimeField(null=True, blank=True, verbose_name='下次执行时间')
     created_by = models.ForeignKey(

@@ -172,6 +172,39 @@ def set_tenant_status(tenant, status):
     return tenant
 
 
+def _is_postgres():
+    return settings.DATABASES[settings.TENANT_DB_ALIAS]['ENGINE'] == 'django.db.backends.postgresql'
+
+
+def default_tenant_db_name(code):
+    """租户库默认名：PG 用库名，SQLite 用 BASE_DIR 下的文件名。"""
+    return f'db_tenant_{code}' if _is_postgres() else f'db_tenant_{code}.sqlite3'
+
+
+def create_tenant_database(db_name):
+    """PG 下建租户库，已存在则跳过；SQLite 由 migrate 自动建文件，直接返回 False。
+
+    CREATE DATABASE 不能在事务块内执行，故另开维护库连接并置 autocommit，
+    不复用 Django 连接（Django 默认把连接包在事务里）。
+    """
+    if not _is_postgres():
+        return False
+
+    import psycopg
+    from psycopg import sql
+
+    base = settings.DATABASES[settings.TENANT_DB_ALIAS]
+    with psycopg.connect(
+        host=base['HOST'], port=base['PORT'], user=base['USER'], password=base['PASSWORD'],
+        dbname=settings.PG_MAINTENANCE_DB, connect_timeout=settings.PG_CONNECT_TIMEOUT,
+        autocommit=True,
+    ) as conn:
+        if conn.execute('SELECT 1 FROM pg_database WHERE datname = %s', (db_name,)).fetchone():
+            return False
+        conn.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name)))
+    return True
+
+
 def provision_tenant(code, name=None, domain=None, db_name=None, admin_username=None, admin_password=None):
     """开通租户（幂等）：建档→建库迁移→管理员账号→绑定域名→置为 active。
 
@@ -192,11 +225,13 @@ def provision_tenant(code, name=None, domain=None, db_name=None, admin_username=
         defaults={
             'name': name or code,
             'status': Tenant.Status.PROVISIONING,
-            'db_name': db_name or f'db_tenant_{code}.sqlite3',
+            'db_name': db_name or default_tenant_db_name(code),
         },
     )
     notes = [f'租户记录：{"新建" if created else "已存在"}（库 {tenant.db_name}）']
 
+    if create_tenant_database(tenant.db_name):
+        notes.append(f'建库：{tenant.db_name}')
     migrate_tenant(tenant)
 
     username = admin_username or f'{code}_admin'

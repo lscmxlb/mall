@@ -2,6 +2,9 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
+// docker compose 里后端服务名是 back，本机开发仍是 127.0.0.1:8020
+const apiTarget = process.env.API_PROXY_TARGET || 'http://127.0.0.1:8020'
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -10,20 +13,21 @@ export default defineConfig({
     },
   },
   server: {
+    host: process.env.DEV_SERVER_HOST || 'localhost',
     port: 3300,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8020',
+        target: apiTarget,
         changeOrigin: true,
         cookieDomainRewrite: 'localhost',
         cookiePathRewrite: '/',
       },
       '/console': {
-        target: 'http://127.0.0.1:8020',
+        target: apiTarget,
         changeOrigin: true,
       },
       '/media': {
-        target: 'http://127.0.0.1:8020',
+        target: apiTarget,
         changeOrigin: true,
       }
     }

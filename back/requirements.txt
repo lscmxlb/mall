@@ -6,6 +6,10 @@ python-dotenv>=1.0
 redis==8.1.0
 psutil==7.2.2
 
+# 数据库 / 异步任务（D29 PG、D30 Celery）
+psycopg[binary]==3.3.9
+celery==5.7.0
+
 # 测试
 pytest==9.1.1
 selenium==4.50.0

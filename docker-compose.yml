@@ -1,0 +1,148 @@
+# mall 本地开发编排（D29 PG / D30 Celery，spec §4.1 §4.2）
+#
+#   只起基础设施（默认）：docker compose up -d              → postgres 16 + redis 7
+#   全栈（后端+worker+beat+三前端）：docker compose --profile apps up -d
+#   查看解析结果（不需要 Docker daemon）：docker compose config
+#
+# 连接参数与 back/.env.example 同名；compose 会自动读取仓库根 .env 或 back/.env 之外的
+# shell 环境变量，未设置时用下面的开发默认值。真实口令只放 .env / 部署环境。
+
+name: mall
+
+x-postgres-env: &postgres-env
+  POSTGRES_USER: ${POSTGRES_USER:-mall}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mall_dev_password}
+  POSTGRES_DB: ${POSTGRES_DB:-mall_dev}
+  POSTGRES_CONTROL_DB: ${POSTGRES_CONTROL_DB:-mall_control}
+
+x-back-env: &back-env
+  DB_ENGINE: postgresql
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  POSTGRES_USER: ${POSTGRES_USER:-mall}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mall_dev_password}
+  POSTGRES_DB: ${POSTGRES_DB:-mall_dev}
+  POSTGRES_CONTROL_DB: ${POSTGRES_CONTROL_DB:-mall_control}
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-in-production}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
+
+x-back-service: &back-service
+  image: python:3.14-slim
+  working_dir: /app
+  profiles: [apps]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  environment: *back-env
+  volumes:
+    - ./back:/app
+    - back_venv:/opt/venv
+  restart: unless-stopped
+
+x-front-service: &front-service
+  image: node:24-alpine
+  profiles: [apps]
+  depends_on:
+    - back
+  environment:
+    DEV_SERVER_HOST: 0.0.0.0
+    API_PROXY_TARGET: http://back:8020
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: *postgres-env
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/docker/pg-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-mall} -d ${POSTGRES_DB:-mall_dev}']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  back:
+    <<: *back-service
+    ports:
+      - '${BACK_PORT:-8020}:8020'
+    command: >
+      bash -c "python -m venv /opt/venv &&
+      /opt/venv/bin/pip install -q -r requirements.txt &&
+      /opt/venv/bin/python manage.py migrate --noinput &&
+      /opt/venv/bin/python manage.py migrate --database=control --noinput &&
+      /opt/venv/bin/python manage.py runserver 0.0.0.0:8020"
+
+  worker:
+    <<: *back-service
+    command: >
+      bash -c "python -m venv /opt/venv &&
+      /opt/venv/bin/pip install -q -r requirements.txt &&
+      /opt/venv/bin/celery -A scheduling worker -l info --concurrency=2"
+
+  beat:
+    <<: *back-service
+    command: >
+      bash -c "python -m venv /opt/venv &&
+      /opt/venv/bin/pip install -q -r requirements.txt &&
+      /opt/venv/bin/celery -A scheduling beat -l info"
+
+  admin:
+    <<: *front-service
+    working_dir: /app
+    ports:
+      - '${ADMIN_PORT:-3300}:3300'
+    volumes:
+      - ./admin:/app
+      - admin_node_modules:/app/node_modules
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+
+  front:
+    <<: *front-service
+    working_dir: /app
+    ports:
+      - '${FRONT_PORT:-3301}:3301'
+    volumes:
+      - ./front:/app
+      - front_node_modules:/app/node_modules
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+
+  uniapp:
+    <<: *front-service
+    working_dir: /app
+    ports:
+      - '${UNIAPP_PORT:-3302}:3302'
+    volumes:
+      - ./uniapp:/app
+      - uniapp_node_modules:/app/node_modules
+    command: sh -c "npm install && npm run dev:h5 -- --host 0.0.0.0"
+
+volumes:
+  pgdata:
+  redisdata:
+  back_venv:
+  admin_node_modules:
+  front_node_modules:
+  uniapp_node_modules:

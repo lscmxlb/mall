@@ -10,7 +10,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('code', help='租户编码（slug）')
         parser.add_argument('--name', help='租户名称（新租户必填）')
-        parser.add_argument('--db-name', help='库文件名（默认 db_tenant_<code>.sqlite3；租户 #1 用 db.sqlite3）')
+        parser.add_argument('--db-name', help='库名（PG 默认 db_tenant_<code>，SQLite 默认 db_tenant_<code>.sqlite3；租户 #1 用基础库）')
         parser.add_argument('--domain', help='绑定域名（如 acme.localhost）')
         parser.add_argument('--admin-username', help='管理员账号（默认 <code>_admin）')
         parser.add_argument('--admin-password', help='管理员密码（默认随机生成并打印一次）')
