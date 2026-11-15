@@ -129,6 +129,7 @@ class SchemaDefaultAccount(models.Model):
         GRIR = 'grir', '应付暂估（GRIR）'
         PAYABLE = 'payable', '应付账款'
         PREPAID = 'prepaid', '预付账款'
+        ADVANCE_RECEIVED = 'advance_received', '预收款项（合同负债）'
         RECEIVABLE = 'receivable', '应收账款'
         REVENUE = 'revenue', '主营业务收入'
         COGS = 'cogs', '主营业务成本'
@@ -627,6 +628,16 @@ class Invoice(DocumentModel):
             raise DocActionError('发票未注册过账适配器', code='invoice_not_postable', field='doc_status')
         if self.posted != Posted.POSTED:
             raise DocActionError('发票未过账，无需冲销', code='invoice_not_postable', field='posted')
+
+        from finance.models import Receivable
+
+        receivable = Receivable.objects.filter(sales_invoice=self).first()
+        if receivable is not None and (
+            receivable.payment_allocations.exists() or receivable.allocation_lines.exists()
+        ):
+            raise DocActionError(
+                '该发票应收已核销，不能冲销发票', code='invoice_receivable_allocated', field='doc_status',
+            )
 
     def after_reverse(self, operator=None, **ctx):
         from .posting import reverse_invoice

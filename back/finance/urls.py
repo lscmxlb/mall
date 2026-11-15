@@ -18,5 +18,15 @@ urlpatterns = [
     path('payables/<int:pk>/', views.payable_detail, name='payable_detail'),
     path('payables/<int:pk>/pay/', views.payable_pay, name='payable_pay'),
     path('payables/<int:pk>/payments/', views.payable_payments, name='payable_payments'),
+    # 应收（销售发票过账生成）
+    path('receivables/', views.receivable_list, name='receivable_list'),
+    path('receivables/<int:pk>/', views.receivable_detail, name='receivable_detail'),
+    # 收付款（统一 Payment：收/付/预收/预付）
     path('payments/', views.payment_list, name='payment_list'),
+    path('payments/<int:pk>/', views.payment_detail, name='payment_detail'),
+    path('payments/<int:pk>/allocate/', views.payment_allocate, name='payment_allocate'),
+    path('payments/<int:pk>/reverse/', views.payment_reverse, name='payment_reverse'),
+    # 手工核销单（应收↔应付对冲）
+    path('allocations/', views.allocation_list, name='allocation_list'),
+    path('allocations/<int:pk>/', views.allocation_detail, name='allocation_detail'),
 ]

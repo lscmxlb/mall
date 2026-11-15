@@ -1,15 +1,37 @@
-"""应付服务层：采购收货计提应付 + 付款登记（D9）。
+"""应收应付 / 收付款 / 核销服务层（spec §5.5）。
 
-调用方：purchase.services.receive_order 在收货事务内调用 accrue_payable。
+采购收货计提应付沿用 D9 口径；应收由销售发票过账生成；收付款统一走
+`Payment`（收/付/预收/预付），核销明细写 `PaymentAllocate`，余额回写
+Receivable/Payable；无资金往来的单据对冲走手工 `Allocation`。
 """
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
 
+from accounting.services import default_schema
+from common_doc.doc_status import DocAction, DocStatus
+from common_doc.engine import apply_action
 from core.services import next_number
+from roles.services import user_org_id
 
-from .models import Payable, PayablePayment
+from .models import (
+    Allocation,
+    AllocationLine,
+    Payable,
+    Payment,
+    PaymentAllocate,
+    Receivable,
+    validate_allocation,
+    validate_payment,
+)
+
+MONEY = Decimal('0.01')
+
+
+def _money(value):
+    return Decimal(value or 0).quantize(MONEY)
 
 
 @transaction.atomic
@@ -36,18 +58,305 @@ def accrue_payable(purchase_order, amount, operator=None):
 
 
 @transaction.atomic
+def ensure_receivable(invoice):
+    """销售发票过账后生成应收（幂等）；采购发票不生成。"""
+    from accounting.models import Invoice
+
+    if invoice.direction != Invoice.Direction.SALES:
+        return None
+    receivable = Receivable.objects.select_for_update().filter(sales_invoice=invoice).first()
+    if receivable is not None:
+        return receivable
+    credit_days = invoice.partner.credit_days or 0
+    return Receivable.objects.create(
+        code=next_number('receivable'),
+        partner=invoice.partner,
+        sales_invoice=invoice,
+        amount=invoice.total_amount,
+        currency=invoice.currency,
+        conversion_rate=invoice.conversion_rate or 1,
+        due_date=invoice.doc_date + timedelta(days=credit_days) if credit_days else None,
+        note=f'销售发票 {invoice.doc_no}',
+        org=invoice.org,
+        created_by=invoice.created_by,
+    )
+
+
+@transaction.atomic
+def remove_receivable(invoice):
+    """发票冲销：未核销的应收随发票一起作废；已有收付款核销则拒绝。"""
+    receivable = Receivable.objects.select_for_update().filter(sales_invoice=invoice).first()
+    if receivable is None:
+        return None
+    if receivable.payment_allocations.exists() or receivable.allocation_lines.exists():
+        raise ValueError('该发票应收已核销，不能冲销发票')
+    receivable.delete()
+    return True
+
+
+def _resolve_payment_currency(schema, currency, conversion_rate):
+    currency = currency or schema.currency
+    if currency.pk == schema.currency_id:
+        return currency, Decimal('1')
+    rate = Decimal(conversion_rate or 0)
+    if rate <= 0:
+        raise ValueError('外币收付款必须填写大于 0 的折算汇率')
+    return currency, rate
+
+
+def _check_target_currency(payment, target):
+    target_currency = target.currency or payment.schema.currency
+    if target_currency.pk != payment.currency_id:
+        raise ValueError('收付款币种与核销单据不一致')
+    target_rate = Decimal(target.conversion_rate or 1)
+    if target_rate != Decimal(payment.conversion_rate or 1):
+        raise ValueError('收付款汇率与核销单据不一致，请先做汇兑调整')
+
+
+@transaction.atomic
+def create_payment(*, direction, partner, amount, method='bank', doc_date=None, operator=None,
+                   schema=None, currency=None, conversion_rate=None, reference='', note='',
+                   allocations=(), auto_complete=True):
+    """登记收付款（默认同步过账）：核销行可为空（预收/预付）。"""
+    amount = _money(amount)
+    if amount <= 0:
+        raise ValueError('收付款金额必须大于 0')
+    if direction not in Payment.Direction.values:
+        raise ValueError('收付款方向不正确')
+
+    schema = schema or default_schema()
+    currency, rate = _resolve_payment_currency(schema, currency, conversion_rate)
+    doc_date = doc_date or timezone.localdate()
+
+    payment = Payment.objects.create(
+        doc_no=next_number('payment'),
+        direction=direction,
+        doc_date=doc_date,
+        schema=schema,
+        currency=currency,
+        conversion_rate=rate,
+        partner=partner,
+        amount=amount,
+        method=method or Payment.Method.BANK,
+        reference=reference or '',
+        note=note or '',
+        org_id=user_org_id(operator),
+        created_by=operator,
+    )
+
+    applied = Decimal('0')
+    for spec in allocations or ():
+        applied += _create_allocation_row(payment, spec)
+
+    if applied > amount:
+        raise ValueError(f'核销金额合计 {applied} 超出收付款金额 {amount}')
+
+    if auto_complete:
+        payment = apply_action(payment, DocAction.COMPLETE, operator=operator)
+    return payment
+
+
+def _create_allocation_row(payment, spec):
+    amount = _money(spec.get('amount'))
+    discount = _money(spec.get('discount_amount') or 0)
+    if amount <= 0:
+        raise ValueError('核销金额必须大于 0')
+    if discount < 0:
+        raise ValueError('折扣金额不能为负数')
+
+    row = PaymentAllocate(payment=payment, amount=amount, discount_amount=discount)
+    if payment.direction == Payment.Direction.RECEIVE:
+        receivable = spec.get('receivable')
+        if receivable is None:
+            raise ValueError('收款核销必须指定应收单')
+        target = Receivable.objects.select_for_update().get(pk=receivable.pk)
+        if target.partner_id != payment.partner_id:
+            raise ValueError('核销的应收单与收付款往来单位不一致')
+        if amount + discount > target.open_amount:
+            raise ValueError(f'应收 {target.code} 核销金额超出未收金额')
+        _check_target_currency(payment, target)
+        row.receivable = target
+    else:
+        payable = spec.get('payable')
+        if payable is None:
+            raise ValueError('付款核销必须指定应付单')
+        target = Payable.objects.select_for_update().get(pk=payable.pk)
+        if target.partner_id != payment.partner_id:
+            raise ValueError('核销的应付单与收付款往来单位不一致')
+        if amount + discount > target.open_amount:
+            raise ValueError(f'应付 {target.code} 核销金额超出未付金额')
+        _check_target_currency(payment, target)
+        row.payable = target
+    row.save()
+    return amount
+
+
+@transaction.atomic
+def apply_payment_balances(payment):
+    """核销余额落账（Payment complete 后）：应收/应付累加已收/已付。"""
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
+    for row in payment.allocations.filter(applied=False).select_related('receivable', 'payable'):
+        delta = row.amount + row.discount_amount
+        if row.receivable_id:
+            target = Receivable.objects.select_for_update().get(pk=row.receivable_id)
+            target.received_amount += delta
+            target.save(update_fields=['received_amount', 'updated_at'])
+            target.refresh_status()
+        else:
+            target = Payable.objects.select_for_update().get(pk=row.payable_id)
+            target.paid_amount += delta
+            target.save(update_fields=['paid_amount', 'updated_at'])
+            target.refresh_status()
+        PaymentAllocate.objects.filter(pk=row.pk).update(applied=True)
+    if payment.allocations.exists():
+        Payment.objects.filter(pk=payment.pk).update(applied=True)
+        payment.applied = True
+    return payment
+
+
+@transaction.atomic
+def unapply_payment_balances(payment):
+    """冲销收付款：回退应收/应付余额。"""
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
+    for row in payment.allocations.filter(applied=True).select_related('receivable', 'payable'):
+        delta = row.amount + row.discount_amount
+        if row.receivable_id:
+            target = Receivable.objects.select_for_update().get(pk=row.receivable_id)
+            target.received_amount -= delta
+            target.save(update_fields=['received_amount', 'updated_at'])
+            target.refresh_status()
+        else:
+            target = Payable.objects.select_for_update().get(pk=row.payable_id)
+            target.paid_amount -= delta
+            target.save(update_fields=['paid_amount', 'updated_at'])
+            target.refresh_status()
+        PaymentAllocate.objects.filter(pk=row.pk).update(applied=False)
+    Payment.objects.filter(pk=payment.pk).update(applied=False)
+    payment.applied = False
+    return payment
+
+
+@transaction.atomic
+def allocate_payment(payment, allocations, operator=None):
+    """预收/预付后续核销：追加核销行并重过账（幂等重建分录）。"""
+    from .posting import post_payment
+
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
+    if payment.doc_status != DocStatus.COMPLETED:
+        raise ValueError('仅已完成的收付款可以继续核销')
+    for spec in allocations or ():
+        _create_allocation_row(payment, spec)
+    post_payment(payment)
+    apply_payment_balances(payment)
+    return payment
+
+
+@transaction.atomic
+def reverse_payment_document(payment, operator=None):
+    """冲销收付款：回退余额并生成红字分录。"""
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
+    if payment.doc_status != DocStatus.COMPLETED:
+        raise ValueError('仅已完成的收付款可以冲销')
+    return apply_action(payment, DocAction.REVERSE, operator=operator)
+
+
+@transaction.atomic
 def register_payment(payable, amount, *, operator=None, method='bank', paid_at=None, note=''):
-    """付款登记：金额不得超过未付金额，登记后刷新状态。"""
+    """应付付款登记（兼容旧入口）：统一落 Payment 并核销应付。"""
     if amount is None or amount <= 0:
         raise ValueError('付款金额必须为正数')
     payable = Payable.objects.select_for_update().get(pk=payable.pk)
-    if amount > payable.outstanding:
-        raise ValueError(f'付款金额超出未付金额（未付 {payable.outstanding}，本次 {amount}）')
-    payment = PayablePayment.objects.create(
-        payable=payable, amount=amount, method=method or 'bank',
-        paid_at=paid_at or timezone.localdate(), operator=operator, note=note or '',
+    if amount > payable.open_amount:
+        raise ValueError(f'付款金额超出未付金额（未付 {payable.open_amount}，本次 {amount}）')
+    return create_payment(
+        direction=Payment.Direction.PAY,
+        partner=payable.partner,
+        amount=amount,
+        method=method or Payment.Method.BANK,
+        doc_date=paid_at,
+        operator=operator,
+        note=note or '',
+        allocations=[{'payable': payable, 'amount': amount}],
     )
-    payable.paid_amount += amount
-    payable.save(update_fields=['paid_amount', 'updated_at'])
-    payable.refresh_status()
-    return payment
+
+
+@transaction.atomic
+def create_allocation(*, partner, lines, doc_date=None, operator=None, schema=None,
+                      currency=None, note=''):
+    """手工核销：应收/应付对冲，借贷两侧合计须相等。"""
+    doc_date = doc_date or timezone.localdate()
+    schema = schema or default_schema()
+    currency = currency or schema.currency
+    allocation = Allocation.objects.create(
+        doc_no=next_number('allocation'),
+        doc_date=doc_date,
+        schema=schema,
+        currency=currency,
+        partner=partner,
+        note=note or '',
+        org_id=user_org_id(operator),
+        created_by=operator,
+    )
+    for spec in lines or ():
+        amount = _money(spec.get('amount'))
+        if amount <= 0:
+            raise ValueError('核销金额必须大于 0')
+        line = AllocationLine(allocation=allocation, amount=amount)
+        if spec.get('payable') is not None:
+            line.payable = Payable.objects.select_for_update().get(pk=spec['payable'].pk)
+        elif spec.get('receivable') is not None:
+            line.receivable = Receivable.objects.select_for_update().get(pk=spec['receivable'].pk)
+        else:
+            raise ValueError('核销行必须指定应收或应付')
+        line.save()
+
+    validate_allocation(allocation)
+    return apply_action(allocation, DocAction.COMPLETE, operator=operator)
+
+
+@transaction.atomic
+def apply_allocation_balances(allocation):
+    if allocation.applied:
+        return allocation
+    for line in allocation.lines.select_related('receivable', 'payable'):
+        if line.receivable_id:
+            target = Receivable.objects.select_for_update().get(pk=line.receivable_id)
+            target.received_amount += line.amount
+            target.save(update_fields=['received_amount', 'updated_at'])
+            target.refresh_status()
+        else:
+            target = Payable.objects.select_for_update().get(pk=line.payable_id)
+            target.paid_amount += line.amount
+            target.save(update_fields=['paid_amount', 'updated_at'])
+            target.refresh_status()
+    Allocation.objects.filter(pk=allocation.pk).update(applied=True)
+    allocation.applied = True
+    return allocation
+
+
+@transaction.atomic
+def unapply_allocation_balances(allocation):
+    if not allocation.applied:
+        return allocation
+    for line in allocation.lines.select_related('receivable', 'payable'):
+        if line.receivable_id:
+            target = Receivable.objects.select_for_update().get(pk=line.receivable_id)
+            target.received_amount -= line.amount
+            target.save(update_fields=['received_amount', 'updated_at'])
+            target.refresh_status()
+        else:
+            target = Payable.objects.select_for_update().get(pk=line.payable_id)
+            target.paid_amount -= line.amount
+            target.save(update_fields=['paid_amount', 'updated_at'])
+            target.refresh_status()
+    Allocation.objects.filter(pk=allocation.pk).update(applied=False)
+    allocation.applied = False
+    return allocation
+
+
+def payment_summary(payment):
+    validate_payment(payment)
+    return {
+        'allocated': payment.allocated_amount,
+        'unallocated': payment.unallocated_amount,
+    }

@@ -233,7 +233,12 @@ def post_invoice(invoice):
     """生成进销发票实际分录；重复调用幂等（引擎先删旧 Fact 再重建）。"""
     invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
     validate_invoice(invoice)
-    return post_document_fact(invoice, _invoice_entries(invoice))
+    fact = post_document_fact(invoice, _invoice_entries(invoice))
+    if invoice.direction == Invoice.Direction.SALES:
+        from finance.services import ensure_receivable
+
+        ensure_receivable(invoice)
+    return fact
 
 
 @transaction.atomic
@@ -247,6 +252,10 @@ def repost_invoice(invoice):
 @transaction.atomic
 def reverse_invoice(invoice):
     invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    if invoice.direction == Invoice.Direction.SALES:
+        from finance.services import remove_receivable
+
+        remove_receivable(invoice)
     return reverse_document_fact(
         invoice,
         description=f'冲销 {invoice.doc_no}',

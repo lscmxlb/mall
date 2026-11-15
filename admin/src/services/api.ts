@@ -567,6 +567,26 @@ export const payableApi = {
   paymentList: (params?: Record<string, any>) => apiClient.get('/finance/payments/', params),
 };
 
+// 应收 / 收付款 / 核销 API（spec §5.5）
+export const receivableApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/receivables/', params),
+  detail: (id: number) => apiClient.get(`/finance/receivables/${id}/`),
+};
+
+export const paymentApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/payments/', params),
+  detail: (id: number) => apiClient.get(`/finance/payments/${id}/`),
+  create: (data: any) => apiClient.post('/finance/payments/', data),
+  allocate: (id: number, data: any) => apiClient.post(`/finance/payments/${id}/allocate/`, data),
+  reverse: (id: number) => apiClient.post(`/finance/payments/${id}/reverse/`, {}),
+};
+
+export const allocationApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/allocations/', params),
+  detail: (id: number) => apiClient.get(`/finance/allocations/${id}/`),
+  create: (data: any) => apiClient.post('/finance/allocations/', data),
+};
+
 // 审批 API（D19：策略 + 审批流 + 审批单）
 export const approvalApi = {
   listPolicies: (params?: Record<string, any>) => apiClient.get('/workflow/approval-policies/', params),

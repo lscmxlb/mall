@@ -28,6 +28,11 @@ app.conf.beat_schedule = {
         'schedule': crontab(minute='*/10'),
         'args': ('accounting.tasks.post_pending',),
     },
+    'finance-order-post-pending': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(minute='*/10'),
+        'args': ('finance.tasks.post_pending_orders',),
+    },
     'tenants-expire-subscriptions': {
         'task': 'scheduling.tasks.expire_subscriptions',
         'schedule': crontab(hour=2, minute=0),

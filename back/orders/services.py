@@ -337,6 +337,12 @@ def pay_order(order, *, payment_method=None, operator=None, transaction_id='', r
                                  reason=f'主订单 {order.order_number} 支付成功')
 
         transition_order(order, 'confirmed', operator=operator, reason=remark or '支付成功')
+        try:
+            from .posting import post_mall_order
+
+            post_mall_order(order)
+        except Exception:
+            logger.exception('商城订单过账失败 %s', order.order_number)
 
     return payment
 
@@ -400,6 +406,12 @@ def refund_order(order, *, operator=None, reason=''):
             if target.pk != order.pk and target.status in ('confirmed', 'shipped', 'delivered'):
                 transition_order(target, 'refunded', operator=operator, reason=reason or '退款完成')
         transition_order(order, 'refunded', operator=operator, reason=reason or '退款完成')
+        try:
+            from .posting import reverse_mall_order
+
+            reverse_mall_order(order)
+        except Exception:
+            logger.exception('商城订单退款冲销失败 %s', order.order_number)
     return order
 
 

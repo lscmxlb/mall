@@ -108,51 +108,31 @@ def _base_rows(entries, rate, default_org):
     return rows
 
 
-def _conversion_rate(doc):
-    schema = doc.schema
-    currency = doc.currency
-    if currency.pk == schema.currency_id:
-        return Decimal('1')
-    rate = doc.conversion_rate or Decimal('0')
-    if rate <= 0:
-        raise AccountingError('外币单据必须填写大于 0 的折算汇率')
-    return rate
-
-
-def delete_original_fact(doc, schema):
-    Fact.objects.filter(
-        doc_type=doc.doc_type,
-        doc_id=doc.pk,
-        schema=schema,
-        posting_type=Fact.PostingType.ACTUAL,
-        kind=Fact.Kind.ORIGINAL,
-    ).delete()
-
-
 @transaction.atomic
-def post_document_fact(doc, entries, *, date_acct=None, description=None, org=None):
-    """校验并生成原始过账分录；重复调用幂等（先删旧 Fact 再重建）。"""
-    locked = type(doc).objects.select_for_update().get(pk=doc.pk)
-    schema = getattr(locked, 'schema', None)
-    currency = getattr(locked, 'currency', None)
+def post_external_fact(*, doc_type, doc_id, doc_no, schema, currency, conversion_rate,
+                       date_acct, entries, org=None, created_by=None, description=''):
+    """无 DocumentModel 的源单据（如商城订单）直接落 Fact；同样幂等重建。"""
     if schema is None or currency is None:
         raise AccountingError('单据缺少会计方案或币种，不能过账')
+    if currency.pk == schema.currency_id:
+        rate = Decimal('1')
+    else:
+        rate = Decimal(conversion_rate or 0)
+        if rate <= 0:
+            raise AccountingError('外币单据必须填写大于 0 的折算汇率')
 
-    doc_org = org if org is not None else getattr(locked, 'org', None)
-    entries = validate_entries(entries, default_org=doc_org)
+    entries = validate_entries(entries, default_org=org)
+    period = period_is_open(date_acct, doc_type)
+    base_rows = _base_rows(entries, rate, org)
 
-    rate = _conversion_rate(locked)
-    date_acct = date_acct or locked.doc_date
-    period = period_is_open(date_acct, locked.doc_type)
-    base_rows = _base_rows(entries, rate, doc_org)
-    if description is None:
-        description = getattr(locked, 'description', '')
-
-    delete_original_fact(locked, schema)
+    Fact.objects.filter(
+        doc_type=doc_type, doc_id=doc_id, schema=schema,
+        posting_type=Fact.PostingType.ACTUAL, kind=Fact.Kind.ORIGINAL,
+    ).delete()
     fact = Fact.objects.create(
-        doc_type=locked.doc_type,
-        doc_id=locked.pk,
-        doc_no=locked.doc_no,
+        doc_type=doc_type,
+        doc_id=doc_id,
+        doc_no=doc_no,
         schema=schema,
         posting_type=Fact.PostingType.ACTUAL,
         kind=Fact.Kind.ORIGINAL,
@@ -161,8 +141,8 @@ def post_document_fact(doc, entries, *, date_acct=None, description=None, org=No
         currency=currency,
         conversion_rate=rate,
         description=description,
-        org=doc_org,
-        created_by=getattr(locked, 'created_by', None),
+        org=org,
+        created_by=created_by,
     )
     FactLine.objects.bulk_create([
         FactLine(
@@ -177,43 +157,71 @@ def post_document_fact(doc, entries, *, date_acct=None, description=None, org=No
             quantity=entry.quantity,
             partner=entry.partner,
             product=entry.product,
-            org=_segment_org(entry, doc_org),
+            org=_segment_org(entry, org),
             source_line_id=entry.source_line_id,
         )
         for index, entry in enumerate(entries)
     ])
-
-    locked.posted = Posted.POSTED
-    locked.posting_note = ''
-    locked.period = period
-    locked.save(update_fields=['posted', 'posting_note', 'period'])
-    doc.posted = Posted.POSTED
-    doc.posting_note = ''
-    doc.period_id = period.pk
     return fact
 
 
 @transaction.atomic
-def reverse_document_fact(doc, *, description=None, missing_note='单据没有原始过账分录，不能冲销',
-                          reversed_note='单据已冲销'):
-    """生成借贷对调的 reversal Fact，记账日期取当前日期。"""
+def post_document_fact(doc, entries, *, date_acct=None, description=None, org=None):
+    """校验并生成原始过账分录；重复调用幂等（先删旧 Fact 再重建）。"""
     locked = type(doc).objects.select_for_update().get(pk=doc.pk)
-    original = Fact.objects.filter(
-        doc_type=locked.doc_type, doc_id=locked.pk, kind=Fact.Kind.ORIGINAL,
-    ).first()
-    if original is None:
-        raise AccountingError(missing_note)
-    if Fact.objects.filter(
-        doc_type=locked.doc_type, doc_id=locked.pk, kind=Fact.Kind.REVERSAL,
-    ).exists():
-        raise AccountingError(reversed_note)
+    schema = getattr(locked, 'schema', None)
+    currency = getattr(locked, 'currency', None)
+    if schema is None or currency is None:
+        raise AccountingError('单据缺少会计方案或币种，不能过账')
 
-    today = timezone.localdate()
-    period = period_is_open(today, locked.doc_type)
-    reversal = Fact.objects.create(
+    doc_org = org if org is not None else getattr(locked, 'org', None)
+    date_acct = date_acct or locked.doc_date
+    if description is None:
+        description = getattr(locked, 'description', '')
+
+    fact = post_external_fact(
         doc_type=locked.doc_type,
         doc_id=locked.pk,
         doc_no=locked.doc_no,
+        schema=schema,
+        currency=currency,
+        conversion_rate=getattr(locked, 'conversion_rate', None),
+        date_acct=date_acct,
+        entries=entries,
+        org=doc_org,
+        created_by=getattr(locked, 'created_by', None),
+        description=description,
+    )
+
+    locked.posted = Posted.POSTED
+    locked.posting_note = ''
+    locked.period = fact.period
+    locked.save(update_fields=['posted', 'posting_note', 'period'])
+    doc.posted = Posted.POSTED
+    doc.posting_note = ''
+    doc.period_id = fact.period_id
+    return fact
+
+
+@transaction.atomic
+def reverse_external_fact(*, doc_type, doc_id, date_acct=None, description=''):
+    """无 DocumentModel 的源单据冲销：生成借贷对调的 reversal Fact。"""
+    original = Fact.objects.filter(
+        doc_type=doc_type, doc_id=doc_id, kind=Fact.Kind.ORIGINAL,
+    ).first()
+    if original is None:
+        raise AccountingError('单据没有原始过账分录，不能冲销')
+    if Fact.objects.filter(
+        doc_type=doc_type, doc_id=doc_id, kind=Fact.Kind.REVERSAL,
+    ).exists():
+        raise AccountingError('单据已冲销')
+
+    today = date_acct or timezone.localdate()
+    period = period_is_open(today, doc_type)
+    reversal = Fact.objects.create(
+        doc_type=doc_type,
+        doc_id=doc_id,
+        doc_no=original.doc_no,
         schema=original.schema,
         posting_type=original.posting_type,
         kind=Fact.Kind.REVERSAL,
@@ -222,9 +230,9 @@ def reverse_document_fact(doc, *, description=None, missing_note='单据没有�
         period=period,
         currency=original.currency,
         conversion_rate=original.conversion_rate,
-        description=description or f'冲销 {locked.doc_no}',
-        org=getattr(locked, 'org', None),
-        created_by=getattr(locked, 'created_by', None),
+        description=description or f'冲销 {original.doc_no}',
+        org=original.org,
+        created_by=original.created_by,
     )
     FactLine.objects.bulk_create([
         FactLine(
@@ -244,4 +252,27 @@ def reverse_document_fact(doc, *, description=None, missing_note='单据没有�
         )
         for line in original.lines.all()
     ])
+    return reversal
+
+
+@transaction.atomic
+def reverse_document_fact(doc, *, description=None, missing_note='单据没有原始过账分录，不能冲销',
+                          reversed_note='单据已冲销'):
+    """生成借贷对调的 reversal Fact，记账日期取当前日期。"""
+    locked = type(doc).objects.select_for_update().get(pk=doc.pk)
+    original = Fact.objects.filter(
+        doc_type=locked.doc_type, doc_id=locked.pk, kind=Fact.Kind.ORIGINAL,
+    ).first()
+    if original is None:
+        raise AccountingError(missing_note)
+    if Fact.objects.filter(
+        doc_type=locked.doc_type, doc_id=locked.pk, kind=Fact.Kind.REVERSAL,
+    ).exists():
+        raise AccountingError(reversed_note)
+
+    reversal = reverse_external_fact(
+        doc_type=locked.doc_type,
+        doc_id=locked.pk,
+        description=description or f'冲销 {locked.doc_no}',
+    )
     return reversal

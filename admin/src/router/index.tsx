@@ -118,6 +118,9 @@ import PeriodManagement from '../views/finance/PeriodManagement';
 import JournalManagement from '../views/finance/JournalManagement';
 import InvoiceManagement from '../views/finance/InvoiceManagement';
 import LedgerQuery from '../views/finance/LedgerQuery';
+import ReceivableManagement from '../views/finance/ReceivableManagement';
+import PaymentManagement from '../views/finance/PaymentManagement';
+import AllocationManagement from '../views/finance/AllocationManagement';
 import PolicyManagement from '../views/workflow/PolicyManagement';
 
 // Phase 3 生产 P3-5 - 新增
@@ -244,6 +247,9 @@ const router = createBrowserRouter([
       { path: 'finance/journals', element: <JournalManagement /> },
       { path: 'finance/invoices', element: <InvoiceManagement /> },
       { path: 'finance/ledger', element: <LedgerQuery /> },
+      { path: 'finance/receivables', element: <ReceivableManagement /> },
+      { path: 'finance/payments', element: <PaymentManagement /> },
+      { path: 'finance/allocations', element: <AllocationManagement /> },
       { path: 'workflow/policies', element: <PolicyManagement /> },
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },

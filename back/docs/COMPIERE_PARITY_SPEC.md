@@ -426,6 +426,18 @@ accounting.post(doc):
 - `Payment` 统一收/付/预收/预付，支持在线支付（对接现有 `service_plugins` 微信/银盛）。
 - `Allocation` 核销：一收款核多发票、一付款核多应付、预收冲应收、折扣、汇差；回写 `Receivable/Payable.open_amount` 与 `is_paid`。
 
+已落地（M1-4，`finance.0007` / `core.0012` / `roles.0023`）：
+
+- **应收**：销售发票 complete 自动生成 `Receivable`（AR 取号、到期日=业务日期+客户账期、组织随发票），发票冲销删除应收；应收已有核销（收付款核销行或手工核销行）时拒绝冲销发票（`DocActionError(code='invoice_receivable_allocated')`）。`open_amount`/`is_paid`/`refresh_status` 与应付对称。
+- **收付款**：`Payment` 统一收/付/预收/预付（`DocumentModel`，doc_type=payment，PM 取号），含方向、币种+折算率、往来单位、结算方式（银行/现金/其他）、外部流水号；`PaymentAllocate` 为逐行核销明细（应收或应付、金额、折扣、汇差、`applied` 回写标记），未分配额即预收/预付。`after_complete` 回写余额、`after_reverse` 回退；已完成收付款可追加核销并重过账。
+- **手工核销**：`Allocation`/`AllocationLine`（AL 取号）做应收↔应付对冲，过账借应付/贷应收，冲销回退。
+- **过账**：`PaymentPostingAdapter`/`AllocationPostingAdapter` 在 `finance/apps.py` 注册——收款 借 银行/现金、贷 应收（已核销）+ 合同负债 2203（未分配）、借 折扣；付款 借 应付（已核销）+ 预付 1123（未分配）、贷 银行/现金、贷 折扣；核销 借 应付/贷 应收；冲销生成 `kind='reversal'` Fact。过账阶段以 `check_open=False` 校验（余额已在 `after_complete` 前回写）。
+- **商城订单**：支付成功按收付实现制 `post_external_fact`（doc_type=mall_order）借 银行/现金、贷 主营收入 + 销项税（按商品税率从价税合计反算拆分），退款 `reverse_external_fact`；同步 best-effort + `finance.tasks.post_pending_orders` 每 10 分钟补偿，`accounting.tasks.post_pending` 同时扫描 Journal/Invoice/Payment/Allocation。
+- **存量迁移**：历史 `PayablePayment` 转为 `Payment`（`LEGACY-PP-{pk}`，已完成/未过账/不回溯，对应已应用核销行），随后删表。
+- **REST**：`/api/finance/receivables*`（列表/详情）、`/api/finance/payments*`（列表/登记/核销/冲销）、`/api/finance/allocations*`（列表/新建/详情）；权限键 `finance:receivable:view`、`finance:payment:view|create|allocate|reverse`、`finance:allocation:view|create`。
+- **admin**：`/finance/receivables`（应收列表+收款）、`/finance/payments`（收付款登记/后续核销/冲销）、`/finance/allocations`（应收应付对冲）三页，菜单随 `roles.0023` 种下。
+- **测试**：`finance/tests_ar_ap.py` 23 项（应收生成/冲销守卫、部分与全额收款、折扣、预收后核销、币种汇率不一致拦截、冲销回退、超付/超核销、手工核销与冲销、商城订单收入与价税拆分、退款冲销、API 401/403 与 CRUD）；`accounting`+`orders` 133 项回归全绿，`makemigrations --check` 干净，四租户+控制库迁移应用。
+
 ### 5.6 银行 / 现金 / 对账
 
 - `BankAccount` 主数据 + 期初余额；`BankStatement` 导入（OFX/CSV，借鉴 `impexp/OFXFileBankStatementLoader`）+ 自动匹配（按金额/日期/对方）+ 手工勾对 + 生成未达账项调节表。

@@ -87,7 +87,9 @@ PYEOF
 # 清理 P2E2E- 前缀测试数据（全模型覆盖：审批记录先终止避免 PROTECT）
 cleanup_prefix(){
   "$PY" "$BACK_DIR/manage.py" shell -c "
-from finance.models import Payable, PayablePayment
+from django.db.models import Q
+from accounting.models import Fact
+from finance.models import Payable, Payment, Receivable
 from workflow.services import purge_approvals
 from workflow.models import ApprovalFlow, ApprovalPolicy, ApprovalRecord
 from purchase.models import PurchaseOrder
@@ -98,7 +100,9 @@ orders = PurchaseOrder.objects.filter(partner__name__startswith=prefix)
 for o in orders:
     purge_approvals(o)
 ids = list(Payable.objects.filter(partner__name__startswith=prefix).values_list('id', flat=True))
-PayablePayment.objects.filter(payable_id__in=ids).delete()
+npymt, _ = Payment.objects.filter(partner__name__startswith=prefix).delete()
+nrec, _ = Receivable.objects.filter(partner__name__startswith=prefix).delete()
+nfact, _ = Fact.objects.filter(Q(lines__partner__name__startswith=prefix)).distinct().delete()
 npay, _ = Payable.objects.filter(id__in=ids).delete()
 no, _ = orders.delete()
 ApprovalRecord.objects.filter(flow__name__startswith=prefix).delete()
@@ -107,7 +111,7 @@ nf, _ = ApprovalFlow.objects.filter(name__startswith=prefix).delete()
 Sku.objects.filter(product__title__startswith=prefix).delete()
 npr, _ = Product.objects.filter(title__startswith=prefix).delete()
 npa, _ = BusinessPartner.objects.filter(name__startswith=prefix).delete()
-print('CLEANUP payables=%d orders=%d policies=%d flows=%d partners=%d products=%d' % (npay, no, npoli, nf, npa, npr))
+print('CLEANUP payables=%d payments=%d receivables=%d facts=%d orders=%d policies=%d flows=%d partners=%d products=%d' % (npay, npymt, nrec, nfact, no, npoli, nf, npa, npr))
 " 2>&1 | grep CLEANUP | tail -1
 }
 
@@ -690,7 +694,7 @@ BODY='{"amount":"32.00","method":"cash"}'
 req "B 部分付款 32.00" 201 "$OUT/payB1.json" -X POST "$BASE/api/finance/payables/$PAYB/pay/" "${C[@]}" -d "$BODY"
 ast_eq "B 应付 partial" "partial" "$(jget "$OUT/payB1.json" "['payable']['status']")"
 ast_eq "B 未付 100.00" "100.00" "$(jget "$OUT/payB1.json" "['payable']['outstanding']")"
-req "B 付款流水" 200 "$OUT/pmts.json" "${C[@]}" "$BASE/api/finance/payments/?payable_id=$PAYB"
+req "B 付款流水" 200 "$OUT/pmts.json" "${C[@]}" "$BASE/api/finance/payables/$PAYB/payments/"
 ast_eq "B 流水 1 条" "1" "$(jget "$OUT/pmts.json" "['count']")"
 
 echo "== 42. [P2-5] 删除守卫 =="

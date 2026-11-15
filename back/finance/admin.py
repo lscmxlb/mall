@@ -2,11 +2,13 @@ from django.contrib import admin
 
 from .models import (
     AccountingProfile,
+    Allocation,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
     Payable,
-    PayablePayment,
+    Payment,
+    Receivable,
     TaxRate,
 )
 
@@ -46,7 +48,25 @@ class PayableAdmin(admin.ModelAdmin):
     list_select_related = ['partner', 'purchase_order']
 
 
-@admin.register(PayablePayment)
-class PayablePaymentAdmin(admin.ModelAdmin):
-    list_display = ['payable', 'amount', 'method', 'paid_at', 'operator']
-    list_select_related = ['payable', 'operator']
+@admin.register(Receivable)
+class ReceivableAdmin(admin.ModelAdmin):
+    list_display = ['code', 'partner', 'sales_invoice', 'amount', 'received_amount', 'status', 'due_date']
+    list_filter = ['status']
+    search_fields = ['code', 'partner__name']
+    list_select_related = ['partner', 'sales_invoice']
+
+
+@admin.register(Payment)
+class PaymentAdmin(admin.ModelAdmin):
+    list_display = ['doc_no', 'direction', 'partner', 'amount', 'method', 'doc_date', 'doc_status', 'posted']
+    list_filter = ['direction', 'method', 'doc_status', 'posted']
+    search_fields = ['doc_no', 'partner__name']
+    list_select_related = ['partner']
+
+
+@admin.register(Allocation)
+class AllocationAdmin(admin.ModelAdmin):
+    list_display = ['doc_no', 'partner', 'doc_date', 'doc_status', 'posted']
+    list_filter = ['doc_status', 'posted']
+    search_fields = ['doc_no', 'partner__name']
+    list_select_related = ['partner']
