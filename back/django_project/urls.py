@@ -102,6 +102,7 @@ urlpatterns = [
     # Phase 0 URLs
     path('api/finance/', include('finance.urls')),
     path('api/common/', include('common_doc.urls')),
+    path('api/accounting/', include('accounting.urls')),
     # Phase 2 URLs
     path('api/partners/', include('partners.urls')),
     path('api/purchase/', include('purchase.urls')),

@@ -92,6 +92,8 @@ INSTALLED_APPS = [
     # M0 基础设施（D26 统一单据框架 / D30 Celery 调度）
     'common_doc',
     'scheduling',
+    # M1 财务会计（Compiere 复刻，spec §5）
+    'accounting',
 ]
 
 MIDDLEWARE = [

@@ -24,6 +24,10 @@ class AccountingProfile(models.Model):
     taxpayer_type = models.CharField(max_length=20, choices=Taxpayer.choices, default=Taxpayer.SMALL_SCALE, verbose_name='纳税人身份')
     currency = models.CharField(max_length=10, default='CNY', verbose_name='结算货币')
     costing_method = models.CharField(max_length=20, choices=Costing.choices, default=Costing.MOVING_AVERAGE, verbose_name='成本计价方法')
+    acct_schema = models.ForeignKey(
+        'accounting.AcctSchema', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='profiles', verbose_name='会计方案',
+    )
     opened_at = models.DateTimeField(null=True, blank=True, verbose_name='开账时间')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -319,6 +319,13 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 
 > 设计参考：Compiere `serverRoot/src/main/server/org/compiere/acct/`（Doc/Fact/FactLine/Doc_*）、`base/.../report/`（FinReport/TrialBalance）、`ad/.../model/MAcctSchema/MAccount/MElementValue`。
 
+**M1 定稿决策（2026-11-15 产品负责人拍板）**：
+
+- **科目体系**：《企业会计准则》应用指南汇编 **2024**（现行有效；含合同资产/合同负债/使用权资产/租赁负债等新准则科目）。2026 修订征求意见稿（2027 生效）暂不采用。种子直接内置（`accounting/migrations/0002_seed_cn_accounts.py`，约 140 个科目，一级四位码 + 明细六/八位码），不落 JSON fixture。
+- **发票范围**：M1 内补**最小进销发票**（采购发票/销售发票各一张单据模型），与收发货分离；发票是应付/应收与税额过账的依据。
+- **过账触发**：**同步过账 + 异步补偿**——单据 action 事务内同步生成 Fact，失败不阻断业务但落补偿任务由 Celery 重试；不得出现业务成功而总账长期缺失。
+- **商城 B2C 订单**：M1 即接入自动过账（下单/支付/退款按 §5.4 适配器生成分录），不只做 B2B。
+
 ### 5.1 数据模型映射
 
 | Compiere 表 | 新模型 | 说明 |
@@ -345,9 +352,11 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 
 ### 5.2 科目表 / 会计方案 / 期间
 
-- 预置**中国会计准则科目表**（Compiere 种子只有 US/DE/ES/FR/IT，需自备；放 `accounting/fixtures/cn_accounts.json`）。
-- `AcctSchema` 每租户可多套（主账套+管理账套），`AccountingProfile`（现有）升级为关联 AcctSchema。
-- 期间控制：单据过账前校验期间开放；期末结账关闭期间；年结结转损益到权益。
+- 预置**中国会计准则科目表**（Compiere 种子只有 US/DE/ES/FR/IT，需自备）：已落 `accounting/migrations/0002_seed_cn_accounts.py`（2024 应用指南汇编，一级四位 + 明细六/八位，含 合同资产 1124 / 合同负债 2203 / 使用权资产 1606 / 租赁负债 2702 等），并按控制库跳过、可逆；同一迁移种下「主账套」（CNY、移动加权平均）+ 20 项默认科目映射 + 当年 12 个期间。
+- `AcctSchema` 每租户可多套（主账套+管理账套，`is_default` 唯一由 `save()` 保证），`AccountingProfile` 已加 `acct_schema` 外键（`finance.0006`）。
+- 默认科目映射 `SchemaDefaultAccount` 只允许明细且启用的科目；`accounting.services.resolve_account()` 是过账引擎唯一取科目入口，缺失/汇总/停用均报错。
+- 期间控制：单据过账前经 `period_is_open(business_date, doc_type)` 校验；`PeriodControl` 可按单据类型覆盖期间开闭；关闭/重开/永久关闭走服务层守卫。
+- 年结结转损益到权益在 M1-6 落地。
 
 ### 5.3 凭证与总账
 
@@ -801,7 +810,7 @@ M0 基础设施(PG/Celery/单据框架/UOM/汇率/数据权限/审计diff)
 
 | # | 风险/问题 | 应对 |
 |---|---|---|
-| 1 | 中国会计准则科目表需自备（Compiere 种子无 CN） | M1 预置 `cn_accounts.json`，请财务确认科目体系 |
+| 1 | 中国会计准则科目表需自备（Compiere 种子无 CN） | 已在 M1-1 内置 2024 应用指南汇编科目表与主账套默认映射；财务可在 admin 科目表页调整 |
 | 2 | Compiere POS 结账/资产折旧是半成品 | 标 `[增强]` 自研，不照搬；POS 复用现有支付网关 |
 | 3 | 双状态机兼容（旧 status + 新 doc_status） | 影子字段+信号同步，旧前端/E2E 不破 |
 | 4 | SQLite→PG 迁移数据一致性 | 逐租户 dump/load + 行数/聚合校验，SQLite 归档 |

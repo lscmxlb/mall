@@ -146,6 +146,26 @@ export const currencyApi = {
   convert: (params: Record<string, any>) => apiClient.get('/common/fx/convert/', params),
 };
 
+export const accountingApi = {
+  accounts: (params?: Record<string, any>) => apiClient.get('/accounting/accounts/', params),
+  createAccount: (data: any) => apiClient.post('/accounting/accounts/create/', data),
+  updateAccount: (id: number, data: any) => apiClient.put(`/accounting/accounts/${id}/`, data),
+  deleteAccount: (id: number) => apiClient.delete(`/accounting/accounts/${id}/`),
+  schemas: (params?: Record<string, any>) => apiClient.get('/accounting/schemas/', params),
+  createSchema: (data: any) => apiClient.post('/accounting/schemas/create/', data),
+  updateSchema: (id: number, data: any) => apiClient.put(`/accounting/schemas/${id}/`, data),
+  deleteSchema: (id: number) => apiClient.delete(`/accounting/schemas/${id}/`),
+  schemaDefaults: (id: number) => apiClient.get(`/accounting/schemas/${id}/defaults/`),
+  saveSchemaDefaults: (id: number, defaults: Record<string, number>) =>
+    apiClient.put(`/accounting/schemas/${id}/defaults/`, { defaults }),
+  periods: (params?: Record<string, any>) => apiClient.get('/accounting/periods/', params),
+  ensurePeriodYear: (year: number) => apiClient.post('/accounting/periods/ensure-year/', { year }),
+  periodAction: (id: number, action: 'close' | 'reopen' | 'permanently_close') =>
+    apiClient.post(`/accounting/periods/${id}/action/`, { action }),
+  setPeriodControl: (id: number, data: { doc_type: string; status: 'open' | 'closed' }) =>
+    apiClient.post(`/accounting/periods/${id}/controls/`, data),
+};
+
 export const staffApi = {
   list: (params?: Record<string, any>) => apiClient.get('/roles/staff/', params),
   updateScope: (userId: number, data: { org_id?: number | null; department_id?: number | null }) =>

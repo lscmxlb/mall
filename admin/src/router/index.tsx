@@ -112,6 +112,9 @@ import SpecManagement from '../views/products/SpecManagement';
 import PartnerManagement from '../views/purchase/PartnerManagement';
 import PurchaseOrderManagement from '../views/purchase/PurchaseOrderManagement';
 import PayableManagement from '../views/finance/PayableManagement';
+import AccountManagement from '../views/finance/AccountManagement';
+import AcctSchemaManagement from '../views/finance/AcctSchemaManagement';
+import PeriodManagement from '../views/finance/PeriodManagement';
 import PolicyManagement from '../views/workflow/PolicyManagement';
 
 // Phase 3 生产 P3-5 - 新增
@@ -232,6 +235,9 @@ const router = createBrowserRouter([
       { path: 'partners', element: <PartnerManagement /> },
       { path: 'purchase/orders', element: <PurchaseOrderManagement /> },
       { path: 'payables', element: <PayableManagement /> },
+      { path: 'finance/accounts', element: <AccountManagement /> },
+      { path: 'finance/schemas', element: <AcctSchemaManagement /> },
+      { path: 'finance/periods', element: <PeriodManagement /> },
       { path: 'workflow/policies', element: <PolicyManagement /> },
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },
