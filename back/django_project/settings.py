@@ -258,6 +258,12 @@ CACHES = {
     }
 }
 
+# data_visualization 的 Redis 缓存（CacheService 读这四个），容器里宿主名是 redis 不是 localhost
+REDIS_HOST = os.environ.get('REDIS_HOST', 'localhost')
+REDIS_PORT = int(os.environ.get('REDIS_PORT', 6379))
+REDIS_DB = int(os.environ.get('REDIS_DB', 0))
+REDIS_PASSWORD = os.environ.get('REDIS_PASSWORD') or None
+
 # Configuration cache timeout
 CONFIG_CACHE_TIMEOUT = 3600
 

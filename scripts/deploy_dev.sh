@@ -96,7 +96,7 @@ echo "== 迁移：租户平面 + 控制平面 + 全租户 =="
 # exec 的 -T 会转发 stdin；脚本经 ssh 调用时 stdin 是会话通道，必须堵住
 $COMPOSE exec -T backend python manage.py migrate --noinput </dev/null
 $COMPOSE exec -T backend python manage.py migrate --database=control --noinput </dev/null
-$COMPOSE exec -T backend python manage.py migrate_all_tenants --noinput </dev/null
+$COMPOSE exec -T backend python manage.py migrate_all_tenants </dev/null
 
 echo "== collectstatic =="
 $COMPOSE exec -T backend python manage.py collectstatic --noinput </dev/null

@@ -20,6 +20,8 @@ x-back-env: &back-env
   CELERY_BROKER_URL: redis://redis:6379/0
   CELERY_RESULT_BACKEND: redis://redis:6379/1
   CELERY_TASK_ALWAYS_EAGER: 'false'
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?需在 .env 设置 DJANGO_SECRET_KEY}
   # dev 测试服保留 DEBUG=true：支付/短信/OSS/抖音插件的确定性 mock 依赖它
   DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
