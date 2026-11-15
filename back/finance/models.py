@@ -274,6 +274,8 @@ class Receivable(models.Model):
     )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.UNPAID, verbose_name='状态')
     due_date = models.DateField(null=True, blank=True, verbose_name='到期日')
+    dunning_level = models.PositiveSmallIntegerField(default=0, verbose_name='催收级别')
+    last_dunned_at = models.DateTimeField(null=True, blank=True, verbose_name='最近催收时间')
     note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
     org = models.ForeignKey(
         'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
@@ -1052,3 +1054,96 @@ class TaxDeclarationLine(models.Model):
 
     def __str__(self):
         return f'{self.declaration} 税率 {self.rate}'
+
+
+class Dunning(models.Model):
+    """催收级别（对标 C_Dunning）：按逾期天数分档，费用/利息按未结金额百分比计。"""
+
+    code = models.CharField(max_length=20, unique=True, verbose_name='级别编码')
+    name = models.CharField(max_length=100, verbose_name='级别名称')
+    level = models.PositiveSmallIntegerField(unique=True, verbose_name='级别序号')
+    days_from = models.PositiveIntegerField(default=1, verbose_name='逾期起（天）')
+    days_to = models.PositiveIntegerField(null=True, blank=True, verbose_name='逾期止（天）')
+    fee_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=0, verbose_name='催收费用率（%）',
+    )
+    interest_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=0, verbose_name='逾期利息率（%）',
+    )
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='说明')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '催收级别'
+        verbose_name_plural = '催收级别'
+        ordering = ['level']
+
+    def __str__(self):
+        return f'{self.name}（逾期 {self.days_from} 天起）'
+
+
+class DunningRun(models.Model):
+    """催收批次（对标 C_DunningRun）：一次批量生成催收函。"""
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='批次号')
+    run_date = models.DateField(verbose_name='执行日期')
+    as_of_date = models.DateField(verbose_name='账龄截止日')
+    dunning = models.ForeignKey(
+        Dunning, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='runs', verbose_name='催收级别',
+    )
+    total_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0, verbose_name='催收金额')
+    total_fee = models.DecimalField(max_digits=16, decimal_places=2, default=0, verbose_name='催收费用')
+    total_interest = models.DecimalField(max_digits=16, decimal_places=2, default=0, verbose_name='逾期利息')
+    line_count = models.PositiveIntegerField(default=0, verbose_name='单据数')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='dunning_runs', verbose_name='所属组织',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='dunning_runs_created', verbose_name='执行人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '催收批次'
+        verbose_name_plural = '催收批次'
+        ordering = ['-run_date', '-id']
+
+    def __str__(self):
+        return f'{self.doc_no}（{self.line_count} 单）'
+
+
+class DunningRunLine(models.Model):
+    """催收明细（对标 C_DunningRunEntry）：快照往来单位/单号/金额，保留函件正文。"""
+
+    run = models.ForeignKey(
+        DunningRun, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='催收批次',
+    )
+    receivable = models.ForeignKey(
+        Receivable, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='dunning_lines', verbose_name='应收单',
+    )
+    partner_name = models.CharField(max_length=100, verbose_name='往来单位')
+    doc_no = models.CharField(max_length=50, blank=True, default='', verbose_name='应收单号')
+    due_date = models.DateField(null=True, blank=True, verbose_name='到期日')
+    days_overdue = models.PositiveIntegerField(default=0, verbose_name='逾期天数')
+    level = models.PositiveSmallIntegerField(default=0, verbose_name='催收级别')
+    open_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='未结金额')
+    fee = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='催收费用')
+    interest = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='逾期利息')
+    letter_text = models.TextField(blank=True, default='', verbose_name='催收函正文')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '催收明细'
+        verbose_name_plural = '催收明细'
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.doc_no} {self.partner_name} {self.open_amount}'

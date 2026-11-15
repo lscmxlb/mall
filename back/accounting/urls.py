@@ -30,4 +30,9 @@ urlpatterns = [
     path('invoices/<int:pk>/repost/', views.invoice_repost, name='accounting_invoice_repost'),
     path('ledger/summary/', views.ledger_summary, name='accounting_ledger_summary'),
     path('ledger/lines/', views.ledger_detail, name='accounting_ledger_detail'),
+    path('reports/trial-balance/', views.report_trial_balance, name='accounting_report_trial_balance'),
+    path('reports/balance-sheet/', views.report_balance_sheet, name='accounting_report_balance_sheet'),
+    path('reports/income-statement/', views.report_income_statement, name='accounting_report_income_statement'),
+    path('periods/<int:pk>/closing/', views.period_close_with_checks, name='accounting_period_closing'),
+    path('year-end/', views.year_end_close, name='accounting_year_end'),
 ]

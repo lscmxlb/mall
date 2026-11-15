@@ -138,6 +138,11 @@ def reverse_journal(journal):
 
     today = timezone.localdate()
     period = period_is_open(today, journal.doc_type)
+    description = f'冲销 {journal.doc_no}'
+    if journal.description.startswith('[结转]'):
+        description = f'[结转冲销] {journal.doc_no}'
+    elif journal.description.startswith('[年结]'):
+        description = f'[年结冲销] {journal.doc_no}'
     reversal = Fact.objects.create(
         doc_type=journal.doc_type,
         doc_id=journal.pk,
@@ -150,7 +155,7 @@ def reverse_journal(journal):
         period=period,
         currency=original.currency,
         conversion_rate=original.conversion_rate,
-        description=f'冲销 {journal.doc_no}',
+        description=description,
         org=journal.org,
         created_by=journal.created_by,
     )

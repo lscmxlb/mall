@@ -184,6 +184,13 @@ export const accountingApi = {
   repostInvoice: (id: number) => apiClient.post(`/accounting/invoices/${id}/repost/`),
   ledgerSummary: (params?: Record<string, any>) => apiClient.get('/accounting/ledger/summary/', params),
   ledgerLines: (params?: Record<string, any>) => apiClient.get('/accounting/ledger/lines/', params),
+  // 报表与结账（M1-6）
+  trialBalance: (params?: Record<string, any>) => apiClient.get('/accounting/reports/trial-balance/', params),
+  balanceSheet: (params?: Record<string, any>) => apiClient.get('/accounting/reports/balance-sheet/', params),
+  incomeStatement: (params?: Record<string, any>) =>
+    apiClient.get('/accounting/reports/income-statement/', params),
+  closePeriodWithChecks: (id: number) => apiClient.post(`/accounting/periods/${id}/closing/`, {}),
+  yearEndClose: (year: number) => apiClient.post('/accounting/year-end/', { year }),
 };
 
 export const staffApi = {
@@ -585,6 +592,24 @@ export const allocationApi = {
   list: (params?: Record<string, any>) => apiClient.get('/finance/allocations/', params),
   detail: (id: number) => apiClient.get(`/finance/allocations/${id}/`),
   create: (data: any) => apiClient.post('/finance/allocations/', data),
+};
+
+// 账龄分析 / 催收（M1-6）
+export const agingApi = {
+  report: (params: { direction: 'receivable' | 'payable'; as_of?: string; org?: number }) =>
+    apiClient.get('/finance/reports/aging/', params),
+};
+
+export const dunningApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/dunnings/', params),
+  create: (data: any) => apiClient.post('/finance/dunnings/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/finance/dunnings/${id}/`, data),
+  remove: (id: number) => apiClient.delete(`/finance/dunnings/${id}/`),
+  runs: (params?: Record<string, any>) => apiClient.get('/finance/dunning-runs/', params),
+  createRun: (data: { as_of_date?: string; dunning?: number | null; org?: number | null; note?: string }) =>
+    apiClient.post('/finance/dunning-runs/', data),
+  runDetail: (id: number) => apiClient.get(`/finance/dunning-runs/${id}/`),
+  letterUrl: (id: number) => `/api/finance/dunning-runs/${id}/letter/`,
 };
 
 // 银行 / 现金 / 税 API（spec §5.6 §5.7）

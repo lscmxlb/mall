@@ -683,3 +683,152 @@ def ledger_detail(request):
     schema = ctx.pop('schema')
     rows, total = ledger.ledger_lines(schema, limit=limit, **ctx)
     return Response({'results': rows, 'count': total, 'limit': limit})
+
+
+# ---------------------------------------------------------------- 财务报表 / 结账
+
+
+def _report_org(request):
+    value = request.query_params.get('org')
+    if not value:
+        return None
+    from roles.models import Org
+
+    org = Org.objects.filter(pk=value).first()
+    if org is None:
+        raise services.AccountingError('组织不存在')
+    return org
+
+
+def _parse_report_date(value):
+    from datetime import date
+
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise services.AccountingError(f'日期格式不正确：{value}') from exc
+
+
+def _report_range(request):
+    """报表区间：优先 year/period_no，其次 date_from/date_to，默认本年至今。"""
+    from datetime import date
+
+    year = request.query_params.get('year')
+    period_no = request.query_params.get('period_no')
+    if year:
+        try:
+            year = int(year)
+        except (TypeError, ValueError) as exc:
+            raise services.AccountingError('year 必须是整数') from exc
+        if period_no:
+            try:
+                period_no = int(period_no)
+            except (TypeError, ValueError) as exc:
+                raise services.AccountingError('period_no 必须是整数') from exc
+            period = Period.objects.filter(year=year, period_no=period_no).first()
+            if period is None:
+                raise services.AccountingError(f'{year}-{period_no:02d} 期间不存在')
+            return period.start_date, period.end_date, period
+        return date(year, 1, 1), date(year, 12, 31), None
+    date_from = request.query_params.get('date_from')
+    date_to = request.query_params.get('date_to')
+    if date_from or date_to:
+        start = _parse_report_date(date_from) if date_from else None
+        end = _parse_report_date(date_to) if date_to else date.today()
+        if start is not None and start > end:
+            raise services.AccountingError('date_from 不能晚于 date_to')
+        return start, end, None
+    today = date.today()
+    return date(today.year, 1, 1), today, None
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:report:view')
+def report_trial_balance(request):
+    from . import reports
+
+    try:
+        schema = services.default_schema()
+        date_from, date_to, period = _report_range(request)
+        org = _report_org(request)
+        data = reports.trial_balance(
+            schema, date_from=date_from, date_to=date_to, org=org,
+        )
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    data.update({'schema': schema.name, 'period': str(period) if period else None})
+    return Response(data)
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:report:view')
+def report_balance_sheet(request):
+    from . import reports
+
+    try:
+        schema = services.default_schema()
+        as_of = request.query_params.get('as_of')
+        if as_of:
+            as_of = _parse_report_date(as_of)
+        else:
+            _start, as_of, _period = _report_range(request)
+        org = _report_org(request)
+        data = reports.balance_sheet(schema, as_of, org=org)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    data.update({'schema': schema.name})
+    return Response(data)
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:report:view')
+def report_income_statement(request):
+    from . import reports
+
+    try:
+        schema = services.default_schema()
+        date_from, date_to, period = _report_range(request)
+        org = _report_org(request)
+        data = reports.income_statement(
+            schema, date_from=date_from, date_to=date_to, org=org,
+        )
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    data.update({'schema': schema.name, 'period': str(period) if period else None})
+    return Response(data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:period:close')
+def period_close_with_checks(request, pk):
+    from . import closing
+
+    period = Period.objects.filter(pk=pk).first()
+    if period is None:
+        return Response({'error': '会计期间不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        result = closing.close_period_with_checks(period, operator=request.user)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    return Response(result)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:period:close')
+def year_end_close(request):
+    from . import closing
+
+    try:
+        year = int(request.data.get('year'))
+    except (TypeError, ValueError):
+        return _bad_request({'error': 'year 必须是整数'})
+    try:
+        result = closing.year_end_close(year, operator=request.user)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    return Response(result)

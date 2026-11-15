@@ -19,6 +19,9 @@ from .models import (
     BankStatementLine,
     Cash,
     CashBook,
+    Dunning,
+    DunningRun,
+    DunningRunLine,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
@@ -47,6 +50,9 @@ from .serializers import (
     CashBookSerializer,
     CashCreateSerializer,
     CashSerializer,
+    DunningRunDetailSerializer,
+    DunningRunSerializer,
+    DunningSerializer,
     OpeningFundItemSerializer,
     OpeningInventoryItemSerializer,
     OpeningReceivablePayableSerializer,
@@ -1123,3 +1129,154 @@ def tax_summary(request):
     if period is None:
         return Response({'error': '会计期间不存在'}, status=400)
     return Response(period_tax_summary(period))
+
+
+
+# ---------------------------------------------------------------- 报表 / 催收（M1-6）
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('accounting:report:view')
+def aging_report_view(request):
+    from datetime import date
+
+    from .aging import aging_report
+
+    direction = request.query_params.get('direction') or 'receivable'
+    if direction not in ('receivable', 'payable'):
+        return Response({'error': 'direction 只能是 receivable / payable'}, status=400)
+    as_of = date.today()
+    if request.query_params.get('as_of'):
+        try:
+            as_of = date.fromisoformat(request.query_params['as_of'])
+        except ValueError:
+            return Response({'error': 'as_of 日期格式不正确'}, status=400)
+    org = None
+    if request.query_params.get('org'):
+        from roles.models import Org
+
+        org = Org.objects.filter(pk=request.query_params['org']).first()
+        if org is None:
+            return Response({'error': '组织不存在'}, status=400)
+    return Response(aging_report(direction=direction, as_of=as_of, org=org))
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:dunning:view')
+def dunning_list(request):
+    qs = Dunning.objects.all()
+    return Response({'results': DunningSerializer(qs, many=True).data, 'count': qs.count()})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:dunning:manage')
+def dunning_create(request):
+    serializer = DunningSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    serializer.save()
+    return Response(serializer.data, status=201)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def dunning_detail(request, pk):
+    denied = _has_key(
+        request, 'finance:dunning:view' if request.method == 'GET' else 'finance:dunning:manage',
+    )
+    if denied is not None:
+        return denied
+    dunning = Dunning.objects.filter(pk=pk).first()
+    if dunning is None:
+        return Response({'error': '催收级别不存在'}, status=404)
+    if request.method == 'GET':
+        return Response(DunningSerializer(dunning).data)
+    if request.method == 'DELETE':
+        if DunningRun.objects.filter(dunning=dunning).exists():
+            return Response({'error': '该级别已有催收批次，不能删除，请改为停用'}, status=400)
+        dunning.delete()
+        return Response(status=204)
+    serializer = DunningSerializer(dunning, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    serializer.save()
+    return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def dunning_run_list(request):
+    """催收批次：列表 / 执行催收。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:dunning:view')
+        if denied is not None:
+            return denied
+        qs = DunningRun.objects.select_related('dunning', 'created_by').all()
+        return Response({
+            'results': DunningRunSerializer(qs, many=True).data, 'count': qs.count(),
+        })
+
+    denied = _has_key(request, 'finance:dunning:run')
+    if denied is not None:
+        return denied
+    from datetime import date
+
+    from .dunning import DunningError, run_dunning
+
+    as_of = date.today()
+    if request.data.get('as_of_date'):
+        try:
+            as_of = date.fromisoformat(request.data['as_of_date'])
+        except ValueError:
+            return Response({'error': 'as_of_date 日期格式不正确'}, status=400)
+    dunning = None
+    if request.data.get('dunning'):
+        dunning = Dunning.objects.filter(pk=request.data['dunning']).first()
+        if dunning is None:
+            return Response({'error': '催收级别不存在'}, status=400)
+    org = None
+    if request.data.get('org'):
+        from roles.models import Org
+
+        org = Org.objects.filter(pk=request.data['org']).first()
+        if org is None:
+            return Response({'error': '组织不存在'}, status=400)
+    try:
+        run = run_dunning(as_of=as_of, dunning=dunning, org=org, operator=request.user)
+    except DunningError as exc:
+        return Response({'error': str(exc)}, status=400)
+    return Response(DunningRunSerializer(run).data, status=201)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:dunning:view')
+def dunning_run_detail(request, pk):
+    run = DunningRun.objects.select_related('dunning', 'created_by').filter(pk=pk).first()
+    if run is None:
+        return Response({'error': '催收批次不存在'}, status=404)
+    return Response(DunningRunDetailSerializer(run).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:dunning:view')
+def dunning_run_letter(request, pk):
+    from django.http import HttpResponse
+
+    from .dunning import letter_document
+
+    run = DunningRun.objects.filter(pk=pk).first()
+    if run is None:
+        return Response({'error': '催收批次不存在'}, status=404)
+    line = None
+    line_id = request.query_params.get('line')
+    if line_id:
+        line = DunningRunLine.objects.filter(pk=line_id, run=run).first()
+        if line is None:
+            return Response({'error': '催收明细不存在'}, status=404)
+    text = letter_document(run, line)
+    return HttpResponse(text, content_type='text/plain; charset=utf-8')

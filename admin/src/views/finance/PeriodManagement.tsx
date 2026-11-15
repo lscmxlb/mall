@@ -82,6 +82,32 @@ const PeriodManagement: React.FC = () => {
     }
   };
 
+  const closeWithChecks = async (record: PeriodRow) => {
+    try {
+      const res: any = await accountingApi.closePeriodWithChecks(record.id);
+      const data = res.data || {};
+      message.success(
+        `${data.period || record.label} 已结账，损益结转凭证 ${data.journal_no || '-'}，利润 ${data.profit || '0.00'}`,
+      );
+      fetchRows();
+    } catch (e: any) {
+      message.error(e.message || '结账失败');
+    }
+  };
+
+  const yearEnd = async () => {
+    try {
+      const res: any = await accountingApi.yearEndClose(year);
+      const data = res.data || {};
+      message.success(
+        `${data.year} 年结完成：关闭 ${data.closed ?? 0} 个期间，年结凭证 ${data.year_end_journal_no || '-'}`,
+      );
+      fetchRows();
+    } catch (e: any) {
+      message.error(e.message || '年结失败');
+    }
+  };
+
   const openControl = (record: PeriodRow) => {
     setControlPeriod(record);
     controlForm.resetFields();
@@ -135,6 +161,21 @@ const PeriodManagement: React.FC = () => {
       width: 320,
       render: (_: any, record: PeriodRow) => (
         <Space>
+          <Permission required="accounting:period:close">
+            <Popconfirm
+              title={`结账将做试算校验、草稿检查并结转损益，确认关闭 ${record.label}？`}
+              onConfirm={() => closeWithChecks(record)}
+            >
+              <Button
+                size="small"
+                type="primary"
+                ghost
+                disabled={record.status !== 'open'}
+              >
+                结账（含校验）
+              </Button>
+            </Popconfirm>
+          </Permission>
           <Permission required="accounting:period:update">
             <Button
               size="small"
@@ -142,7 +183,7 @@ const PeriodManagement: React.FC = () => {
               disabled={record.status !== 'open'}
               onClick={() => runAction(record, 'close')}
             >
-              关闭
+              直接关闭
             </Button>
           </Permission>
           <Permission required="accounting:period:update">
@@ -186,7 +227,15 @@ const PeriodManagement: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={fetchRows}>刷新</Button>
           <Permission required="accounting:period:create">
-            <Button type="primary" onClick={ensureYear}>生成年度期间</Button>
+            <Button onClick={ensureYear}>生成年度期间</Button>
+          </Permission>
+          <Permission required="accounting:period:close">
+            <Popconfirm
+              title={`年结将关闭 ${year} 年 1-12 月并结转本年利润到未分配利润，确认执行？`}
+              onConfirm={yearEnd}
+            >
+              <Button type="primary" danger>年度结账</Button>
+            </Popconfirm>
           </Permission>
         </Space>
       </div>

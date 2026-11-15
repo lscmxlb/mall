@@ -356,7 +356,7 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 - `AcctSchema` 每租户可多套（主账套+管理账套，`is_default` 唯一由 `save()` 保证），`AccountingProfile` 已加 `acct_schema` 外键（`finance.0006`）。
 - 默认科目映射 `SchemaDefaultAccount` 只允许明细且启用的科目；`accounting.services.resolve_account()` 是过账引擎唯一取科目入口，缺失/汇总/停用均报错。
 - 期间控制：单据过账前经 `period_is_open(business_date, doc_type)` 校验；`PeriodControl` 可按单据类型覆盖期间开闭；关闭/重开/永久关闭走服务层守卫。
-- 年结结转损益到权益在 M1-6 落地。
+- 年结结转损益到权益已在 M1-6 落地（月结/年结见 §5.10）。
 
 ### 5.3 凭证与总账
 
@@ -486,13 +486,36 @@ accounting.post(doc):
 
 - 报表定义配置化（对标 PA_Report/ReportLine/ReportColumn），支持按组织/期间/段值过滤，导出 PDF/Excel。
 
+已落地（M1-6，`finance.0013–0014` / `core.0014` / `roles.0025`）：
+
+- **报表引擎 `accounting/reports.py`**：统一从 `FactLine` 本位币发生额聚合（仅 `posting_type=ACTUAL`），与总账同源；`exclude_closing=True` 时按 `fact.description` 前缀 `[结转]`/`[年结]`/`[结转冲销]`/`[年结冲销]` 排除结账派生分录，保证资产负债表/利润表在关期后仍反映真实损益。支持 `date_from/date_to/org` 过滤，金额统一输出两位小数字符串。
+- **试算平衡表**：按期初（全量累计 − 本期）、本期发生额、期末净额（按科目方向拆分借方/贷方）列示，返回 `balanced`；**资产负债表**：资产含成本类科目，负债/权益按贷方取正，未结转损益以「本年利润（未结转）」列入权益，返回 `difference`/`balanced`；**利润表**：期间收入 − 费用 = 净利润。
+- **账龄分析 `finance/aging.py`**：按到期日与截止日分桶（未到期/1-30/31-60/61-90/90 天以上），仅统计未结清应收/应付，输出分桶汇总、按往来单位矩阵与逐单明细（单号/到期日/逾期天数/未结金额）；组织过滤仅作用于应收。
+- **REST**：`/api/accounting/reports/trial-balance/`、`balance-sheet/`、`income-statement/`（支持 `year`/`period_no`/`date_from`/`date_to`/`as_of`/`org`，权限键 `accounting:report:view`）；`/api/finance/reports/aging/?direction=receivable|payable&as_of=&org=`（权限键 `finance:dunning:view`）。
+- **admin**：`/finance/reports` 财务报表页（试算平衡表/资产负债表/利润表/账龄分析四个 Tab，年/期间/截止日/方向筛选，汇总统计、平衡标记与 CSV 导出），菜单随 `roles.0025` 种下。
+- **测试**：`accounting/tests/test_reports.py` 9 项（试算/明细账、利润表、资产负债表 213/113/100、关期拦截、重开重结利润不重复、年结 12 期 + 次年期间 + 利润净额 0、API 权限与结账端点）；`finance/tests_reports_dunning.py` 6 项（账龄桶 400/100/200/300、应付桶、催收级别/显式级别、无逾期不生成、API 含催收函与删除）。
+
 ### 5.10 期末结账 / 年结
 
 - 期间关闭（禁过账）、试算校验、损益结转（收入/费用→本年利润→未分配利润）、年结生成下年期初。
 
+已落地（M1-6，`accounting/closing.py`）：
+
+- **月结 `close_period_with_checks`**：校验期间为开放、无未完成草稿凭证、试算平衡后，生成 `[结转]` 损益结转凭证（收入转出、费用转出，差额转入「本年利润」，经 `SchemaDefaultAccount.CURRENT_YEAR_PROFIT` 取科目）并同步过账，随后关闭期间。
+- **重结幂等**：重开后再结时删除既有 `[结转]` 凭证及其 `Fact` 后重建，不做反向冲销，避免冲销分录落在当前日期期间而扭曲分期报表；结账凭证由报表按描述前缀排除。
+- **年结 `year_end_close(year)`**：依次月结 1–11 月，12 月月结后生成 `[年结]` 凭证将本年利润转入「未分配利润」（`RETAINED_EARNINGS`），确保下一年 12 个期间存在，最后以全年试算平衡校验。
+- **REST**：`POST /api/accounting/periods/<pk>/closing/`、`POST /api/accounting/year-end/`（权限键 `accounting:period:close`，菜单 333）；admin 期间页新增「结账（含校验）」（原「直接关闭」保留）与「年度结账」。
+
 ### 5.11 催收
 
 - `Dunning` 催收级别（逾期天数/费用/利息）、`DunningRun` 批量生成催收函（打印引擎）、回写应收催收状态。
+
+已落地（M1-6，`finance/dunning.py`）：
+
+- **级别**：`Dunning`（唯一编码/级别序号、逾期起止天数、催收费用率、逾期利息率、启停），种子 D1 1–30、D2 31–60、D3 61–90（费用 0.50%/利息 0.05%）、D4 91+（1.00%/0.10%）。
+- **执行批次**：`run_dunning(as_of, dunning=None, org=None)` 仅处理未结清且已逾期的应收；不指定级别时按逾期天数自动匹配启用级别，指定级别时跳过区间外单据；按未结金额计算费用/利息，生成 `DunningRun`（DR 取号）+ 明细快照（往来单位/单号/到期日/逾期天数/级别/未结/费用/利息/催收函正文），并回写应收 `dunning_level`/`last_dunned_at`。
+- **催收函**：`letter_document(run, line=None)` 生成批次或单笔纯文本催收函，含到期日、逾期天数、未结金额、费率与利息。
+- **REST / admin**：`/api/finance/dunnings*`（列表/新建/维护/删除，删除有批次引用时拒绝并提示停用）、`/api/finance/dunning-runs*`（列表/执行/详情）、`/api/finance/dunning-runs/<pk>/letter/?line=`（text/plain）；权限键 `finance:dunning:view|manage|run`；admin `/finance/dunnings` 催收管理页（催收级别 CRUD + 批次列表 + 执行催收 + 明细抽屉 + 催收函预览/复制），菜单 45/451/452 随 `roles.0025` 种下。
 
 ### 5.12 M1 验收标准
 

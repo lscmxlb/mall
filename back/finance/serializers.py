@@ -13,6 +13,9 @@ from .models import (
     Cash,
     CashBook,
     CashLine,
+    Dunning,
+    DunningRun,
+    DunningRunLine,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
@@ -488,3 +491,50 @@ class TaxDeclarationSerializer(serializers.ModelSerializer):
 
     def get_period_label(self, obj):
         return f'{obj.period.year}-{obj.period.period_no:02d}'
+
+
+class DunningSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Dunning
+        fields = [
+            'id', 'code', 'name', 'level', 'days_from', 'days_to',
+            'fee_percent', 'interest_percent', 'is_active', 'note',
+        ]
+
+    def validate(self, attrs):
+        from_days = attrs.get('days_from', getattr(self.instance, 'days_from', 1))
+        to_days = attrs.get('days_to', getattr(self.instance, 'days_to', None))
+        if to_days is not None and to_days < from_days:
+            raise serializers.ValidationError({'days_to': '逾期止天数不能小于起天数'})
+        return attrs
+
+
+class DunningRunLineSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DunningRunLine
+        fields = [
+            'id', 'receivable', 'partner_name', 'doc_no', 'due_date',
+            'days_overdue', 'level', 'open_amount', 'fee', 'interest', 'letter_text',
+        ]
+
+
+class DunningRunSerializer(serializers.ModelSerializer):
+    dunning_name = serializers.CharField(source='dunning.name', read_only=True, default='')
+    created_by_name = serializers.CharField(
+        source='created_by.username', read_only=True, default='',
+    )
+
+    class Meta:
+        model = DunningRun
+        fields = [
+            'id', 'doc_no', 'run_date', 'as_of_date', 'dunning', 'dunning_name',
+            'total_amount', 'total_fee', 'total_interest', 'line_count', 'note',
+            'org', 'created_by', 'created_by_name', 'created_at',
+        ]
+
+
+class DunningRunDetailSerializer(DunningRunSerializer):
+    lines = DunningRunLineSerializer(many=True, read_only=True)
+
+    class Meta(DunningRunSerializer.Meta):
+        fields = DunningRunSerializer.Meta.fields + ['lines']

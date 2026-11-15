@@ -72,4 +72,12 @@ urlpatterns = [
         'tax-declarations/<int:pk>/file/', views.tax_declaration_file,
         name='tax_declaration_file',
     ),
+    # 账龄 / 催收（M1-6）
+    path('reports/aging/', views.aging_report_view, name='aging_report'),
+    path('dunnings/', views.dunning_list, name='dunning_list'),
+    path('dunnings/create/', views.dunning_create, name='dunning_create'),
+    path('dunnings/<int:pk>/', views.dunning_detail, name='dunning_detail'),
+    path('dunning-runs/', views.dunning_run_list, name='dunning_run_list'),
+    path('dunning-runs/<int:pk>/', views.dunning_run_detail, name='dunning_run_detail'),
+    path('dunning-runs/<int:pk>/letter/', views.dunning_run_letter, name='dunning_run_letter'),
 ]
