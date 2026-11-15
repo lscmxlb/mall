@@ -277,6 +277,13 @@ Compiere 真实九码（`serverRoot/src/main/server/org/compiere/acct/Doc.java:4
 - `audit/signals.py`：`pre_save` 取旧值，`changes` 记 `{field: {old, new}}`（替换现仅 `{'new': 全量}`）。
 - 控制平面审计：取消 `/console/` 期间无条件暂停，改为独立 control 审计表。
 
+> 实现口径（已落地）：
+> - `pre_save` 按**保存所用库**取旧值快照（`snapshot_instance`：跳过 `auto_now`，Decimal/日期/bytes 统一 JSON 安全化），`post_save` 只记真正变化的字段 `{field: {old, new}}`；无变化写 `changes=null`；取不到旧值（raw 写入等）退回 `{'new': 全量快照}`；`DELETE` 仍记 `{'deleted': 全量快照}`。
+> - 平面感知落点：`audit_on_control_plane()` 标记后写控制库 `console.ControlOperationLog`（表 `console_controloperationlog`，复用 `CONTROL_APP_LABELS` 路由；`console.0003_control_operation_log`，租户库记录迁移但跳过建表），默认写租户库 `audit.OperationLog`；用户按**主键**写入，避免 `/console/` 期间 `request.user` 来自 default 连接、日志行在 control 别名时被 `allow_relation` 拒绝；`ContentType` 在目标库解析，保证同库外键。
+> - `TenantRoutingMiddleware` 的 `/console/` 分支由 `suspend_audit()` 改为 `audit_on_control_plane()`，平台操作不再丢审计；`suspend_audit()` 仅保留给迁移/开通等目标库可能无审计表的系统写入。
+> - admin 操作日志详情按原样渲染 `changes` JSON，天然兼容新 diff 形状，前端零改动。
+> - 测试：`audit/tests.py` 15 项（创建/更新 diff/FK 变更/无变化/删除快照/暂停/无请求/JSON 安全化/控制平面写入与 diff/平面恢复）；真实中间件探针（`/console/` 新增域名绑定）验证控制库审计 1 条（动作/归属账号/IP/UA/描述）、租户库零新增。
+
 ### 4.5 UOM 计量单位（common_doc）
 
 - `UOM`（对标 C_UOM：名称/符号/精度/是否基础单位）、`UOMConversion`（C_UOM_Conversion：源/目标/乘率/除率）。

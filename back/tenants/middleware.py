@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.http import JsonResponse
 
-from audit.signals import suspend_audit
+from audit.signals import audit_on_control_plane
 
 from .models import Tenant
 from .modules import module_for_path
@@ -42,9 +42,8 @@ class TenantRoutingMiddleware:
         if request.path.startswith(CONSOLE_PATH_PREFIX):
             activate_control_plane()
             request.tenant = None
-            # 控制库无审计表：暂停审计信号，避免写失败污染控制平面业务事务；
-            # 平台操作审计待 audit 表双平面化后另行落地。
-            with suspend_audit():
+            # 平台操作写控制库独立审计表（console.ControlOperationLog）
+            with audit_on_control_plane():
                 return self.get_response(request)
         domain = request.get_host().lower().rstrip('.').split(':')[0]
         tenant = resolve_tenant(domain)
