@@ -472,6 +472,11 @@ accounting.post(doc):
 - 外币单据按 `ConversionRate` 折算；期末调汇。
 - `Budget` 预算编制+`BudgetControl` 控制（承诺/实际超预算预警/拦截）。
 - `Distribution` 费用按驱动因子分摊到组织/产品；`Fund` 专款专用限制。
+- **期末调汇**（`accounting/fx_revaluation.py`）：扫描未结清的外币应收/应付，按原始汇率与本位币对比、按期末日 `get_rate` 取期末汇率重估，差额走汇兑损益（`FX_GAIN_LOSS` 6604）；调汇凭证以 `[调汇]` 标记、可重建（重算先删本期旧 `[调汇]` 凭证与 Fact 再生成）；支持 `dry_run` 试算（返回逐单明细与收益/损失合计）；`close_period_with_checks` 与 `year_end_close`（12 月）自动先调汇再结转；API `POST /api/accounting/periods/<pk>/fx-revaluation/`（`accounting:fx:revalue`，`roles.0026` 菜单 334），admin 会计期间页「期末调汇」试算/执行弹窗；`accounting/tests/test_fx_revaluation.py` 9 项。
+- **预算与预算控制**（`accounting/models.py` 的 `Budget`/`BudgetLine`/`BudgetAlert` + `accounting/budget.py`）：`Budget` 按会计方案 + 年度 + 可选组织编制，控制模式 `off/warn/block`，状态 `draft/active/closed`；`BudgetLine` 为科目 × 期间（0=全年）预算金额；执行情况按科目自然方向（借方科目 借−贷、贷方科目 贷−借）聚合 ACTUAL 实际发生与草稿凭证承诺（排除当前单据），输出预算/实际/承诺/可用/超支/使用率；过账时按预算明细匹配行合计，`warn` 记录 `BudgetAlert`（同单据去重）、`block` 直接拒绝（`预算超支，禁止过账：…`）；`[结转]/[年结]/[结转冲销]/[年结冲销]/[调汇]/[分摊]` 派生凭证跳过控制；Journal/Invoice/Payment 在 `before_complete` 预检、过账引擎与 `post_journal` 兜底；API `/api/accounting/budgets*`（CRUD/action/execution/alerts，`accounting:budget:view|manage`，`roles.0027` 菜单 46），admin `/finance/budgets`（预算编制、明细行、启用/关闭、执行情况与预警抽屉）；`accounting/tests/test_budget.py` 8 项。
+- **费用分摊**（`accounting/models.py` 的 `Distribution`/`DistributionLine` + `accounting/distribution.py`）：来源科目 + 分摊总额，明细按目标科目/组织/产品与比例（合计 100%，尾差由末行吸收）；执行时在业务日期所属期间生成 `[分摊]` 凭证（贷来源、借各目标），重算/编辑先删旧凭证与 Fact 再重建，可重置回草稿；API `/api/accounting/distributions*`（`accounting:distribution:view|manage|run`，`roles.0028` 菜单 47），admin `/finance/distributions`（建单/编辑/执行/重置）；`accounting/tests/test_distribution.py` 7 项。
+- **专款基金**（`finance/models.py` 的 `Fund`/`FundUsage` + `finance/fund_services.py`）：基金含总额/已用/币种/限定组织/限定往来单位/有效期/状态；付款可挂 `Payment.fund`，过账后占用基金（方向必须付款、币种一致、日期在有效期内、往来单位/组织匹配、金额不超过剩余），写 `FundUsage` 占用流水并累计 `used_amount`；付款冲销自动释放占用、回退余额；基金有付款/占用时禁止删除；API `/api/finance/funds*`（CRUD/action/usages，`finance:fund:view|manage|use`，`roles.0029` 菜单 48），admin `/finance/funds`（基金编制/关闭/占用流水），收付款表单付款方向可选基金；`finance/tests_fund.py` 12 项。
+- **E2E**：`m1_accounting_e2e.sh` 扩展至 29 组（M1-8a 调汇试算/执行/幂等、M1-8b 预算内过账与超支拦截、M1-8c 分摊执行/重置、M1-8d 基金占用与超限拒绝/冲销释放），隔离年度 2030 自建自清。
 
 ### 5.9 财务报表
 
@@ -526,9 +531,9 @@ accounting.post(doc):
 - [x] 资产负债表/利润表/试算平衡表数据与 FactLine 聚合一致。
 - [x] 重过账幂等（先删旧分录），过账失败可重试。
 
-已验收（M1-7，`back/docs/test/m1_accounting_e2e.sh`，25 组 165 断言双跑幂等）：
+已验收（M1-7 + M1-8，`back/docs/test/m1_accounting_e2e.sh`，29 组 212 断言双跑幂等）：
 
-- 覆盖 0–25 组场景：预清理/登录/菜单/期间 → 采购收货计提应付 → 采购发票过账 → 重过账幂等 → 销售发票 A/B 与应收 → 试算/资产负债表/利润表 → 应收/应付账龄 → 催收级别 CRUD 与指定/自动催收 + 催收函 → 收付款核销（付款前试算 226、付款后 452）→ 银行对账单 CSV 导入与自动匹配 2/2、调节差异 0 → 不平凭证拒绝 → 期间结账（利润 100、[结转] 凭证）→ 关期拒过账/重开重试/重结幂等（[结转] 仅 1 张）→ 年结 2031（11 期 + [年结] + 2032 十二期）→ 未分配利润 100 → 匿名 401 → 终清理残留 0 + 取号序列还原 11 项。
+- 覆盖 0–29 组场景：预清理/登录/菜单/期间 → 采购收货计提应付 → 采购发票过账 → 重过账幂等 → 销售发票 A/B 与应收 → 试算/资产负债表/利润表 → 应收/应付账龄 → 催收级别 CRUD 与指定/自动催收 + 催收函 → 收付款核销（付款前试算 226、付款后 452）→ 银行对账单 CSV 导入与自动匹配 2/2、调节差异 0 → 不平凭证拒绝 → 期间结账（利润 100、[结转] 凭证）→ 关期拒过账/重开重试/重结幂等（[结转] 仅 1 张）→ 年结 2031（11 期 + [年结] + 2032 十二期）→ 未分配利润 100 → 匿名 401 → 期末调汇（USD 应收重估损失 11.30、试算不落凭证、重算仅 1 张 [调汇]）→ 预算控制（预算内过账、超支拒绝、执行可用 0）→ 费用分摊（执行生成凭证、重置回草稿）→ 专款基金（付款占用 300、余额 700、超额 400、冲销释放回 1000）→ 终清理残留 0 + 取号序列还原 11 项。
 - 隔离口径：使用 2030–2032 年度与 `M1E2E-` 前缀，脚本首尾自清并还原 11 类取号序列；账龄断言按测试往来单位取数，不校验含历史数据的合计；验收跑在临时 8121 实例（`PYTEST_VERSION=1` + `/tmp` 库副本）上完成，不触碰本机 8020 开发库与用户进程。
 - 已知数据态依赖：本地库存量应付（5135）使「应付账龄合计」不可断言固定值，脚本改为按供应商断言；CI 标签集补入 `accounting`（32 标签）。
 

@@ -365,6 +365,10 @@ class Payment(DocumentModel):
         'BankAccount', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='payments', verbose_name='银行账户',
     )
+    fund = models.ForeignKey(
+        'finance.Fund', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='payments', verbose_name='专款基金',
+    )
     reference = models.CharField(max_length=100, blank=True, default='', verbose_name='外部流水号')
     note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
     applied = models.BooleanField(default=False, verbose_name='已核销记账')
@@ -389,11 +393,41 @@ class Payment(DocumentModel):
 
     def before_complete(self, operator=None, **kwargs):
         validate_payment(self)
+        from accounting.budget import active_budget_exists, check_entries
+        from accounting.services import AccountingError
+        from common_doc.exceptions import DocActionError
+
+        if active_budget_exists(self.schema_id, self.doc_date.year):
+            from .posting import _payment_entries
+
+            rate = Decimal('1')
+            if self.currency_id != self.schema.currency_id:
+                rate = Decimal(self.conversion_rate or 1)
+            try:
+                check_entries(
+                    schema=self.schema,
+                    date_acct=self.doc_date,
+                    entries=_payment_entries(self),
+                    doc_type=self.doc_type,
+                    doc_id=self.pk,
+                    doc_no=self.doc_no,
+                    description=self.note or '',
+                    default_org=self.org,
+                    conversion_rate=rate,
+                )
+            except AccountingError as exc:
+                raise DocActionError(
+                    str(exc), code='payment_budget_blocked', field='doc_status',
+                ) from exc
 
     def after_complete(self, operator=None, **kwargs):
         from .services import apply_payment_balances
 
         apply_payment_balances(self)
+        if self.fund_id:
+            from .fund_services import use_fund_for_payment
+
+            use_fund_for_payment(self, operator=operator)
 
     def after_reverse(self, operator=None, **kwargs):
         from common_doc.doc_status import Posted
@@ -401,6 +435,10 @@ class Payment(DocumentModel):
         from .posting import reverse_payment
         from .services import unapply_payment_balances
 
+        if self.fund_id:
+            from .fund_services import release_fund_for_payment
+
+            release_fund_for_payment(self)
         unapply_payment_balances(self)
         if self.posted == Posted.POSTED:
             reverse_payment(self)
@@ -1147,3 +1185,87 @@ class DunningRunLine(models.Model):
 
     def __str__(self):
         return f'{self.doc_no} {self.partner_name} {self.open_amount}'
+
+
+class Fund(models.Model):
+    """专款基金（spec §5.8）：限定用途/往来单位/期间/组织的专项资金。
+
+    基金余额由付款核销占用；付款必须满足基金限制（方向、币种、期间、
+    往来单位、组织与剩余额度），冲销付款时自动释放占用。
+    """
+
+    class Status(models.TextChoices):
+        ACTIVE = 'active', '启用'
+        CLOSED = 'closed', '已关闭'
+
+    code = models.CharField(max_length=32, unique=True, verbose_name='基金编码')
+    name = models.CharField(max_length=100, verbose_name='基金名称')
+    purpose = models.CharField(max_length=300, blank=True, default='', verbose_name='用途说明')
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='基金总额')
+    used_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='已使用')
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='funds', verbose_name='币种',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='funds', verbose_name='限定组织',
+    )
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='funds', verbose_name='限定往来单位',
+    )
+    date_from = models.DateField(null=True, blank=True, verbose_name='启用日期')
+    date_to = models.DateField(null=True, blank=True, verbose_name='截止日期')
+    status = models.CharField(
+        max_length=8, choices=Status.choices, default=Status.ACTIVE, verbose_name='状态',
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='funds_created', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '专款基金'
+        verbose_name_plural = '专款基金'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.code} {self.name}（{self.total_amount}）'
+
+    @property
+    def remaining(self):
+        return self.total_amount - self.used_amount
+
+
+class FundUsage(models.Model):
+    """基金占用流水：一笔付款对应一条，付款冲销时删除并回退余额。"""
+
+    fund = models.ForeignKey(
+        Fund, on_delete=models.PROTECT,
+        related_name='usages', verbose_name='基金',
+    )
+    payment = models.OneToOneField(
+        Payment, null=True, blank=True, on_delete=models.CASCADE,
+        related_name='fund_usage', verbose_name='付款单',
+    )
+    doc_no = models.CharField(max_length=50, blank=True, default='', verbose_name='单号')
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='占用金额')
+    usage_date = models.DateField(verbose_name='占用日期')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='说明')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='fund_usages_created', verbose_name='经办人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '基金占用'
+        verbose_name_plural = '基金占用'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.fund.code} {self.doc_no} {self.amount}'

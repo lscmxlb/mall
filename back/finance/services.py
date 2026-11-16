@@ -118,7 +118,7 @@ def _check_target_currency(payment, target):
 @transaction.atomic
 def create_payment(*, direction, partner, amount, method='bank', doc_date=None, operator=None,
                    schema=None, currency=None, conversion_rate=None, reference='', note='',
-                   bank_account=None, allocations=(), auto_complete=True):
+                   bank_account=None, allocations=(), fund=None, auto_complete=True):
     """登记收付款（默认同步过账）：核销行可为空（预收/预付）。"""
     amount = _money(amount)
     if amount <= 0:
@@ -147,6 +147,7 @@ def create_payment(*, direction, partner, amount, method='bank', doc_date=None, 
         amount=amount,
         method=method or Payment.Method.BANK,
         bank_account=bank_account,
+        fund=fund,
         reference=reference or '',
         note=note or '',
         org_id=user_org_id(operator),

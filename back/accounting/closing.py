@@ -58,6 +58,9 @@ def _post_journal(*, schema, period, doc_date, description, lines, operator):
             description=row.get('description', ''),
             debit=_money(row.get('debit') or ZERO),
             credit=_money(row.get('credit') or ZERO),
+            partner=row.get('partner'),
+            product=row.get('product'),
+            org=row.get('org'),
         )
         for index, row in enumerate(lines)
     ])
@@ -150,9 +153,21 @@ def close_period_with_checks(period, operator=None):
     if period.status == Period.Status.CLOSED:
         raise services.AccountingError('期间已关闭')
     schema = services.default_schema()
+    from . import fx_revaluation
+
+    fx_result = fx_revaluation.revalue_period(period, operator=operator)
     result = _prepare_period(period, schema, operator)
     services.close_period(period)
-    result.update({'status': period.status, 'balanced': True})
+    result.update({
+        'status': period.status,
+        'balanced': True,
+        'fx_revaluation': {
+            'journal_no': fx_result['journal_no'],
+            'gain': fx_result['gain'],
+            'loss': fx_result['loss'],
+            'adjusted': len(fx_result['adjusted']),
+        },
+    })
     return result
 
 
@@ -219,6 +234,9 @@ def year_end_close(year, operator=None):
             raise services.AccountingError('12 月已关闭但缺少年结分录，请先重开 12 月')
         year_end_journal = existing
     else:
+        from . import fx_revaluation
+
+        fx_revaluation.revalue_period(december, operator=operator)
         monthly = _prepare_period(december, schema, operator)
         _remove_existing(schema, december, '[年结]')
         year_end_journal = _post_year_end_transfer(schema, december, operator)

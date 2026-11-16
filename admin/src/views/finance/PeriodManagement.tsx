@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, Form, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
-import { CalendarOutlined, LockOutlined, ReloadOutlined, UnlockOutlined } from '@ant-design/icons';
+import { Button, Card, Descriptions, Form, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
+import { CalendarOutlined, LockOutlined, ReloadOutlined, SwapOutlined, UnlockOutlined } from '@ant-design/icons';
 import { accountingApi } from '../../services/api';
 import Permission from '../../components/auth/Permission';
 
@@ -45,6 +45,10 @@ const PeriodManagement: React.FC = () => {
   const [controlOpen, setControlOpen] = useState(false);
   const [controlPeriod, setControlPeriod] = useState<PeriodRow | null>(null);
   const [controlForm] = Form.useForm();
+  const [fxOpen, setFxOpen] = useState(false);
+  const [fxPeriod, setFxPeriod] = useState<PeriodRow | null>(null);
+  const [fxPreview, setFxPreview] = useState<any>(null);
+  const [fxApplying, setFxApplying] = useState(false);
 
   const fetchRows = async () => {
     setLoading(true);
@@ -108,6 +112,37 @@ const PeriodManagement: React.FC = () => {
     }
   };
 
+  const openFx = async (record: PeriodRow) => {
+    setFxPeriod(record);
+    setFxPreview(null);
+    setFxOpen(true);
+    try {
+      const res: any = await accountingApi.fxRevaluation(record.id, true);
+      setFxPreview(res.data);
+    } catch (e: any) {
+      message.error(e.message || '调汇试算失败');
+      setFxOpen(false);
+    }
+  };
+
+  const applyFx = async () => {
+    if (!fxPeriod) return;
+    setFxApplying(true);
+    try {
+      const res: any = await accountingApi.fxRevaluation(fxPeriod.id, false);
+      const data = res.data || {};
+      message.success(
+        `${data.period || fxPeriod.label} 期末调汇完成：凭证 ${data.journal_no || '-'}，汇兑收益 ${data.gain} / 损失 ${data.loss}`,
+      );
+      setFxOpen(false);
+      fetchRows();
+    } catch (e: any) {
+      message.error(e.message || '调汇失败');
+    } finally {
+      setFxApplying(false);
+    }
+  };
+
   const openControl = (record: PeriodRow) => {
     setControlPeriod(record);
     controlForm.resetFields();
@@ -158,9 +193,9 @@ const PeriodManagement: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 320,
+      width: 400,
       render: (_: any, record: PeriodRow) => (
-        <Space>
+        <Space wrap>
           <Permission required="accounting:period:close">
             <Popconfirm
               title={`结账将做试算校验、草稿检查并结转损益，确认关闭 ${record.label}？`}
@@ -175,6 +210,16 @@ const PeriodManagement: React.FC = () => {
                 结账（含校验）
               </Button>
             </Popconfirm>
+          </Permission>
+          <Permission required="accounting:fx:revalue">
+            <Button
+              size="small"
+              icon={<SwapOutlined />}
+              disabled={record.status !== 'open'}
+              onClick={() => openFx(record)}
+            >
+              期末调汇
+            </Button>
           </Permission>
           <Permission required="accounting:period:update">
             <Button
@@ -262,6 +307,35 @@ const PeriodManagement: React.FC = () => {
             <Button type="primary" htmlType="submit">保存</Button>
           </Form.Item>
         </Form>
+      </Modal>
+      <Modal
+        title={`期末调汇 - ${fxPeriod?.label || ''}`}
+        open={fxOpen}
+        onCancel={() => setFxOpen(false)}
+        onOk={applyFx}
+        okText="执行调汇"
+        confirmLoading={fxApplying}
+        okButtonProps={{ disabled: !fxPreview }}
+        width={560}
+      >
+        {!fxPreview && <div>正在试算…</div>}
+        {fxPreview && (
+          <>
+            <Descriptions column={2} bordered size="small">
+              <Descriptions.Item label="本位币">{fxPreview.base_currency}</Descriptions.Item>
+              <Descriptions.Item label="汇率日期">{fxPreview.date}</Descriptions.Item>
+              <Descriptions.Item label="汇兑收益">{fxPreview.gain}</Descriptions.Item>
+              <Descriptions.Item label="汇兑损失">{fxPreview.loss}</Descriptions.Item>
+              <Descriptions.Item label="净影响">{fxPreview.net}</Descriptions.Item>
+              <Descriptions.Item label="调整笔数">
+                {fxPreview.adjusted}（无变动 {fxPreview.unchanged}）
+              </Descriptions.Item>
+            </Descriptions>
+            <div style={{ marginTop: 12, color: '#888' }}>
+              调汇按期末汇率重估未结清的外币应收/应付，执行后重建本期调汇凭证；随结账自动执行。
+            </div>
+          </>
+        )}
       </Modal>
     </div>
   );

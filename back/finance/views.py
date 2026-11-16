@@ -1,5 +1,6 @@
 from functools import wraps
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import api_view, authentication_classes
@@ -22,6 +23,8 @@ from .models import (
     Dunning,
     DunningRun,
     DunningRunLine,
+    Fund,
+    FundUsage,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
@@ -53,6 +56,8 @@ from .serializers import (
     DunningRunDetailSerializer,
     DunningRunSerializer,
     DunningSerializer,
+    FundSerializer,
+    FundUsageSerializer,
     OpeningFundItemSerializer,
     OpeningInventoryItemSerializer,
     OpeningReceivablePayableSerializer,
@@ -470,7 +475,7 @@ def payment_list(request):
             return denied
         qs = (
             Payment.objects.for_user(request.user)
-            .select_related('partner')
+            .select_related('partner', 'fund')
             .prefetch_related('allocations__receivable', 'allocations__payable')
         )
         for field in ('direction', 'method', 'doc_status'):
@@ -493,6 +498,14 @@ def payment_list(request):
         partner = _resolve_partner(data['partner'])
         currency = _resolve_currency(data.get('currency'))
         bank_account = _resolve_bank_account(data.get('bank_account'))
+        fund = None
+        if data.get('fund'):
+            denied = _has_key(request, 'finance:fund:use')
+            if denied is not None:
+                return denied
+            fund = Fund.objects.filter(pk=data['fund']).first()
+            if fund is None:
+                raise ValueError('专款基金不存在')
         allocations = _allocation_specs(
             request.user, data['direction'], data.get('allocations'),
         )
@@ -502,6 +515,7 @@ def payment_list(request):
             amount=data['amount'],
             method=data.get('method') or Payment.Method.BANK,
             bank_account=bank_account,
+            fund=fund,
             doc_date=data.get('doc_date'),
             operator=request.user,
             currency=currency,
@@ -521,7 +535,7 @@ def payment_list(request):
 def payment_detail(request, pk):
     payment = (
         Payment.objects.for_user(request.user)
-        .select_related('partner')
+        .select_related('partner', 'fund')
         .prefetch_related('allocations__receivable', 'allocations__payable')
         .filter(pk=pk).first()
     )
@@ -1280,3 +1294,85 @@ def dunning_run_letter(request, pk):
             return Response({'error': '催收明细不存在'}, status=404)
     text = letter_document(run, line)
     return HttpResponse(text, content_type='text/plain; charset=utf-8')
+
+
+# ---------------------------------------------------------------- 专款基金
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+def fund_list(request):
+    """专款基金：列表（finance:fund:view）/ 新建（finance:fund:manage）。"""
+    if request.method == 'GET':
+        denied = _has_key(request, 'finance:fund:view')
+        if denied is not None:
+            return denied
+        qs = Fund.objects.select_related('currency', 'org', 'partner').all()
+        status_value = request.GET.get('status')
+        if status_value:
+            qs = qs.filter(status=status_value)
+        search = (request.GET.get('search') or '').strip()
+        if search:
+            qs = qs.filter(Q(code__icontains=search) | Q(name__icontains=search))
+        return _paginate(request, qs.order_by('-created_at', '-id'), FundSerializer)
+
+    denied = _has_key(request, 'finance:fund:manage')
+    if denied is not None:
+        return denied
+    serializer = FundSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    fund = serializer.save(created_by=request.user)
+    return Response(FundSerializer(fund).data, status=201)
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:fund:view')
+def fund_detail(request, pk):
+    fund = Fund.objects.select_related('currency', 'org', 'partner').filter(pk=pk).first()
+    if fund is None:
+        return Response({'error': '专款基金不存在'}, status=404)
+    if request.method == 'GET':
+        return Response(FundSerializer(fund).data)
+    denied = _has_key(request, 'finance:fund:manage')
+    if denied is not None:
+        return denied
+    if request.method == 'DELETE':
+        if fund.payments.exists() or fund.usages.exists():
+            return Response({'error': '基金已有付款占用，不能删除，可关闭后停用'}, status=400)
+        fund.delete()
+        return Response(status=204)
+    serializer = FundSerializer(fund, data=request.data, partial=request.method == 'PATCH')
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    return Response(FundSerializer(serializer.save()).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:fund:manage')
+def fund_action(request, pk):
+    fund = Fund.objects.filter(pk=pk).first()
+    if fund is None:
+        return Response({'error': '专款基金不存在'}, status=404)
+    action = request.data.get('action')
+    if action == 'close':
+        fund.status = Fund.Status.CLOSED
+    elif action == 'reopen':
+        fund.status = Fund.Status.ACTIVE
+    else:
+        return Response({'error': f'不支持的动作：{action}'}, status=400)
+    fund.save(update_fields=['status', 'updated_at'])
+    return Response(FundSerializer(fund).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:fund:view')
+def fund_usages(request, pk):
+    fund = Fund.objects.filter(pk=pk).first()
+    if fund is None:
+        return Response({'error': '专款基金不存在'}, status=404)
+    qs = FundUsage.objects.select_related('payment', 'fund').filter(fund=fund)
+    return _paginate(request, qs.order_by('-created_at', '-id'), FundUsageSerializer)

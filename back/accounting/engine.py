@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from common_doc.doc_status import Posted
 
+from .budget import check_budget
 from .models import Fact, FactLine
 from .services import AccountingError, period_is_open
 
@@ -129,6 +130,18 @@ def post_external_fact(*, doc_type, doc_id, doc_no, schema, currency, conversion
         doc_type=doc_type, doc_id=doc_id, schema=schema,
         posting_type=Fact.PostingType.ACTUAL, kind=Fact.Kind.ORIGINAL,
     ).delete()
+    check_budget(
+        schema=schema,
+        date_acct=date_acct,
+        rows=[
+            (entry.account, _segment_org(entry, org), base_rows[index][0], base_rows[index][1])
+            for index, entry in enumerate(entries)
+        ],
+        doc_type=doc_type,
+        doc_id=doc_id,
+        doc_no=doc_no,
+        description=description or '',
+    )
     fact = Fact.objects.create(
         doc_type=doc_type,
         doc_id=doc_id,

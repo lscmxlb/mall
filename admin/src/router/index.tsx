@@ -127,6 +127,9 @@ import CashManagement from '../views/finance/CashManagement';
 import TaxManagement from '../views/finance/TaxManagement';
 import FinancialReports from '../views/finance/FinancialReports';
 import DunningManagement from '../views/finance/DunningManagement';
+import BudgetManagement from '../views/finance/BudgetManagement';
+import DistributionManagement from '../views/finance/DistributionManagement';
+import FundManagement from '../views/finance/FundManagement';
 import PolicyManagement from '../views/workflow/PolicyManagement';
 
 // Phase 3 生产 P3-5 - 新增
@@ -262,6 +265,9 @@ const router = createBrowserRouter([
       { path: 'finance/taxes', element: <TaxManagement /> },
       { path: 'finance/reports', element: <FinancialReports /> },
       { path: 'finance/dunnings', element: <DunningManagement /> },
+      { path: 'finance/budgets', element: <BudgetManagement /> },
+      { path: 'finance/distributions', element: <DistributionManagement /> },
+      { path: 'finance/funds', element: <FundManagement /> },
       { path: 'workflow/policies', element: <PolicyManagement /> },
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },

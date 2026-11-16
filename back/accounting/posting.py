@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from common_doc.doc_status import DocStatus, Posted
 
+from .budget import check_budget
 from .engine import Entry, post_document_fact, reverse_document_fact
 from .models import (
     Fact,
@@ -73,6 +74,18 @@ def post_journal(journal):
     base_amounts = _base_amounts(lines, rate)
 
     _delete_original_fact(journal)
+    check_budget(
+        schema=journal.schema,
+        date_acct=journal.doc_date,
+        rows=[
+            (line.account, line.org or journal.org, base_amounts[index][0], base_amounts[index][1])
+            for index, line in enumerate(lines)
+        ],
+        doc_type=journal.doc_type,
+        doc_id=journal.pk,
+        doc_no=journal.doc_no,
+        description=journal.description or '',
+    )
     fact = Fact.objects.create(
         doc_type=journal.doc_type,
         doc_id=journal.pk,

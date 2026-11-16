@@ -16,6 +16,8 @@ from .models import (
     Dunning,
     DunningRun,
     DunningRunLine,
+    Fund,
+    FundUsage,
     OpeningFundItem,
     OpeningInventoryItem,
     OpeningReceivablePayable,
@@ -191,6 +193,8 @@ class PaymentSerializer(serializers.ModelSerializer):
     method_display = serializers.CharField(source='get_method_display', read_only=True)
     status_display = serializers.CharField(source='get_doc_status_display', read_only=True)
     bank_account_name = serializers.CharField(source='bank_account.name', read_only=True, default='')
+    fund_name = serializers.CharField(source='fund.name', read_only=True, default='')
+    fund_code = serializers.CharField(source='fund.code', read_only=True, default='')
     allocated_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     unallocated_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     allocations = PaymentAllocateSerializer(many=True, read_only=True)
@@ -200,7 +204,8 @@ class PaymentSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'doc_no', 'direction', 'direction_display', 'doc_date', 'period',
             'currency', 'conversion_rate', 'partner', 'partner_name', 'amount', 'method',
-            'method_display', 'bank_account', 'bank_account_name', 'reference', 'note',
+            'method_display', 'bank_account', 'bank_account_name', 'fund', 'fund_code',
+            'fund_name', 'reference', 'note',
             'applied', 'allocated_amount', 'unallocated_amount', 'doc_status', 'status_display',
             'posted', 'posting_note', 'allocations', 'created_at', 'updated_at',
         ]
@@ -212,6 +217,7 @@ class PaymentCreateSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     method = serializers.ChoiceField(choices=Payment.Method.choices, required=False, default='bank')
     bank_account = serializers.IntegerField(required=False, allow_null=True)
+    fund = serializers.IntegerField(required=False, allow_null=True)
     doc_date = serializers.DateField(required=False)
     currency = serializers.IntegerField(required=False, allow_null=True)
     conversion_rate = serializers.DecimalField(
@@ -538,3 +544,52 @@ class DunningRunDetailSerializer(DunningRunSerializer):
 
     class Meta(DunningRunSerializer.Meta):
         fields = DunningRunSerializer.Meta.fields + ['lines']
+
+
+class FundSerializer(serializers.ModelSerializer):
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    org_name = serializers.CharField(source='org.name', read_only=True, default='')
+    partner_name = serializers.CharField(source='partner.name', read_only=True, default='')
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    remaining = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    used_percent = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Fund
+        fields = [
+            'id', 'code', 'name', 'purpose', 'total_amount', 'used_amount', 'remaining',
+            'used_percent', 'currency', 'currency_code', 'org', 'org_name',
+            'partner', 'partner_name', 'date_from', 'date_to', 'status',
+            'status_display', 'note', 'created_at', 'updated_at',
+        ]
+        extra_kwargs = {'used_amount': {'read_only': True}, 'status': {'required': False}}
+
+    def get_used_percent(self, obj):
+        if not obj.total_amount:
+            return '0.00'
+        return f'{(obj.used_amount / obj.total_amount * 100):.2f}'
+
+    def validate(self, attrs):
+        total = attrs.get('total_amount', getattr(self.instance, 'total_amount', None))
+        used = getattr(self.instance, 'used_amount', 0)
+        if total is not None and total <= 0:
+            raise serializers.ValidationError({'total_amount': '基金总额必须大于 0'})
+        if total is not None and used and total < used:
+            raise serializers.ValidationError({'total_amount': '基金总额不能小于已使用金额'})
+        date_from = attrs.get('date_from', getattr(self.instance, 'date_from', None))
+        date_to = attrs.get('date_to', getattr(self.instance, 'date_to', None))
+        if date_from and date_to and date_from > date_to:
+            raise serializers.ValidationError({'date_to': '截止日期不能早于启用日期'})
+        return attrs
+
+
+class FundUsageSerializer(serializers.ModelSerializer):
+    fund_code = serializers.CharField(source='fund.code', read_only=True)
+    payment_no = serializers.CharField(source='payment.doc_no', read_only=True, default='')
+
+    class Meta:
+        model = FundUsage
+        fields = [
+            'id', 'fund', 'fund_code', 'payment', 'payment_no', 'doc_no',
+            'amount', 'usage_date', 'note', 'created_at',
+        ]

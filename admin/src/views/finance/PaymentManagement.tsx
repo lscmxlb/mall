@@ -5,7 +5,7 @@ import {
 } from 'antd';
 import { EyeOutlined, PlusOutlined, ReloadOutlined, RollbackOutlined, SwapOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { partnerApi, paymentApi, receivableApi, payableApi, bankAccountApi } from '../../services/api';
+import { partnerApi, paymentApi, receivableApi, payableApi, bankAccountApi, fundApi } from '../../services/api';
 import Permission from '../../components/auth/Permission';
 
 const { Option } = Select;
@@ -30,6 +30,7 @@ const PaymentManagement: React.FC = () => {
   const [filters, setFilters] = useState<{ direction?: string; partner_id?: number; doc_status?: string }>({});
   const [partners, setPartners] = useState<any[]>([]);
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [funds, setFunds] = useState<any[]>([]);
 
   const [detailVisible, setDetailVisible] = useState(false);
   const [detail, setDetail] = useState<any>(null);
@@ -68,6 +69,9 @@ const PaymentManagement: React.FC = () => {
     bankAccountApi.list({ is_active: 'true', page_size: 200 })
       .then((res) => setBankAccounts(res.data?.results || []))
       .catch(() => { /* 下拉失败不阻塞 */ });
+    fundApi.list({ status: 'active', page_size: 200 })
+      .then((res) => setFunds(res.data?.results || []))
+      .catch(() => { /* 无基金权限时不阻塞 */ });
   }, []);
 
   const loadTargets = async (direction?: string, partnerId?: number) => {
@@ -107,6 +111,7 @@ const PaymentManagement: React.FC = () => {
         amount: values.amount,
         method: values.method,
         bank_account: values.bank_account ?? null,
+        fund: values.fund ?? null,
         doc_date: values.doc_date ? values.doc_date.format('YYYY-MM-DD') : undefined,
         note: values.note || '',
         allocations,
@@ -288,6 +293,7 @@ const PaymentManagement: React.FC = () => {
               <Descriptions.Item label="金额">¥{detail.amount}</Descriptions.Item>
               <Descriptions.Item label="结算方式">{detail.method_display}</Descriptions.Item>
               <Descriptions.Item label="银行账户">{detail.bank_account_name || '-'}</Descriptions.Item>
+              <Descriptions.Item label="专款基金">{detail.fund_code || '-'}</Descriptions.Item>
               <Descriptions.Item label="已核销 / 未核销">¥{detail.allocated_amount} / ¥{detail.unallocated_amount}</Descriptions.Item>
               <Descriptions.Item label="状态">
                 {detail.status_display}（{POSTED_META[detail.posted] || detail.posted}）
@@ -376,6 +382,22 @@ const PaymentManagement: React.FC = () => {
           </Form.Item>
           <Form.Item name="doc_date" label="业务日期">
             <DatePicker style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item
+            noStyle
+            shouldUpdate={(prev, cur) => prev.direction !== cur.direction}
+          >
+            {({ getFieldValue }) => getFieldValue('direction') === 'pay' && funds.length > 0 && (
+              <Form.Item name="fund" label="专款基金（可选）" extra="占用基金余额受币种、期间、往来单位与组织限制">
+                <Select allowClear showSearch optionFilterProp="children" placeholder="选择专款基金">
+                  {funds.map((fund) => (
+                    <Option key={fund.id} value={fund.id}>
+                      {fund.code} {fund.name}（余额 {fund.remaining}）
+                    </Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            )}
           </Form.Item>
           <Form.Item name="target" label="核销单据（留空即预收/预付）">
             <Select allowClear placeholder="选择尚未结清的应收/应付单">

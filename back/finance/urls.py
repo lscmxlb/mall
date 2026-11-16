@@ -80,4 +80,9 @@ urlpatterns = [
     path('dunning-runs/', views.dunning_run_list, name='dunning_run_list'),
     path('dunning-runs/<int:pk>/', views.dunning_run_detail, name='dunning_run_detail'),
     path('dunning-runs/<int:pk>/letter/', views.dunning_run_letter, name='dunning_run_letter'),
+    # 专款基金（M1-8）
+    path('funds/', views.fund_list, name='fund_list'),
+    path('funds/<int:pk>/', views.fund_detail, name='fund_detail'),
+    path('funds/<int:pk>/action/', views.fund_action, name='fund_action'),
+    path('funds/<int:pk>/usages/', views.fund_usages, name='fund_usages'),
 ]

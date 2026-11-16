@@ -11,6 +11,11 @@ from partners.models import BusinessPartner
 from .models import (
     Account,
     AcctSchema,
+    Budget,
+    BudgetAlert,
+    BudgetLine,
+    Distribution,
+    DistributionLine,
     FactLine,
     Invoice,
     InvoiceLine,
@@ -389,3 +394,196 @@ class LedgerLineSerializer(serializers.ModelSerializer):
             'source_debit', 'source_credit', 'partner_id', 'partner_name',
             'product_id', 'product_name', 'org_id', 'org_name', 'source_line_id',
         ]
+
+
+class BudgetLineSerializer(serializers.ModelSerializer):
+    account_code = serializers.CharField(source='account.code', read_only=True)
+    account_name = serializers.CharField(source='account.name', read_only=True)
+
+    class Meta:
+        model = BudgetLine
+        fields = ['id', 'account', 'account_code', 'account_name', 'period_no', 'amount', 'note']
+        extra_kwargs = {'period_no': {'required': False}}
+
+    def validate_period_no(self, value):
+        if value is None:
+            return 0
+        if value < 0 or value > 12:
+            raise serializers.ValidationError('期间号必须在 0–12 之间（0 表示全年）')
+        return value
+
+    def validate_amount(self, value):
+        if value is None or value < 0:
+            raise serializers.ValidationError('预算金额不能为负数')
+        return value
+
+
+class BudgetSerializer(serializers.ModelSerializer):
+    lines = BudgetLineSerializer(many=True, required=False)
+    control_mode_display = serializers.CharField(source='get_control_mode_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    org_name = serializers.CharField(source='org.name', read_only=True, default='')
+    schema_name = serializers.CharField(source='schema.name', read_only=True)
+
+    class Meta:
+        model = Budget
+        fields = [
+            'id', 'code', 'name', 'schema', 'schema_name', 'org', 'org_name', 'year',
+            'control_mode', 'control_mode_display', 'status', 'status_display',
+            'note', 'lines',
+        ]
+        extra_kwargs = {
+            'schema': {'required': False},
+            'year': {'required': False},
+        }
+
+    def validate(self, attrs):
+        schema = attrs.get('schema', getattr(self.instance, 'schema', None))
+        if schema is None:
+            attrs['schema'] = default_schema()
+        year = attrs.get('year', getattr(self.instance, 'year', None))
+        if year is None:
+            raise serializers.ValidationError({'year': '预算年度不能为空'})
+        lines = attrs.get('lines')
+        if lines is not None:
+            keys = [(row['account'].pk, row.get('period_no') or 0) for row in lines]
+            if len(keys) != len(set(keys)):
+                raise serializers.ValidationError({'lines': '同一科目同一期间只能有一条预算'})
+        return attrs
+
+    def create(self, validated_data):
+        lines_data = validated_data.pop('lines', [])
+        budget = Budget.objects.create(**validated_data)
+        self._replace_lines(budget, lines_data)
+        return budget
+
+    def update(self, instance, validated_data):
+        lines_data = validated_data.pop('lines', None)
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save()
+        if lines_data is not None:
+            instance.lines.all().delete()
+            self._replace_lines(instance, lines_data)
+        return instance
+
+    def _replace_lines(self, budget, lines_data):
+        BudgetLine.objects.bulk_create([
+            BudgetLine(
+                budget=budget,
+                account=row['account'],
+                period_no=row.get('period_no') or 0,
+                amount=row.get('amount') or Decimal('0'),
+                note=row.get('note', ''),
+            )
+            for row in lines_data
+        ])
+
+
+class BudgetAlertSerializer(serializers.ModelSerializer):
+    account_code = serializers.CharField(source='account.code', read_only=True)
+    account_name = serializers.CharField(source='account.name', read_only=True)
+    budget_code = serializers.CharField(source='budget.code', read_only=True)
+
+    class Meta:
+        model = BudgetAlert
+        fields = [
+            'id', 'budget_id', 'budget_code', 'account_id', 'account_code', 'account_name',
+            'year', 'period_no', 'budget_amount', 'actual_amount', 'committed_amount',
+            'document_amount', 'over_amount', 'control_mode', 'doc_type', 'doc_id',
+            'doc_no', 'message', 'created_at',
+        ]
+
+
+class DistributionLineSerializer(serializers.ModelSerializer):
+    account_code = serializers.CharField(source='account.code', read_only=True)
+    account_name = serializers.CharField(source='account.name', read_only=True)
+    org_name = serializers.CharField(source='org.name', read_only=True, default='')
+    product_name = serializers.CharField(source='product.name', read_only=True, default='')
+
+    class Meta:
+        model = DistributionLine
+        fields = [
+            'id', 'line_no', 'account', 'account_code', 'account_name',
+            'org', 'org_name', 'product', 'product_name',
+            'percentage', 'amount', 'note',
+        ]
+        extra_kwargs = {'line_no': {'required': False}, 'amount': {'required': False}}
+
+    def validate_percentage(self, value):
+        if value is None or value <= 0:
+            raise serializers.ValidationError('分摊比例必须大于 0')
+        return value
+
+
+class DistributionSerializer(serializers.ModelSerializer):
+    lines = DistributionLineSerializer(many=True, required=False)
+    source_account_code = serializers.CharField(source='source_account.code', read_only=True)
+    source_account_name = serializers.CharField(source='source_account.name', read_only=True)
+    org_name = serializers.CharField(source='org.name', read_only=True, default='')
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    journal_no = serializers.CharField(source='journal.doc_no', read_only=True, default='')
+
+    class Meta:
+        model = Distribution
+        fields = [
+            'id', 'code', 'name', 'schema', 'doc_date', 'period', 'source_account',
+            'source_account_code', 'source_account_name', 'total_amount',
+            'org', 'org_name', 'status', 'status_display', 'journal', 'journal_no',
+            'description', 'lines', 'executed_at',
+        ]
+        extra_kwargs = {
+            'schema': {'required': False},
+            'status': {'read_only': True},
+            'period': {'read_only': True},
+            'journal': {'read_only': True},
+            'executed_at': {'read_only': True},
+        }
+
+    def validate(self, attrs):
+        if attrs.get('schema') is None and getattr(self.instance, 'schema', None) is None:
+            attrs['schema'] = default_schema()
+        total = attrs.get('total_amount', getattr(self.instance, 'total_amount', None))
+        if total is not None and total <= 0:
+            raise serializers.ValidationError({'total_amount': '分摊总额必须大于 0'})
+        lines = attrs.get('lines')
+        if lines is not None:
+            if not lines:
+                raise serializers.ValidationError({'lines': '分摊至少需要一行明细'})
+            percentage_total = sum((row.get('percentage') or Decimal('0')) for row in lines)
+            if abs(percentage_total - Decimal('100')) > Decimal('0.01'):
+                raise serializers.ValidationError(
+                    {'lines': f'分摊比例合计必须为 100%，当前 {percentage_total}%'},
+                )
+        return attrs
+
+    def create(self, validated_data):
+        lines_data = validated_data.pop('lines', [])
+        distribution = Distribution.objects.create(**validated_data)
+        self._replace_lines(distribution, lines_data)
+        return distribution
+
+    def update(self, instance, validated_data):
+        lines_data = validated_data.pop('lines', None)
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save()
+        if lines_data is not None:
+            instance.lines.all().delete()
+            self._replace_lines(instance, lines_data)
+        return instance
+
+    def _replace_lines(self, distribution, lines_data):
+        DistributionLine.objects.bulk_create([
+            DistributionLine(
+                distribution=distribution,
+                line_no=row.get('line_no') or index + 1,
+                account=row['account'],
+                org=row.get('org'),
+                product=row.get('product'),
+                percentage=row.get('percentage') or Decimal('0'),
+                amount=row.get('amount') or Decimal('0'),
+                note=row.get('note', ''),
+            )
+            for index, row in enumerate(lines_data)
+        ])

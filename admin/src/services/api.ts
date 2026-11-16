@@ -191,6 +191,26 @@ export const accountingApi = {
     apiClient.get('/accounting/reports/income-statement/', params),
   closePeriodWithChecks: (id: number) => apiClient.post(`/accounting/periods/${id}/closing/`, {}),
   yearEndClose: (year: number) => apiClient.post('/accounting/year-end/', { year }),
+  // 期末调汇 / 预算 / 分摊（M1-8）
+  fxRevaluation: (id: number, dryRun = false) =>
+    apiClient.post(`/accounting/periods/${id}/fx-revaluation/`, { dry_run: dryRun }),
+  budgets: (params?: Record<string, any>) => apiClient.get('/accounting/budgets/', params),
+  budgetDetail: (id: number) => apiClient.get(`/accounting/budgets/${id}/`),
+  createBudget: (data: any) => apiClient.post('/accounting/budgets/create/', data),
+  updateBudget: (id: number, data: any) => apiClient.put(`/accounting/budgets/${id}/`, data),
+  deleteBudget: (id: number) => apiClient.delete(`/accounting/budgets/${id}/`),
+  budgetAction: (id: number, action: 'activate' | 'close' | 'reopen') =>
+    apiClient.post(`/accounting/budgets/${id}/action/`, { action }),
+  budgetExecution: (id: number) => apiClient.get(`/accounting/budgets/${id}/execution/`),
+  budgetAlerts: (id: number, params?: Record<string, any>) =>
+    apiClient.get(`/accounting/budgets/${id}/alerts/`, params),
+  distributions: (params?: Record<string, any>) => apiClient.get('/accounting/distributions/', params),
+  distributionDetail: (id: number) => apiClient.get(`/accounting/distributions/${id}/`),
+  createDistribution: (data: any) => apiClient.post('/accounting/distributions/create/', data),
+  updateDistribution: (id: number, data: any) => apiClient.put(`/accounting/distributions/${id}/`, data),
+  deleteDistribution: (id: number) => apiClient.delete(`/accounting/distributions/${id}/`),
+  distributionAction: (id: number, action: 'execute' | 'reset') =>
+    apiClient.post(`/accounting/distributions/${id}/action/`, { action }),
 };
 
 export const staffApi = {
@@ -647,6 +667,18 @@ export const cashApi = {
   create: (data: any) => apiClient.post('/finance/cash/', data),
   action: (id: number, action: 'complete' | 'reverse') =>
     apiClient.post(`/finance/cash/${id}/action/`, { action }),
+};
+
+// 专款基金（M1-8d）
+export const fundApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/finance/funds/', params),
+  detail: (id: number) => apiClient.get(`/finance/funds/${id}/`),
+  create: (data: any) => apiClient.post('/finance/funds/', data),
+  update: (id: number, data: any) => apiClient.put(`/finance/funds/${id}/`, data),
+  remove: (id: number) => apiClient.delete(`/finance/funds/${id}/`),
+  action: (id: number, action: 'close' | 'reopen') =>
+    apiClient.post(`/finance/funds/${id}/action/`, { action }),
+  usages: (id: number) => apiClient.get(`/finance/funds/${id}/usages/`),
 };
 
 export const taxApi = {

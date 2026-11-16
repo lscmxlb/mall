@@ -9,6 +9,10 @@ from common_doc.doc_status import DocStatus
 from common_doc.models import DocumentModel
 
 
+def _quantize_money(value):
+    return Decimal(value or 0).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
 class Account(models.Model):
     """会计科目（对标 C_ElementValue）：租户科目树，汇总科目不可直接记账。"""
 
@@ -340,10 +344,32 @@ class Journal(DocumentModel):
         from common_doc.exceptions import DocActionError
 
         from . import services
+        from .budget import check_budget
 
         try:
             services.period_is_open(self.doc_date, self.doc_type)
             validate_journal(self)
+            rate = Decimal('1')
+            if self.currency_id != self.schema.currency_id:
+                rate = Decimal(self.conversion_rate or 1)
+            lines = list(self.lines.select_related('account'))
+            check_budget(
+                schema=self.schema,
+                date_acct=self.doc_date,
+                rows=[
+                    (
+                        line.account,
+                        line.org or self.org,
+                        _quantize_money(line.debit * rate),
+                        _quantize_money(line.credit * rate),
+                    )
+                    for line in lines
+                ],
+                doc_type=self.doc_type,
+                doc_id=self.pk,
+                doc_no=self.doc_no,
+                description=self.description or '',
+            )
         except services.AccountingError as exc:
             raise DocActionError(str(exc), code='journal_not_postable', field='lines') from exc
 
@@ -612,10 +638,30 @@ class Invoice(DocumentModel):
         from common_doc.exceptions import DocActionError
 
         from . import services
+        from .budget import check_entries
 
         try:
             services.period_is_open(self.doc_date, self.doc_type)
             validate_invoice(self)
+            from .budget import active_budget_exists, check_entries
+
+            if active_budget_exists(self.schema_id, self.doc_date.year):
+                from .posting import _invoice_entries
+
+                rate = Decimal('1')
+                if self.currency_id != self.schema.currency_id:
+                    rate = Decimal(self.conversion_rate or 1)
+                check_entries(
+                    schema=self.schema,
+                    date_acct=self.doc_date,
+                    entries=_invoice_entries(self),
+                    doc_type=self.doc_type,
+                    doc_id=self.pk,
+                    doc_no=self.doc_no,
+                    description=self.description or '',
+                    default_org=self.org,
+                    conversion_rate=rate,
+                )
         except services.AccountingError as exc:
             raise DocActionError(str(exc), code='invoice_not_postable', field='lines') from exc
 
@@ -739,3 +785,205 @@ def validate_journal(journal):
         if journal.conversion_rate is None or journal.conversion_rate <= 0:
             raise AccountingError('外币凭证必须填写大于 0 的折算汇率')
     return total_debit
+
+
+class Budget(models.Model):
+    """预算（spec §5.8）：按年度 + 可选组织编制，控制模式 不控制/预警/拦截。"""
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        ACTIVE = 'active', '启用'
+        CLOSED = 'closed', '已关闭'
+
+    class Control(models.TextChoices):
+        OFF = 'off', '不控制'
+        WARN = 'warn', '预警'
+        BLOCK = 'block', '拦截'
+
+    code = models.CharField(max_length=32, unique=True, verbose_name='预算编码')
+    name = models.CharField(max_length=100, verbose_name='预算名称')
+    schema = models.ForeignKey(
+        AcctSchema, on_delete=models.PROTECT,
+        related_name='budgets', verbose_name='会计方案',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='budgets', verbose_name='组织',
+    )
+    year = models.PositiveSmallIntegerField(verbose_name='预算年度')
+    control_mode = models.CharField(
+        max_length=8, choices=Control.choices, default=Control.WARN, verbose_name='控制模式',
+    )
+    status = models.CharField(
+        max_length=8, choices=Status.choices, default=Status.DRAFT, verbose_name='状态',
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='budgets_created', verbose_name='编制人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '预算'
+        verbose_name_plural = '预算'
+        ordering = ['-year', 'code']
+        indexes = [models.Index(fields=['schema', 'year', 'status'], name='idx_budget_schema_year')]
+
+    def __str__(self):
+        return f'{self.code} {self.name}（{self.year}）'
+
+
+class BudgetLine(models.Model):
+    """预算明细：科目 × 期间（0 表示全年）的预算金额。"""
+
+    budget = models.ForeignKey(
+        Budget, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='预算',
+    )
+    account = models.ForeignKey(
+        Account, on_delete=models.PROTECT,
+        related_name='budget_lines', verbose_name='科目',
+    )
+    period_no = models.PositiveSmallIntegerField(default=0, verbose_name='期间号')
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='预算金额')
+    note = models.CharField(max_length=200, blank=True, default='', verbose_name='说明')
+
+    class Meta:
+        verbose_name = '预算明细'
+        verbose_name_plural = '预算明细'
+        ordering = ['account_id', 'period_no']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['budget', 'account', 'period_no'],
+                name='uniq_budget_line',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.budget.code}-{self.account.code}@{self.period_no or "全年"} {self.amount}'
+
+
+class BudgetAlert(models.Model):
+    """预算预警留痕：预警模式下每次超预算过账记录一条。"""
+
+    budget = models.ForeignKey(
+        Budget, on_delete=models.CASCADE,
+        related_name='alerts', verbose_name='预算',
+    )
+    line = models.ForeignKey(
+        BudgetLine, on_delete=models.CASCADE,
+        related_name='alerts', verbose_name='预算明细',
+    )
+    account = models.ForeignKey(
+        Account, on_delete=models.PROTECT,
+        related_name='budget_alerts', verbose_name='科目',
+    )
+    year = models.PositiveSmallIntegerField(verbose_name='年度')
+    period_no = models.PositiveSmallIntegerField(default=0, verbose_name='期间号')
+    budget_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='预算金额')
+    actual_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='实际发生')
+    committed_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='承诺金额')
+    document_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='本次过账')
+    over_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='超出金额')
+    control_mode = models.CharField(max_length=8, verbose_name='控制模式')
+    doc_type = models.CharField(max_length=32, blank=True, default='', verbose_name='源单据类型')
+    doc_id = models.PositiveBigIntegerField(null=True, blank=True, verbose_name='源单据ID')
+    doc_no = models.CharField(max_length=50, blank=True, default='', verbose_name='源单据号')
+    message = models.CharField(max_length=300, blank=True, default='', verbose_name='预警内容')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '预算预警'
+        verbose_name_plural = '预算预警'
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['budget', 'created_at'], name='idx_budget_alert_budget')]
+
+    def __str__(self):
+        return f'{self.budget.code} {self.account.code} 超 {self.over_amount}'
+
+
+class Distribution(models.Model):
+    """费用分摊（spec §5.8）：按比例把归集科目余额分摊到目标科目/组织/产品。"""
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        EXECUTED = 'executed', '已分摊'
+
+    code = models.CharField(max_length=32, unique=True, verbose_name='分摊编码')
+    name = models.CharField(max_length=100, verbose_name='分摊名称')
+    schema = models.ForeignKey(
+        AcctSchema, on_delete=models.PROTECT,
+        related_name='distributions', verbose_name='会计方案',
+    )
+    doc_date = models.DateField(verbose_name='分摊日期')
+    period = models.ForeignKey(
+        Period, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='distributions', verbose_name='会计期间',
+    )
+    source_account = models.ForeignKey(
+        Account, on_delete=models.PROTECT,
+        related_name='distribution_sources', verbose_name='归集科目',
+    )
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='分摊总额')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='distributions', verbose_name='组织',
+    )
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.DRAFT, verbose_name='状态',
+    )
+    journal = models.ForeignKey(
+        Journal, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='distributions', verbose_name='分摊凭证',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='说明')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='distributions_created', verbose_name='制单人',
+    )
+    executed_at = models.DateTimeField(null=True, blank=True, verbose_name='分摊时间')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '费用分摊'
+        verbose_name_plural = '费用分摊'
+        ordering = ['-doc_date', '-id']
+
+    def __str__(self):
+        return f'{self.code} {self.name}（{self.total_amount}）'
+
+
+class DistributionLine(models.Model):
+    """分摊明细：目标科目/组织/产品 + 分摊比例。"""
+
+    distribution = models.ForeignKey(
+        Distribution, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='分摊',
+    )
+    line_no = models.PositiveSmallIntegerField(default=0, verbose_name='行号')
+    account = models.ForeignKey(
+        Account, on_delete=models.PROTECT,
+        related_name='distribution_lines', verbose_name='目标科目',
+    )
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='distribution_lines', verbose_name='目标组织',
+    )
+    product = models.ForeignKey(
+        'products.Product', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='distribution_lines', verbose_name='目标产品',
+    )
+    percentage = models.DecimalField(max_digits=9, decimal_places=4, default=0, verbose_name='分摊比例%')
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='分摊金额')
+    note = models.CharField(max_length=200, blank=True, default='', verbose_name='说明')
+
+    class Meta:
+        verbose_name = '分摊明细'
+        verbose_name_plural = '分摊明细'
+        ordering = ['line_no', 'id']
+
+    def __str__(self):
+        return f'{self.distribution.code}-{self.account.code} {self.percentage}%'

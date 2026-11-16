@@ -9,10 +9,22 @@ from rest_framework.response import Response
 from roles.permissions import require_permission
 
 from . import services
-from .models import Account, AcctSchema, Period, PeriodControl, SchemaDefaultAccount
+from .models import (
+    Account,
+    AcctSchema,
+    Budget,
+    BudgetAlert,
+    Distribution,
+    Period,
+    PeriodControl,
+    SchemaDefaultAccount,
+)
 from .serializers import (
     AccountSerializer,
     AcctSchemaSerializer,
+    BudgetAlertSerializer,
+    BudgetSerializer,
+    DistributionSerializer,
     InvoiceSerializer,
     JournalBatchSerializer,
     JournalSerializer,
@@ -829,6 +841,240 @@ def year_end_close(request):
         return _bad_request({'error': 'year 必须是整数'})
     try:
         result = closing.year_end_close(year, operator=request.user)
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    return Response(result)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:fx:revalue')
+def fx_revaluation(request, pk):
+    """期末调汇：dry_run=true 只试算；否则重建本期 `[调汇]` 凭证。"""
+    from . import fx_revaluation as fx
+
+    period = Period.objects.filter(pk=pk).first()
+    if period is None:
+        return Response({'error': '会计期间不存在'}, status=status.HTTP_404_NOT_FOUND)
+    dry_run = request.data.get('dry_run')
+    if isinstance(dry_run, str):
+        dry_run = dry_run.lower() in ('1', 'true', 'yes')
+    try:
+        result = fx.revalue_period(period, operator=request.user, dry_run=bool(dry_run))
+    except services.AccountingError as exc:
+        return _json_error(exc)
+    return Response(result)
+
+
+# ---------------------------------------------------------------- 预算
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:budget:view')
+def budget_list(request):
+    qs = Budget.objects.select_related('org', 'schema').all()
+    year = request.query_params.get('year')
+    if year:
+        qs = qs.filter(year=year)
+    status_value = request.query_params.get('status')
+    if status_value:
+        qs = qs.filter(status=status_value)
+    org_id = request.query_params.get('org')
+    if org_id:
+        qs = qs.filter(org_id=org_id)
+    search = (request.query_params.get('search') or '').strip()
+    if search:
+        qs = qs.filter(Q(code__icontains=search) | Q(name__icontains=search))
+    data = BudgetSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:budget:manage')
+def budget_create(request):
+    serializer = BudgetSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    budget = serializer.save(created_by=request.user)
+    return Response(BudgetSerializer(budget).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@authentication_classes(AUTH)
+@require_permission('accounting:budget:view')
+def budget_detail(request, pk):
+    budget = Budget.objects.select_related('org', 'schema').filter(pk=pk).first()
+    if budget is None:
+        return Response({'error': '预算不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(BudgetSerializer(budget).data)
+    if not _has_key(request.user, 'accounting:budget:manage'):
+        return Response(
+            {'detail': '权限不足：accounting:budget:manage'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if request.method == 'DELETE':
+        if budget.status == Budget.Status.ACTIVE:
+            return _bad_request({'error': '启用中的预算不能删除，请先关闭'})
+        budget.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    serializer = BudgetSerializer(
+        budget, data=request.data, partial=request.method == 'PATCH',
+    )
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    return Response(BudgetSerializer(serializer.save()).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:budget:manage')
+def budget_action(request, pk):
+    budget = Budget.objects.select_related('org', 'schema').filter(pk=pk).first()
+    if budget is None:
+        return Response({'error': '预算不存在'}, status=status.HTTP_404_NOT_FOUND)
+    action = request.data.get('action')
+    if action == 'activate':
+        if not budget.lines.exists():
+            return _bad_request({'error': '预算没有明细，不能启用'})
+        budget.status = Budget.Status.ACTIVE
+    elif action == 'close':
+        budget.status = Budget.Status.CLOSED
+    elif action == 'reopen':
+        budget.status = Budget.Status.DRAFT
+    else:
+        return _bad_request({'error': f'不支持的动作：{action}'})
+    budget.save(update_fields=['status', 'updated_at'])
+    return Response(BudgetSerializer(budget).data)
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:budget:view')
+def budget_execution(request, pk):
+    from . import budget as budget_service
+
+    budget = Budget.objects.select_related('org', 'schema').filter(pk=pk).first()
+    if budget is None:
+        return Response({'error': '预算不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(budget_service.execution(budget))
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:budget:view')
+def budget_alerts(request, pk):
+    budget = Budget.objects.filter(pk=pk).first()
+    if budget is None:
+        return Response({'error': '预算不存在'}, status=status.HTTP_404_NOT_FOUND)
+    qs = BudgetAlert.objects.select_related('account', 'budget').filter(budget=budget)
+    limit = request.query_params.get('limit')
+    if limit:
+        try:
+            qs = qs[:max(1, min(int(limit), 200))]
+        except (TypeError, ValueError):
+            return _bad_request({'error': 'limit 必须是整数'})
+    data = BudgetAlertSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+# ---------------------------------------------------------------- 费用分摊
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:distribution:view')
+def distribution_list(request):
+    qs = Distribution.objects.select_related(
+        'source_account', 'org', 'journal',
+    ).prefetch_related('lines')
+    status_value = request.query_params.get('status')
+    if status_value:
+        qs = qs.filter(status=status_value)
+    search = (request.query_params.get('search') or '').strip()
+    if search:
+        qs = qs.filter(Q(code__icontains=search) | Q(name__icontains=search))
+    data = DistributionSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:distribution:manage')
+def distribution_create(request):
+    serializer = DistributionSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    distribution = serializer.save(created_by=request.user)
+    return Response(
+        DistributionSerializer(distribution).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@authentication_classes(AUTH)
+@require_permission('accounting:distribution:view')
+def distribution_detail(request, pk):
+    distribution = Distribution.objects.select_related(
+        'source_account', 'org', 'journal',
+    ).prefetch_related('lines').filter(pk=pk).first()
+    if distribution is None:
+        return Response({'error': '分摊单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(DistributionSerializer(distribution).data)
+    if not _has_key(request.user, 'accounting:distribution:manage'):
+        return Response(
+            {'detail': '权限不足：accounting:distribution:manage'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    from . import distribution as distribution_service
+
+    if request.method == 'DELETE':
+        distribution_service.reset_distribution(distribution)
+        distribution.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    if distribution.status == Distribution.Status.EXECUTED:
+        distribution_service.reset_distribution(distribution)
+        distribution.refresh_from_db()
+    serializer = DistributionSerializer(
+        distribution, data=request.data, partial=request.method == 'PATCH',
+    )
+    if not serializer.is_valid():
+        return _bad_request(serializer.errors)
+    return Response(DistributionSerializer(serializer.save()).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:distribution:view')
+def distribution_action(request, pk):
+    from . import distribution as distribution_service
+
+    distribution = Distribution.objects.filter(pk=pk).first()
+    if distribution is None:
+        return Response({'error': '分摊单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    action = request.data.get('action')
+    try:
+        if action == 'execute':
+            if not _has_key(request.user, 'accounting:distribution:run'):
+                return Response(
+                    {'detail': '权限不足：accounting:distribution:run'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            result = distribution_service.execute_distribution(
+                distribution, operator=request.user,
+            )
+        elif action == 'reset':
+            if not _has_key(request.user, 'accounting:distribution:manage'):
+                return Response(
+                    {'detail': '权限不足：accounting:distribution:manage'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            result = distribution_service.reset_distribution(distribution)
+        else:
+            return _bad_request({'error': f'不支持的动作：{action}'})
     except services.AccountingError as exc:
         return _json_error(exc)
     return Response(result)

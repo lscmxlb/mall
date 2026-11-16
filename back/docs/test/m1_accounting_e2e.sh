@@ -1,7 +1,7 @@
 #!/bin/bash
 # M1 财务会计验收 E2E（spec §5.2–§5.12，M1-7）
 #
-# 覆盖 25 组场景（登录/CSRF 仅计一次，共 165 断言）：
+# 覆盖 29 组场景（登录/CSRF 仅计一次）：
 #   0  预清理（M1E2E- 前缀 + 2030/2031/2032 期间，可重复执行）+ 取号序列快照
 #   1  登录租户 #1 与 CSRF
 #   2  菜单下发（财务报表 / 催收管理 及 6 个权限键）
@@ -27,7 +27,11 @@
 #  22  年结 2031：关闭 11 期、[年结] 凭证、生成 2032 年度期间、试算平衡
 #  23  年结后 410401 未分配利润 100
 #  24  匿名访问报表/催收/发票 → 401
-#  25  终清理（残留核验全 0）+ 取号序列还原
+#  25  M1-8a 期末调汇：USD 应收按期末汇率重估（试算 / 执行 / 幂等）
+#  26  M1-8b 预算控制：启用拦截预算、预算内过账、超支拒绝、执行情况
+#  27  M1-8c 费用分摊：创建 / 执行生成凭证 / 重置
+#  28  M1-8d 专款基金：建基金 / 付款占用 / 超额拒绝 / 冲销释放
+#  29  终清理（残留核验全 0）+ 取号序列还原
 #
 # 用法（密码只从环境变量读取，不写入仓库）：
 #   export T1_PWD=...   # 租户 #1 管理员 admin
@@ -92,8 +96,9 @@ PYEOF
 cleanup_prefix(){
   "$PY" "$BACK_DIR/manage.py" shell -c "
 from django.db.models import Q
-from accounting.models import Fact, Invoice, Journal, Period
-from finance.models import Bank, BankAccount, BankStatement, Dunning, DunningRun, Payable, Payment, Receivable
+from accounting.models import Budget, BudgetAlert, Distribution, Fact, Invoice, Journal, Period
+from common_doc.models import ConversionRate
+from finance.models import Bank, BankAccount, BankStatement, Dunning, DunningRun, Fund, FundUsage, Payable, Payment, Receivable
 from purchase.models import PurchaseOrder
 from products.models import Product, Sku
 from partners.models import BusinessPartner
@@ -110,9 +115,15 @@ Fact.objects.filter(doc_type='invoice', doc_id__in=inv_ids).delete()
 Fact.objects.filter(doc_type='payment', doc_id__in=pay_ids).delete()
 Fact.objects.filter(doc_type='journal', doc_id__in=jrn_ids).delete()
 BankStatement.objects.filter(bank_account__code__startswith=P).delete()
+ConversionRate.objects.filter(rate_date='2030-12-31').delete()
 for run in DunningRun.objects.filter(lines__receivable__partner__name__startswith=P).distinct():
     run.delete()
 Payment.objects.filter(pk__in=pay_ids).delete()
+FundUsage.objects.filter(fund__code__startswith=P).delete()
+Fund.objects.filter(code__startswith=P).delete()
+BudgetAlert.objects.filter(budget__code__startswith=P).delete()
+Budget.objects.filter(code__startswith=P).delete()
+Distribution.objects.filter(code__startswith=P).delete()
 Receivable.objects.filter(partner__name__startswith=P).delete()
 Payable.objects.filter(partner__name__startswith=P).delete()
 Invoice.objects.filter(pk__in=inv_ids).delete()
@@ -142,6 +153,9 @@ left = (
     Dunning.objects.filter(code__startswith=P).count(),
     DunningRun.objects.filter(lines__receivable__partner__name__startswith=P).distinct().count(),
     Period.objects.filter(year__in=YEARS).count(),
+    Budget.objects.filter(code__startswith=P).count(),
+    Distribution.objects.filter(code__startswith=P).count(),
+    Fund.objects.filter(code__startswith=P).count(),
 )
 print('LEFTOVER=' + '/'.join(str(n) for n in left))
 " 2>&1 | grep LEFTOVER | tail -1
@@ -452,9 +466,88 @@ req "匿名报表" 401 "$OUT/anon1.json" "$BASE/api/accounting/reports/trial-bal
 req "匿名催收" 401 "$OUT/anon2.json" "$BASE/api/finance/dunnings/" -H "$H"
 req "匿名发票" 401 "$OUT/anon3.json" "$BASE/api/accounting/invoices/" -H "$H"
 
-echo "== 25. 终清理（残留核验 + 取号还原） =="
+echo "== 25. M1-8a 期末调汇（USD 应收 + 期末汇率） =="
+USD=$(jexp "$OUT/cur.json" "[c['id'] for c in d['results'] if c['code']=='USD'][0]")
+BODY=$(printf '{"from_currency":%s,"to_currency":%s,"rate_date":"2030-12-31","rate_type":"spot","multiply":"7.00000000","divide":"1.00000000"}' "$USD" "$CNY")
+req "期末汇率 USD→CNY 7.0" 201 "$OUT/rate2030.json" -X POST "$BASE/api/common/conversion-rates/create/" "${C[@]}" -d "$BODY"
+BODY=$(printf '{"direction":"sales","doc_date":"2030-12-01","partner":%s,"currency":%s,"conversion_rate":"7.1","description":"M1E2E-SI-USD","lines":[{"product":%s,"sku":%s,"quantity":"1","unit_price":"100.00","tax_rate":"0.13"}]}' "$CUST" "$USD" "$PID" "$SKUID")
+req "创建 USD 销售发票" 201 "$OUT/siusd.json" -X POST "$BASE/api/accounting/invoices/create/" "${C[@]}" -d "$BODY"
+SIUSD=$(jget "$OUT/siusd.json" "['id']")
+req "USD 发票过账" 200 "$OUT/siusd_done.json" -X POST "$BASE/api/accounting/invoices/$SIUSD/action/" "${C[@]}" -d '{"action":"complete"}'
+req "2030 期间列表" 200 "$OUT/plist2030.json" "${C[@]}" "$BASE/api/accounting/periods/?year=2030"
+P2030_12=$(jexp "$OUT/plist2030.json" "[p['id'] for p in d['results'] if p['period_no']==12][0]")
+req "调汇试算" 200 "$OUT/fx_dry.json" -X POST "$BASE/api/accounting/periods/$P2030_12/fx-revaluation/" "${C[@]}" -d '{"dry_run":true}'
+ast_eq "试算调汇损失 11.30" "11.30" "$(jget "$OUT/fx_dry.json" "['loss']")"
+ast_eq "试算调整 1 笔" 1 "$(jexp "$OUT/fx_dry.json" "len(d['adjusted'])")"
+ast_eq "试算不落凭证" None "$(jget "$OUT/fx_dry.json" "['journal_id']")"
+req "执行调汇" 200 "$OUT/fx_apply.json" -X POST "$BASE/api/accounting/periods/$P2030_12/fx-revaluation/" "${C[@]}" -d '{"dry_run":false}'
+ast_eq "调汇损失 11.30" "11.30" "$(jget "$OUT/fx_apply.json" "['loss']")"
+ast_has "调汇凭证已生成" "GL" "$(jget "$OUT/fx_apply.json" "['journal_no']")"
+req "调汇重算幂等" 200 "$OUT/fx_again.json" -X POST "$BASE/api/accounting/periods/$P2030_12/fx-revaluation/" "${C[@]}" -d '{"dry_run":false}'
+FXCHK=$("$PY" "$BACK_DIR/manage.py" shell -c "
+from accounting.models import Journal
+print('FXJ=%d' % Journal.objects.filter(period__year=2030, description__startswith='[调汇]').count())
+" 2>&1 | grep '^FXJ=' | tail -1)
+ast_eq "[调汇] 仅 1 张" "FXJ=1" "$FXCHK"
+
+echo "== 26. M1-8b 预算与预算控制 =="
+req "科目 6602" 200 "$OUT/acc6602.json" "${C[@]}" "$BASE/api/accounting/accounts/?search=6602"
+A6602=$(jexp "$OUT/acc6602.json" "[a['id'] for a in d['results'] if a['code']=='6602'][0]")
+BODY=$(printf '{"code":"M1E2E-BUD","name":"M1E2E-管理费用预算","year":2030,"control_mode":"block","lines":[{"account":%s,"period_no":0,"amount":"100.00"}]}' "$A6602")
+req "创建预算" 201 "$OUT/budget.json" -X POST "$BASE/api/accounting/budgets/create/" "${C[@]}" -d "$BODY"
+BUD=$(jget "$OUT/budget.json" "['id']")
+req "启用预算" 200 "$OUT/budget_on.json" -X POST "$BASE/api/accounting/budgets/$BUD/action/" "${C[@]}" -d '{"action":"activate"}'
+ast_eq "预算启用" "active" "$(jget "$OUT/budget_on.json" "['status']")"
+BODY=$(printf '{"doc_date":"2030-06-15","description":"M1E2E-预算内","lines":[{"account":%s,"debit":"100.00"},{"account":%s,"credit":"100.00"}]}' "$A6602" "$GL_BANK")
+req "创建预算内凭证" 201 "$OUT/bj1.json" -X POST "$BASE/api/accounting/journals/create/" "${C[@]}" -d "$BODY"
+BJ1=$(jget "$OUT/bj1.json" "['id']")
+req "预算内过账" 200 "$OUT/bj1_done.json" -X POST "$BASE/api/accounting/journals/$BJ1/action/" "${C[@]}" -d '{"action":"complete"}'
+BODY=$(printf '{"doc_date":"2030-06-16","description":"M1E2E-预算超支","lines":[{"account":%s,"debit":"1.00"},{"account":%s,"credit":"1.00"}]}' "$A6602" "$GL_BANK")
+req "创建超支凭证" 201 "$OUT/bj2.json" -X POST "$BASE/api/accounting/journals/create/" "${C[@]}" -d "$BODY"
+BJ2=$(jget "$OUT/bj2.json" "['id']")
+req "超支过账→400" 400 "$OUT/bj2_bad.json" -X POST "$BASE/api/accounting/journals/$BJ2/action/" "${C[@]}" -d '{"action":"complete"}'
+ast_has "拦截提示" "预算超支" "$(cat "$OUT/bj2_bad.json")"
+req "删除超支草稿" 204 "$OUT/bj2_del.json" -X DELETE "$BASE/api/accounting/journals/$BJ2/" "${C[@]}"
+req "预算执行情况" 200 "$OUT/bexec.json" "${C[@]}" "$BASE/api/accounting/budgets/$BUD/execution/"
+ast_eq "预算合计 100" "100.00" "$(jget "$OUT/bexec.json" "['totals']['budget']")"
+ast_eq "实际发生 100" "100.00" "$(jget "$OUT/bexec.json" "['totals']['actual']")"
+ast_eq "可用余额 0" "0.00" "$(jget "$OUT/bexec.json" "['totals']['available']")"
+
+echo "== 27. M1-8c 费用分摊 =="
+req "科目 6603" 200 "$OUT/acc6603.json" "${C[@]}" "$BASE/api/accounting/accounts/?search=6603"
+A6603=$(jexp "$OUT/acc6603.json" "[a['id'] for a in d['results'] if a['code']=='6603'][0]")
+BODY=$(printf '{"code":"M1E2E-DIST","name":"M1E2E-分摊","doc_date":"2030-06-30","source_account":%s,"total_amount":"100.00","description":"M1E2E-分摊测试","lines":[{"account":%s,"percentage":"100"}]}' "$A6602" "$A6603")
+req "创建分摊单" 201 "$OUT/dist.json" -X POST "$BASE/api/accounting/distributions/create/" "${C[@]}" -d "$BODY"
+DIST=$(jget "$OUT/dist.json" "['id']")
+req "执行分摊" 200 "$OUT/dist_run.json" -X POST "$BASE/api/accounting/distributions/$DIST/action/" "${C[@]}" -d '{"action":"execute"}'
+ast_eq "分摊已执行" "executed" "$(jget "$OUT/dist_run.json" "['status']")"
+ast_has "分摊凭证已生成" "GL" "$(jget "$OUT/dist_run.json" "['journal_no']")"
+req "重置分摊" 200 "$OUT/dist_reset.json" -X POST "$BASE/api/accounting/distributions/$DIST/action/" "${C[@]}" -d '{"action":"reset"}'
+ast_eq "分摊已重置" "draft" "$(jget "$OUT/dist_reset.json" "['status']")"
+
+echo "== 28. M1-8d 专款基金 =="
+BODY=$(printf '{"code":"M1E2E-FUND","name":"M1E2E-专项基金","purpose":"e2e","total_amount":"1000.00","currency":%s}' "$CNY")
+req "创建基金" 201 "$OUT/fund.json" -X POST "$BASE/api/finance/funds/" "${C[@]}" -d "$BODY"
+FUND=$(jget "$OUT/fund.json" "['id']")
+BODY=$(printf '{"direction":"pay","partner":%s,"amount":"300.00","method":"bank","fund":%s,"doc_date":"2030-06-10","note":"M1E2E-基金付款"}' "$SUP" "$FUND")
+req "基金付款 300" 201 "$OUT/fpay.json" -X POST "$BASE/api/finance/payments/" "${C[@]}" -d "$BODY"
+FPAY=$(jget "$OUT/fpay.json" "['id']")
+req "基金占用流水" 200 "$OUT/fusages.json" "${C[@]}" "$BASE/api/finance/funds/$FUND/usages/"
+ast_eq "占用 1 笔 300" "300.00" "$(jexp "$OUT/fusages.json" "d['results'][0]['amount']")"
+req "基金余额" 200 "$OUT/fund2.json" "${C[@]}" "$BASE/api/finance/funds/$FUND/"
+ast_eq "已用 300" "300.00" "$(jget "$OUT/fund2.json" "['used_amount']")"
+ast_eq "余额 700" "700.00" "$(jget "$OUT/fund2.json" "['remaining']")"
+BODY=$(printf '{"direction":"pay","partner":%s,"amount":"800.00","method":"bank","fund":%s,"doc_date":"2030-06-11"}' "$SUP" "$FUND")
+req "超基金余额→400" 400 "$OUT/fpay_bad.json" -X POST "$BASE/api/finance/payments/" "${C[@]}" -d "$BODY"
+ast_has "基金超额提示" "超出额度" "$(cat "$OUT/fpay_bad.json")"
+req "冲销基金付款" 200 "$OUT/fpay_rev.json" -X POST "$BASE/api/finance/payments/$FPAY/reverse/" "${C[@]}"
+req "基金余额释放" 200 "$OUT/fund3.json" "${C[@]}" "$BASE/api/finance/funds/$FUND/"
+ast_eq "已用回退 0" "0.00" "$(jget "$OUT/fund3.json" "['used_amount']")"
+ast_eq "余额恢复 1000" "1000.00" "$(jget "$OUT/fund3.json" "['remaining']")"
+
+echo "== 29. 终清理（残留核验 + 取号还原） =="
 CLEANOUT=$(cleanup_prefix); echo "  $CLEANOUT"
-ast_eq "残留清零" "LEFTOVER=0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0" "$CLEANOUT"
+ast_eq "残留清零" "LEFTOVER=0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0" "$CLEANOUT"
 SEQOUT=$(seq_restore); echo "  $SEQOUT"
 ast_eq "取号序列还原 11 项" "SEQRESTORED=11" "$SEQOUT"
 
