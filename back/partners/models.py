@@ -12,6 +12,8 @@ class BusinessPartner(models.Model):
         SUPPLIER = 'supplier', '供应商'
         CUSTOMER = 'customer', '客户'
         BOTH = 'both', '既供又客'
+        # M3-6 销售员佣金：销售员作为佣金往来单位（不出现在采购/销售对方选择中）
+        EMPLOYEE = 'employee', '员工/销售员'
 
     type = models.CharField(max_length=20, choices=Type.choices, default=Type.SUPPLIER, verbose_name='类型')
     code = models.CharField(max_length=50, unique=True, blank=True, verbose_name='编码')

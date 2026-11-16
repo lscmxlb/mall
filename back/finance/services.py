@@ -69,7 +69,9 @@ def ensure_receivable(invoice):
     receivable = Receivable.objects.select_for_update().filter(sales_invoice=invoice).first()
     if receivable is not None:
         return receivable
-    credit_days = invoice.partner.credit_days or 0
+    credit_days = invoice.payment_term.net_days if invoice.payment_term_id else (
+        invoice.partner.credit_days or 0
+    )
     return Receivable.objects.create(
         code=next_number('receivable'),
         partner=invoice.partner,

@@ -1269,3 +1269,38 @@ class FundUsage(models.Model):
 
     def __str__(self):
         return f'{self.fund.code} {self.doc_no} {self.amount}'
+
+
+class PaymentTerm(models.Model):
+    """账期（对标 C_PaymentTerm）：净到期天数 + 可选现金折扣，M3 订单/发票引用。"""
+
+    code = models.CharField(max_length=32, unique=True, verbose_name='账期编码')
+    name = models.CharField(max_length=64, verbose_name='名称')
+    net_days = models.PositiveIntegerField(default=0, verbose_name='净到期天数')
+    discount_days = models.PositiveIntegerField(
+        default=0, verbose_name='折扣天数',
+        help_text='提前付款享受折扣的天数；0 表示无现金折扣',
+    )
+    discount_percent = models.DecimalField(
+        max_digits=7, decimal_places=4, default=0, verbose_name='现金折扣百分比',
+        help_text='例如 2 表示 2%',
+    )
+    description = models.CharField(max_length=300, blank=True, default='', verbose_name='说明')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '账期'
+        verbose_name_plural = '账期'
+        ordering = ['net_days', 'code']
+
+    def __str__(self):
+        return f'{self.name}（{self.code}）'
+
+    @property
+    def label(self):
+        if self.discount_days and self.discount_percent:
+            return f'{self.net_days} 天，{self.discount_days} 天内 {self.discount_percent}% 折扣'
+        return f'净 {self.net_days} 天'
+

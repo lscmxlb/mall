@@ -142,6 +142,27 @@ import PolicyManagement from '../views/workflow/PolicyManagement';
 import BomManagement from '../views/production/BomManagement';
 import ProductionOrderManagement from '../views/production/ProductionOrderManagement';
 
+// M3 通用 B2B 采购销售链
+import PriceListManagement from '../views/pricing/PriceListManagement';
+import DiscountSchemaManagement from '../views/pricing/DiscountSchemaManagement';
+import QuickQuote from '../views/pricing/QuickQuote';
+import PaymentTermManagement from '../views/finance/PaymentTermManagement';
+import RequisitionManagement from '../views/procurement/RequisitionManagement';
+import RfqManagement from '../views/procurement/RfqManagement';
+import InvoiceMatchPage from '../views/procurement/InvoiceMatchPage';
+import InvoiceBatchManagement from '../views/procurement/InvoiceBatchManagement';
+import PurchaseReturnManagement from '../views/procurement/PurchaseReturnManagement';
+import QuotationManagement from '../views/sales/QuotationManagement';
+import SalesOrderManagement from '../views/sales/SalesOrderManagement';
+import PosCheckout from '../views/sales/PosCheckout';
+import PosTerminalManagement from '../views/sales/PosTerminalManagement';
+import CommissionRuleManagement from '../views/sales/CommissionRuleManagement';
+import CommissionRunManagement from '../views/sales/CommissionRunManagement';
+import SubscriptionTypeManagement from '../views/sales/SubscriptionTypeManagement';
+import SubscriptionManagement from '../views/sales/SubscriptionManagement';
+import CampaignManagement from '../views/sales/CampaignManagement';
+import ChannelManagement from '../views/sales/ChannelManagement';
+
 // 平台控制台（D12，独立于租户后台 /platform/*）
 import PlatformLogin from '../platform/PlatformLogin';
 import PlatformLayout from '../platform/PlatformLayout';
@@ -285,6 +306,26 @@ const router = createBrowserRouter([
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },
       { path: 'production/orders', element: <ProductionOrderManagement /> },
+      // M3 通用 B2B 采购销售链
+      { path: 'pricing/lists', element: <PriceListManagement /> },
+      { path: 'pricing/discounts', element: <DiscountSchemaManagement /> },
+      { path: 'pricing/quote', element: <QuickQuote /> },
+      { path: 'finance/payment-terms', element: <PaymentTermManagement /> },
+      { path: 'procurement/requisitions', element: <RequisitionManagement /> },
+      { path: 'procurement/rfqs', element: <RfqManagement /> },
+      { path: 'procurement/invoice-match', element: <InvoiceMatchPage /> },
+      { path: 'procurement/invoice-batches', element: <InvoiceBatchManagement /> },
+      { path: 'procurement/returns', element: <PurchaseReturnManagement /> },
+      { path: 'sales/quotations', element: <QuotationManagement /> },
+      { path: 'sales/orders', element: <SalesOrderManagement /> },
+      { path: 'sales/pos', element: <PosCheckout /> },
+      { path: 'sales/pos-terminals', element: <PosTerminalManagement /> },
+      { path: 'sales/commission-rules', element: <CommissionRuleManagement /> },
+      { path: 'sales/commission-runs', element: <CommissionRunManagement /> },
+      { path: 'sales/subscription-types', element: <SubscriptionTypeManagement /> },
+      { path: 'sales/subscriptions', element: <SubscriptionManagement /> },
+      { path: 'sales/campaigns', element: <CampaignManagement /> },
+      { path: 'sales/channels', element: <ChannelManagement /> },
     ],
   },
   { path: '/login', element: <Login /> },

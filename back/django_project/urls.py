@@ -42,6 +42,9 @@ def index(request):
             "storage": "/api/storage/",
             "finance": "/api/finance/",
             "common": "/api/common/",
+            "pricing": "/api/pricing/",
+            "procurement": "/api/procurement/",
+            "sales": "/api/sales/",
             "service-plugins": "/api/service-plugins/",
         }
     })
@@ -106,6 +109,11 @@ urlpatterns = [
     # Phase 2 URLs
     path('api/partners/', include('partners.urls')),
     path('api/purchase/', include('purchase.urls')),
+    # M3 价格主数据
+    path('api/pricing/', include('pricing.urls')),
+    # M3 采购申请与询价
+    path('api/procurement/', include('procurement.urls')),
+    path('api/sales/', include('sales.urls')),
     # Phase 3 URLs
     path('api/production/', include('production.urls')),
     # 插件层（D25）：外部回调等租户平面入口

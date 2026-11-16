@@ -13,7 +13,7 @@ MODULE_PATH_PREFIXES = {
     'store': ('/api/store/',),
     'warehouse': ('/api/warehouse/', '/api/batch/', '/api/express/'),
     'media': ('/api/articles/', '/api/content/', '/api/media/'),
-    'purchase': ('/api/partners/', '/api/purchase/'),
+    'purchase': ('/api/partners/', '/api/purchase/', '/api/procurement/', '/api/sales/'),
     'production': ('/api/production/',),
     'finance': ('/api/finance/', '/api/settlement/'),
 }

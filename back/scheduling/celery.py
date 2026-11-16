@@ -42,4 +42,19 @@ app.conf.beat_schedule = {
         'task': 'scheduling.tasks.expire_subscriptions',
         'schedule': crontab(hour=2, minute=0),
     },
+    'sales-subscription-billing': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=6, minute=15),
+        'args': ('sales.tasks.run_subscription_billing',),
+    },
+    'sales-subscription-reminders': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=8, minute=0),
+        'args': ('sales.tasks.run_subscription_reminders',),
+    },
+    'sales-subscription-expire': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=2, minute=30),
+        'args': ('sales.tasks.run_subscription_expire',),
+    },
 }

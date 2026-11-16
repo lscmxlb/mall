@@ -19,6 +19,7 @@ from .models import (
     FactLine,
     Invoice,
     InvoiceLine,
+    InvoicePaySchedule,
     Journal,
     JournalBatch,
     JournalLine,
@@ -231,6 +232,8 @@ class JournalSerializer(serializers.ModelSerializer):
 class InvoiceLineSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.title', read_only=True)
     sku_code = serializers.CharField(source='sku.code', read_only=True, default='')
+    tax_name = serializers.CharField(source='tax.name', read_only=True, default='')
+    purchase_order_item_label = serializers.SerializerMethodField()
     net_amount = serializers.SerializerMethodField()
     tax_amount = serializers.SerializerMethodField()
 
@@ -238,16 +241,30 @@ class InvoiceLineSerializer(serializers.ModelSerializer):
         model = InvoiceLine
         fields = [
             'id', 'line_no', 'product', 'product_name', 'sku', 'sku_code',
-            'description', 'quantity', 'unit_price', 'tax_rate',
+            'description', 'quantity', 'unit_price', 'tax_rate', 'tax', 'tax_name',
+            'purchase_order_item', 'purchase_order_item_label', 'inout_line',
             'net_amount', 'tax_amount',
         ]
         read_only_fields = ['id', 'line_no', 'net_amount', 'tax_amount']
+
+    def get_purchase_order_item_label(self, obj):
+        item = obj.purchase_order_item
+        if item is None:
+            return ''
+        return f'{item.order.code} / {item.sku.code}'
 
     def get_net_amount(self, obj):
         return str(obj.net_amount)
 
     def get_tax_amount(self, obj):
         return str(obj.tax_amount)
+
+
+class InvoicePayScheduleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = InvoicePaySchedule
+        fields = ['id', 'seq', 'due_date', 'amount', 'note']
+        read_only_fields = fields
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
@@ -266,6 +283,12 @@ class InvoiceSerializer(serializers.ModelSerializer):
     net_amount = serializers.SerializerMethodField()
     tax_amount = serializers.SerializerMethodField()
     total_amount = serializers.SerializerMethodField()
+    payment_term_name = serializers.CharField(source='payment_term.name', read_only=True, default='')
+    purchase_order_code = serializers.CharField(source='purchase_order.code', read_only=True, default='')
+    sales_order_code = serializers.CharField(source='sales_order.code', read_only=True, default='')
+    return_of_doc_no = serializers.CharField(source='return_of.doc_no', read_only=True, default='')
+    is_matched = serializers.BooleanField(read_only=True)
+    pay_schedules = InvoicePayScheduleSerializer(many=True, read_only=True)
 
     class Meta:
         model = Invoice
@@ -273,6 +296,10 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'id', 'doc_no', 'direction', 'direction_display', 'doc_date', 'period',
             'period_label', 'schema', 'schema_name', 'currency', 'currency_code',
             'conversion_rate', 'partner', 'partner_name', 'description',
+            'partner_ref', 'payment_term', 'payment_term_name', 'purchase_order',
+            'purchase_order_code', 'sales_order', 'sales_order_code',
+            'is_return', 'return_of', 'return_of_doc_no',
+            'is_matched', 'pay_schedules',
             'doc_status', 'doc_status_display', 'posted', 'posted_display', 'posting_note',
             'created_by', 'created_by_name', 'org', 'created_at', 'updated_at',
             'net_amount', 'tax_amount', 'total_amount', 'lines',
@@ -327,6 +354,17 @@ class InvoiceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'direction': '请选择发票方向'})
         if instance is None and not attrs.get('lines'):
             raise serializers.ValidationError({'lines': '发票至少需要一行明细'})
+
+        is_return = attrs.get('is_return', getattr(instance, 'is_return', False))
+        return_of = attrs.get('return_of', getattr(instance, 'return_of', None))
+        if is_return and return_of is None:
+            raise serializers.ValidationError({'return_of': '红字发票必须指定原发票'})
+        if is_return and return_of is not None and return_of.is_return:
+            raise serializers.ValidationError({'return_of': '不能基于红字发票再开红字发票'})
+        purchase_order = attrs.get('purchase_order', getattr(instance, 'purchase_order', None))
+        partner = attrs.get('partner', getattr(instance, 'partner', None))
+        if purchase_order is not None and partner is not None and purchase_order.partner_id != partner.id:
+            raise serializers.ValidationError({'partner': '发票供应商与采购单供应商不一致'})
         return attrs
 
     def create(self, validated_data):
@@ -359,7 +397,10 @@ class InvoiceSerializer(serializers.ModelSerializer):
                 description=row.get('description', ''),
                 quantity=row.get('quantity') or Decimal('1'),
                 unit_price=row.get('unit_price') or Decimal('0'),
-                tax_rate=row.get('tax_rate') or Decimal('0'),
+                tax_rate=row.get('tax_rate') or (row.get('tax').rate if row.get('tax') else Decimal('0')),
+                tax=row.get('tax'),
+                purchase_order_item=row.get('purchase_order_item'),
+                inout_line=row.get('inout_line'),
             )
             for index, row in enumerate(lines_data)
         ])

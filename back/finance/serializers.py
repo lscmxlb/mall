@@ -24,6 +24,7 @@ from .models import (
     Payable,
     Payment,
     PaymentAllocate,
+    PaymentTerm,
     Receivable,
     Tax,
     TaxCategory,
@@ -593,3 +594,24 @@ class FundUsageSerializer(serializers.ModelSerializer):
             'id', 'fund', 'fund_code', 'payment', 'payment_no', 'doc_no',
             'amount', 'usage_date', 'note', 'created_at',
         ]
+
+
+class PaymentTermSerializer(serializers.ModelSerializer):
+    label = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = PaymentTerm
+        fields = [
+            'id', 'code', 'name', 'net_days', 'discount_days', 'discount_percent',
+            'description', 'is_active', 'label', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+    def validate(self, attrs):
+        percent = attrs.get(
+            'discount_percent', getattr(self.instance, 'discount_percent', Decimal('0')),
+        )
+        if percent < 0 or percent > 100:
+            raise serializers.ValidationError({'discount_percent': '现金折扣百分比必须在 0–100 之间'})
+        return attrs
+

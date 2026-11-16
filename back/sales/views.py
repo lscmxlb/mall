@@ -1,0 +1,511 @@
+from django.contrib.auth import get_user_model
+from django.db.models import Q
+from rest_framework import status
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.decorators import api_view, authentication_classes
+from rest_framework.response import Response
+
+from accounting.serializers import InvoiceSerializer
+from common_doc.models import UOM, Currency
+from finance.models import PaymentTerm
+from partners.models import BusinessPartner
+from pricing.models import PriceList
+from products.models import Sku
+from roles.permissions import require_permission
+from warehouse.models import Warehouse
+
+from . import services
+from .models import Quotation, SalesOrder
+from .serializers import (
+    DeliverySerializer,
+    QuotationConvertSerializer,
+    QuotationListSerializer,
+    QuotationSerializer,
+    QuotationWriteSerializer,
+    SalesInvoiceSerializer,
+    SalesOrderListSerializer,
+    SalesOrderLogSerializer,
+    SalesOrderSerializer,
+    SalesOrderWriteSerializer,
+)
+
+User = get_user_model()
+
+
+def _get_quotation(pk, user):
+    return Quotation.objects.for_user(user).filter(pk=pk).first()
+
+
+def _get_order(pk, user):
+    return SalesOrder.objects.for_user(user).filter(pk=pk).first()
+
+
+def _object(model, pk, label):
+    if pk is None:
+        return None, None
+    obj = model.objects.filter(pk=pk).first()
+    if obj is None:
+        return None, Response({'error': f'{label}不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    return obj, None
+
+
+def _resolve_lines(validated_lines):
+    sku_ids = [row['sku_id'] for row in validated_lines]
+    uom_ids = [row['uom_id'] for row in validated_lines if row.get('uom_id')]
+    skus = {sku.id: sku for sku in Sku.objects.filter(id__in=sku_ids).select_related('product')}
+    uoms = {uom.id: uom for uom in UOM.objects.filter(id__in=uom_ids)}
+    lines = []
+    for row in validated_lines:
+        sku = skus.get(row['sku_id'])
+        if sku is None:
+            return None, Response(
+                {'error': f'SKU 不存在：{row["sku_id"]}'}, status=status.HTTP_400_BAD_REQUEST,
+            )
+        uom = None
+        if row.get('uom_id'):
+            uom = uoms.get(row['uom_id'])
+            if uom is None:
+                return None, Response(
+                    {'error': f'计量单位不存在：{row["uom_id"]}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        lines.append({
+            'sku': sku,
+            'quantity': row.get('quantity'),
+            'unit_price': row.get('unit_price'),
+            'discount_percent': row.get('discount_percent'),
+            'tax_rate': row.get('tax_rate'),
+            'uom': uom,
+            'qty_entered': row.get('qty_entered'),
+            'description': row.get('description', ''),
+        })
+    return lines, None
+
+
+def _resolve_header(data):
+    """解析单头外键；返回 (kwargs, error_response)。"""
+    kwargs = {}
+    for key, model, label in (
+        ('partner_id', BusinessPartner, '客户'),
+        ('warehouse_id', Warehouse, '仓库'),
+        ('currency_id', Currency, '币种'),
+        ('price_list_id', PriceList, '价目表'),
+        ('payment_term_id', PaymentTerm, '账期'),
+        ('salesperson_id', User, '销售员'),
+    ):
+        if key in data:
+            obj, error = _object(model, data[key], label)
+            if error:
+                return None, error
+            kwargs[key[:-3]] = obj
+    return kwargs, None
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:view')
+def quotation_list(request):
+    qs = (
+        Quotation.objects.for_user(request.user)
+        .select_related('partner', 'currency', 'payment_term', 'salesperson', 'created_by')
+        .prefetch_related('lines')
+    )
+    quotation_status = request.GET.get('status')
+    if quotation_status:
+        qs = qs.filter(status=quotation_status)
+    partner_id = request.GET.get('partner_id')
+    if partner_id:
+        qs = qs.filter(partner_id=partner_id)
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(code__icontains=q) | Q(partner__name__icontains=q))
+
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    total = qs.count()
+    serializer = QuotationListSerializer(
+        qs.order_by('-created_at')[start:start + page_size], many=True,
+    )
+    return Response({'count': total, 'page': page, 'page_size': page_size, 'results': serializer.data})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:create')
+def quotation_create(request):
+    serializer = QuotationWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    if 'partner_id' not in data:
+        return Response({'error': '必须指定客户'}, status=status.HTTP_400_BAD_REQUEST)
+    lines, error = _resolve_lines(data.get('lines', []))
+    if error:
+        return error
+    kwargs, error = _resolve_header(data)
+    if error:
+        return error
+    try:
+        quotation = services.create_quotation(
+            partner=kwargs.pop('partner'),
+            lines=lines,
+            operator=request.user,
+            doc_date=data.get('doc_date'),
+            valid_until=data.get('valid_until'),
+            currency=kwargs.pop('currency', None),
+            price_list=kwargs.pop('price_list', None),
+            payment_term=kwargs.pop('payment_term', None),
+            salesperson=kwargs.pop('salesperson', None),
+            warehouse=kwargs.pop('warehouse', None),
+            note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(QuotationSerializer(quotation).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:view')
+def quotation_detail(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(QuotationSerializer(quotation).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:update')
+def quotation_update(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = QuotationWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    kwargs, error = _resolve_header(data)
+    if error:
+        return error
+    for field in ('doc_date', 'valid_until', 'note'):
+        if field in data:
+            kwargs[field] = data[field]
+    if 'lines' in data:
+        lines, error = _resolve_lines(data['lines'])
+        if error:
+            return error
+        kwargs['lines'] = lines
+    try:
+        quotation = services.update_quotation(quotation, **kwargs)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(QuotationSerializer(quotation).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:delete')
+def quotation_delete(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        services.delete_quotation(quotation)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:send')
+def quotation_send(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        quotation = services.send_quotation(quotation, operator=request.user)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(QuotationSerializer(quotation).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:accept')
+def quotation_accept(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        quotation = services.accept_quotation(quotation, operator=request.user)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(QuotationSerializer(quotation).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:convert')
+def quotation_convert(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = QuotationConvertSerializer(data=request.data or {})
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    warehouse, error = _object(Warehouse, data.get('warehouse_id'), '仓库')
+    if error:
+        return error
+    try:
+        order = services.convert_quotation_to_order(
+            quotation, operator=request.user, warehouse=warehouse,
+            order_date=data.get('order_date'), note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:quotation:cancel')
+def quotation_cancel(request, pk):
+    quotation = _get_quotation(pk, request.user)
+    if quotation is None:
+        return Response({'error': '报价单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    reason = (request.data or {}).get('reason', '') if isinstance(request.data, dict) else ''
+    try:
+        quotation = services.cancel_quotation(quotation, operator=request.user, reason=reason)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(QuotationSerializer(quotation).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:view')
+def order_list(request):
+    qs = (
+        SalesOrder.objects.for_user(request.user)
+        .select_related('partner', 'warehouse', 'currency', 'payment_term', 'salesperson', 'created_by')
+        .prefetch_related('items')
+    )
+    order_status = request.GET.get('status')
+    if order_status:
+        qs = qs.filter(status=order_status)
+    partner_id = request.GET.get('partner_id')
+    if partner_id:
+        qs = qs.filter(partner_id=partner_id)
+    source_type = request.GET.get('source_type')
+    if source_type:
+        qs = qs.filter(source_type=source_type)
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(code__icontains=q) | Q(partner__name__icontains=q))
+
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    total = qs.count()
+    serializer = SalesOrderListSerializer(
+        qs.order_by('-created_at')[start:start + page_size], many=True,
+    )
+    return Response({'count': total, 'page': page, 'page_size': page_size, 'results': serializer.data})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:create')
+def order_create(request):
+    serializer = SalesOrderWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    if 'partner_id' not in data:
+        return Response({'error': '必须指定客户'}, status=status.HTTP_400_BAD_REQUEST)
+    lines, error = _resolve_lines(data.get('lines', []))
+    if error:
+        return error
+    kwargs, error = _resolve_header(data)
+    if error:
+        return error
+    try:
+        order = services.create_order(
+            partner=kwargs.pop('partner'),
+            lines=lines,
+            operator=request.user,
+            warehouse=kwargs.pop('warehouse', None),
+            order_date=data.get('order_date'),
+            delivery_date=data.get('delivery_date'),
+            currency=kwargs.pop('currency', None),
+            conversion_rate=data.get('conversion_rate', 1),
+            price_list=kwargs.pop('price_list', None),
+            payment_term=kwargs.pop('payment_term', None),
+            salesperson=kwargs.pop('salesperson', None),
+            note=data.get('note', ''),
+            source_type=data.get('source_type', SalesOrder.SourceType.MANUAL),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:view')
+def order_detail(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(SalesOrderSerializer(order).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:update')
+def order_update(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = SalesOrderWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    kwargs, error = _resolve_header(data)
+    if error:
+        return error
+    for field in ('order_date', 'delivery_date', 'conversion_rate', 'note'):
+        if field in data:
+            kwargs[field] = data[field]
+    if 'lines' in data:
+        lines, error = _resolve_lines(data['lines'])
+        if error:
+            return error
+        kwargs['lines'] = lines
+    try:
+        order = services.update_order(order, operator=request.user, **kwargs)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:delete')
+def order_delete(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        services.delete_order(order)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:confirm')
+def order_confirm(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        order = services.confirm_order(order, operator=request.user)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:deliver')
+def order_deliver(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = DeliverySerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    warehouse, error = _object(Warehouse, data.get('warehouse_id'), '仓库')
+    if error:
+        return error
+    try:
+        order = services.deliver_order(
+            order, data['items'], operator=request.user,
+            warehouse=warehouse, doc_date=data.get('doc_date'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:invoice')
+def order_invoice(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = SalesInvoiceSerializer(data=request.data or {})
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        invoice = services.create_sales_invoice(
+            order, items=data.get('items'), operator=request.user,
+            doc_date=data.get('doc_date'), note=data.get('note', ''),
+            tax_rate=data.get('tax_rate'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    order.refresh_from_db()
+    return Response({
+        'invoice': InvoiceSerializer(invoice).data,
+        'order': SalesOrderSerializer(order).data,
+    }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:close')
+def order_close(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        order = services.close_order(order, operator=request.user)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:cancel')
+def order_cancel(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    reason = (request.data or {}).get('reason', '') if isinstance(request.data, dict) else ''
+    try:
+        order = services.cancel_order(order, operator=request.user, reason=reason)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SalesOrderSerializer(order).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:order:view')
+def order_logs(request, pk):
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = SalesOrderLogSerializer(order.logs.select_related('user'), many=True)
+    return Response({'results': serializer.data, 'count': len(serializer.data)})

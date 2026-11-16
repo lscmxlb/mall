@@ -30,6 +30,7 @@ from .models import (
     OpeningReceivablePayable,
     Payable,
     Payment,
+    PaymentTerm,
     Receivable,
     Tax,
     TaxCategory,
@@ -68,6 +69,7 @@ from .serializers import (
     PaymentAllocateRequestSerializer,
     PaymentCreateSerializer,
     PaymentSerializer,
+    PaymentTermSerializer,
     ReceivableDetailSerializer,
     ReceivableSerializer,
     TaxCategorySerializer,
@@ -1376,3 +1378,65 @@ def fund_usages(request, pk):
         return Response({'error': '专款基金不存在'}, status=404)
     qs = FundUsage.objects.select_related('payment', 'fund').filter(fund=fund)
     return _paginate(request, qs.order_by('-created_at', '-id'), FundUsageSerializer)
+
+
+# ---------------------------------------------------------------------------
+# 账期主数据（M3）
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payment_term:view')
+def payment_term_list(request):
+    qs = PaymentTerm.objects.all()
+    active = request.GET.get('is_active')
+    if active in ('0', '1'):
+        qs = qs.filter(is_active=active == '1')
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(code__icontains=q) | Q(name__icontains=q))
+    return _paginate(request, qs, PaymentTermSerializer)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payment_term:create')
+def payment_term_create(request):
+    serializer = PaymentTermSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    return Response(PaymentTermSerializer(serializer.save()).data, status=201)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payment_term:view')
+def payment_term_detail(request, pk):
+    term = PaymentTerm.objects.filter(pk=pk).first()
+    if term is None:
+        return Response({'error': '账期不存在'}, status=404)
+    return Response(PaymentTermSerializer(term).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payment_term:update')
+def payment_term_update(request, pk):
+    term = PaymentTerm.objects.filter(pk=pk).first()
+    if term is None:
+        return Response({'error': '账期不存在'}, status=404)
+    serializer = PaymentTermSerializer(term, data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=400)
+    return Response(PaymentTermSerializer(serializer.save()).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('finance:payment_term:delete')
+def payment_term_delete(request, pk):
+    term = PaymentTerm.objects.filter(pk=pk).first()
+    if term is None:
+        return Response({'error': '账期不存在'}, status=404)
+    term.delete()
+    return Response({'message': '删除成功'})

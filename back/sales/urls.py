@@ -1,0 +1,187 @@
+from django.urls import path
+
+from . import views, views_commission, views_marketing, views_pos, views_subscription
+
+urlpatterns = [
+    # 报价单
+    path('quotations/', views.quotation_list, name='sales_quotation_list'),
+    path('quotations/create/', views.quotation_create, name='sales_quotation_create'),
+    path('quotations/<int:pk>/', views.quotation_detail, name='sales_quotation_detail'),
+    path('quotations/<int:pk>/update/', views.quotation_update, name='sales_quotation_update'),
+    path('quotations/<int:pk>/delete/', views.quotation_delete, name='sales_quotation_delete'),
+    path('quotations/<int:pk>/send/', views.quotation_send, name='sales_quotation_send'),
+    path('quotations/<int:pk>/accept/', views.quotation_accept, name='sales_quotation_accept'),
+    path('quotations/<int:pk>/convert/', views.quotation_convert, name='sales_quotation_convert'),
+    path('quotations/<int:pk>/cancel/', views.quotation_cancel, name='sales_quotation_cancel'),
+    # 销售订单
+    path('orders/', views.order_list, name='sales_order_list'),
+    path('orders/create/', views.order_create, name='sales_order_create'),
+    path('orders/<int:pk>/', views.order_detail, name='sales_order_detail'),
+    path('orders/<int:pk>/update/', views.order_update, name='sales_order_update'),
+    path('orders/<int:pk>/delete/', views.order_delete, name='sales_order_delete'),
+    path('orders/<int:pk>/confirm/', views.order_confirm, name='sales_order_confirm'),
+    path('orders/<int:pk>/deliver/', views.order_deliver, name='sales_order_deliver'),
+    path('orders/<int:pk>/invoice/', views.order_invoice, name='sales_order_invoice'),
+    path('orders/<int:pk>/close/', views.order_close, name='sales_order_close'),
+    path('orders/<int:pk>/cancel/', views.order_cancel, name='sales_order_cancel'),
+    path('orders/<int:pk>/logs/', views.order_logs, name='sales_order_logs'),
+    # POS 终端
+    path('pos/terminals/', views_pos.terminal_list, name='sales_pos_terminal_list'),
+    path('pos/terminals/create/', views_pos.terminal_create, name='sales_pos_terminal_create'),
+    path('pos/terminals/<int:pk>/', views_pos.terminal_detail, name='sales_pos_terminal_detail'),
+    path(
+        'pos/terminals/<int:pk>/update/', views_pos.terminal_update,
+        name='sales_pos_terminal_update',
+    ),
+    path(
+        'pos/terminals/<int:pk>/delete/', views_pos.terminal_delete,
+        name='sales_pos_terminal_delete',
+    ),
+    # POS 班次
+    path('pos/shifts/', views_pos.shift_list, name='sales_pos_shift_list'),
+    path('pos/shifts/open/', views_pos.shift_open, name='sales_pos_shift_open'),
+    path('pos/shifts/current/', views_pos.shift_current, name='sales_pos_shift_current'),
+    path('pos/shifts/<int:pk>/', views_pos.shift_detail, name='sales_pos_shift_detail'),
+    path('pos/shifts/<int:pk>/close/', views_pos.shift_close, name='sales_pos_shift_close'),
+    # POS 收银 / 小票
+    path('pos/orders/', views_pos.pos_order_list, name='sales_pos_order_list'),
+    path('pos/orders/checkout/', views_pos.pos_checkout, name='sales_pos_checkout'),
+    path('pos/orders/<int:pk>/', views_pos.pos_order_detail, name='sales_pos_order_detail'),
+    path('pos/orders/<int:pk>/receipt/', views_pos.pos_receipt, name='sales_pos_receipt'),
+    # 佣金规则
+    path('commission-rules/', views_commission.rule_list, name='sales_commission_rule_list'),
+    path(
+        'commission-rules/create/', views_commission.rule_create,
+        name='sales_commission_rule_create',
+    ),
+    path(
+        'commission-rules/<int:pk>/', views_commission.rule_detail,
+        name='sales_commission_rule_detail',
+    ),
+    path(
+        'commission-rules/<int:pk>/update/', views_commission.rule_update,
+        name='sales_commission_rule_update',
+    ),
+    path(
+        'commission-rules/<int:pk>/delete/', views_commission.rule_delete,
+        name='sales_commission_rule_delete',
+    ),
+    # 佣金单
+    path('commission-runs/', views_commission.run_list, name='sales_commission_run_list'),
+    path(
+        'commission-runs/create/', views_commission.run_create,
+        name='sales_commission_run_create',
+    ),
+    path(
+        'commission-runs/<int:pk>/', views_commission.run_detail,
+        name='sales_commission_run_detail',
+    ),
+    path(
+        'commission-runs/<int:pk>/calculate/', views_commission.run_calculate,
+        name='sales_commission_run_calculate',
+    ),
+    path(
+        'commission-runs/<int:pk>/post/', views_commission.run_post,
+        name='sales_commission_run_post',
+    ),
+    path(
+        'commission-runs/<int:pk>/cancel/', views_commission.run_cancel,
+        name='sales_commission_run_cancel',
+    ),
+    path(
+        'commission-runs/<int:pk>/delete/', views_commission.run_delete,
+        name='sales_commission_run_delete',
+    ),
+    # 订阅类型
+    path(
+        'subscription-types/', views_subscription.type_list,
+        name='sales_subscription_type_list',
+    ),
+    path(
+        'subscription-types/create/', views_subscription.type_create,
+        name='sales_subscription_type_create',
+    ),
+    path(
+        'subscription-types/<int:pk>/', views_subscription.type_detail,
+        name='sales_subscription_type_detail',
+    ),
+    path(
+        'subscription-types/<int:pk>/update/', views_subscription.type_update,
+        name='sales_subscription_type_update',
+    ),
+    path(
+        'subscription-types/<int:pk>/delete/', views_subscription.type_delete,
+        name='sales_subscription_type_delete',
+    ),
+    # 订阅
+    path(
+        'subscriptions/', views_subscription.subscription_list,
+        name='sales_subscription_list',
+    ),
+    path(
+        'subscriptions/create/', views_subscription.subscription_create,
+        name='sales_subscription_create',
+    ),
+    path(
+        'subscriptions/<int:pk>/', views_subscription.subscription_detail,
+        name='sales_subscription_detail',
+    ),
+    path(
+        'subscriptions/<int:pk>/update/', views_subscription.subscription_update,
+        name='sales_subscription_update',
+    ),
+    path(
+        'subscriptions/<int:pk>/delete/', views_subscription.subscription_delete,
+        name='sales_subscription_delete',
+    ),
+    path(
+        'subscriptions/<int:pk>/pause/', views_subscription.subscription_pause,
+        name='sales_subscription_pause',
+    ),
+    path(
+        'subscriptions/<int:pk>/resume/', views_subscription.subscription_resume,
+        name='sales_subscription_resume',
+    ),
+    path(
+        'subscriptions/<int:pk>/cancel/', views_subscription.subscription_cancel,
+        name='sales_subscription_cancel',
+    ),
+    path(
+        'subscriptions/<int:pk>/bill/', views_subscription.subscription_bill,
+        name='sales_subscription_bill',
+    ),
+    path(
+        'subscriptions/<int:pk>/billings/', views_subscription.subscription_billings,
+        name='sales_subscription_billings',
+    ),
+    # 营销渠道
+    path('channels/', views_marketing.channel_list, name='sales_channel_list'),
+    path('channels/create/', views_marketing.channel_create, name='sales_channel_create'),
+    path('channels/<int:pk>/', views_marketing.channel_detail, name='sales_channel_detail'),
+    path(
+        'channels/<int:pk>/update/', views_marketing.channel_update,
+        name='sales_channel_update',
+    ),
+    path(
+        'channels/<int:pk>/delete/', views_marketing.channel_delete,
+        name='sales_channel_delete',
+    ),
+    # 营销战役
+    path('campaigns/', views_marketing.campaign_list, name='sales_campaign_list'),
+    path(
+        'campaigns/create/', views_marketing.campaign_create,
+        name='sales_campaign_create',
+    ),
+    path(
+        'campaigns/<int:pk>/', views_marketing.campaign_detail,
+        name='sales_campaign_detail',
+    ),
+    path(
+        'campaigns/<int:pk>/update/', views_marketing.campaign_update,
+        name='sales_campaign_update',
+    ),
+    path(
+        'campaigns/<int:pk>/delete/', views_marketing.campaign_delete,
+        name='sales_campaign_delete',
+    ),
+]

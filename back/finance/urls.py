@@ -80,6 +80,12 @@ urlpatterns = [
     path('dunning-runs/', views.dunning_run_list, name='dunning_run_list'),
     path('dunning-runs/<int:pk>/', views.dunning_run_detail, name='dunning_run_detail'),
     path('dunning-runs/<int:pk>/letter/', views.dunning_run_letter, name='dunning_run_letter'),
+    # 账期（M3）
+    path('payment-terms/', views.payment_term_list, name='payment_term_list'),
+    path('payment-terms/create/', views.payment_term_create, name='payment_term_create'),
+    path('payment-terms/<int:pk>/', views.payment_term_detail, name='payment_term_detail'),
+    path('payment-terms/<int:pk>/update/', views.payment_term_update, name='payment_term_update'),
+    path('payment-terms/<int:pk>/delete/', views.payment_term_delete, name='payment_term_delete'),
     # 专款基金（M1-8）
     path('funds/', views.fund_list, name='fund_list'),
     path('funds/<int:pk>/', views.fund_detail, name='fund_detail'),

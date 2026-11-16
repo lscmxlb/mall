@@ -85,6 +85,8 @@ INSTALLED_APPS = [
     # Phase 2 apps
     'partners',
     'purchase',
+    'procurement',
+    'sales',
     # Phase 3 apps
     'production',
     # 插件层（控制平面，D25）
@@ -94,6 +96,8 @@ INSTALLED_APPS = [
     'scheduling',
     # M1 财务会计（Compiere 复刻，spec §5）
     'accounting',
+    # M3 采购销售单据链（Compiere 复刻，spec §7）
+    'pricing',
 ]
 
 MIDDLEWARE = [

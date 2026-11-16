@@ -62,7 +62,8 @@ def test_phase2_domain_contracts():
     assert {c for c, _ in PurchaseOrder.Status.choices} == {
         'draft', 'confirmed', 'partial_received', 'received', 'cancelled'}
     assert {c for c, _ in Payable.Status.choices} == {'unpaid', 'partial', 'paid'}
-    assert {c for c, _ in BusinessPartner.Type.choices} == {'supplier', 'customer', 'both'}
+    assert {c for c, _ in BusinessPartner.Type.choices} == {
+        'supplier', 'customer', 'both', 'employee'}
     assert dict(ApprovalPolicy.DOC_TYPE_CHOICES)['purchase_order'] == '采购单'
     assert module_for_path('/api/partners/') == 'purchase'
     assert module_for_path('/api/purchase/orders/') == 'purchase'

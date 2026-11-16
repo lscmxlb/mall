@@ -193,11 +193,20 @@ def reverse_journal(journal):
 
 
 def _invoice_entries(invoice):
-    """采购：借 库存+进项税 / 贷 应付；销售：借 应收 / 贷 收入+销项税。"""
+    """采购：借 库存+进项税 / 贷 应付；销售：借 应收 / 贷 收入+销项税。
+
+    M3-3：挂三单匹配的采购发票改为「借 GRIR（按采购单价冲暂估）+ 进项税
+    ± 采购价差 / 贷 应付」，避免与库存收货重复入账；红字发票反向记
+    「借 应付 / 贷 GRIR + 进项税」，价差同样落采购价差科目。
+    """
     schema = invoice.schema
-    lines = list(invoice.lines.select_related('product').order_by('line_no', 'id'))
+    lines = list(invoice.lines.select_related('product', 'purchase_order_item').order_by('line_no', 'id'))
     entries = []
     if invoice.direction == Invoice.Direction.PURCHASE:
+        if invoice.is_return:
+            return _purchase_return_entries(invoice, lines, schema)
+        if invoice.purchase_order_id or any(line.purchase_order_item_id for line in lines):
+            return _matched_purchase_entries(invoice, lines, schema)
         inventory = resolve_account(schema, SchemaDefaultAccount.Key.INVENTORY)
         tax_input = resolve_account(schema, SchemaDefaultAccount.Key.TAX_INPUT)
         payable = resolve_account(schema, SchemaDefaultAccount.Key.PAYABLE)
@@ -246,6 +255,100 @@ def _invoice_entries(invoice):
     return entries
 
 
+def _variance_account(schema):
+    return resolve_account(schema, SchemaDefaultAccount.Key.PRICE_VARIANCE)
+
+
+def _matched_purchase_entries(invoice, lines, schema):
+    """三单匹配采购发票：冲 GRIR，价差走采购价差，贷应付。"""
+    entries = []
+    grir = resolve_account(schema, SchemaDefaultAccount.Key.GRIR)
+    tax_input = resolve_account(schema, SchemaDefaultAccount.Key.TAX_INPUT)
+    payable = resolve_account(schema, SchemaDefaultAccount.Key.PAYABLE)
+    variance = _variance_account(schema)
+    net_total = tax_total = Decimal('0')
+    for line in lines:
+        description = line.description or invoice.description
+        po_price = (
+            Decimal(line.purchase_order_item.unit_price)
+            if line.purchase_order_item_id else Decimal(line.unit_price)
+        )
+        clearing = _money(po_price * Decimal(line.quantity))
+        diff = _money(line.net_amount - clearing)
+        if clearing > 0:
+            entries.append(Entry(
+                account=grir, debit=clearing, description=description,
+                product=line.product, quantity=line.quantity, source_line_id=line.pk,
+            ))
+        if diff > 0:
+            entries.append(Entry(
+                account=variance, debit=diff, description=f'采购价差 {description}',
+                product=line.product, source_line_id=line.pk,
+            ))
+        elif diff < 0:
+            entries.append(Entry(
+                account=variance, credit=-diff, description=f'采购价差 {description}',
+                product=line.product, source_line_id=line.pk,
+            ))
+        if line.tax_amount > 0:
+            entries.append(Entry(
+                account=tax_input, debit=line.tax_amount, description=description,
+                product=line.product, source_line_id=line.pk,
+            ))
+        net_total += line.net_amount
+        tax_total += line.tax_amount
+    entries.append(Entry(
+        account=payable, credit=net_total + tax_total, description=invoice.description,
+        partner=invoice.partner, source_line_id=None,
+    ))
+    return entries
+
+
+def _purchase_return_entries(invoice, lines, schema):
+    """红字采购发票：借 应付 / 贷 GRIR（按采购单价）+ 进项税；价差落采购价差。"""
+    entries = []
+    grir = resolve_account(schema, SchemaDefaultAccount.Key.GRIR)
+    tax_input = resolve_account(schema, SchemaDefaultAccount.Key.TAX_INPUT)
+    payable = resolve_account(schema, SchemaDefaultAccount.Key.PAYABLE)
+    variance = _variance_account(schema)
+    net_total = tax_total = Decimal('0')
+    for line in lines:
+        description = line.description or invoice.description
+        po_price = (
+            Decimal(line.purchase_order_item.unit_price)
+            if line.purchase_order_item_id else Decimal(line.unit_price)
+        )
+        clearing = _money(po_price * Decimal(line.quantity))
+        diff = _money(line.net_amount - clearing)
+        if clearing > 0:
+            entries.append(Entry(
+                account=grir, credit=clearing, description=description,
+                product=line.product, quantity=line.quantity, source_line_id=line.pk,
+            ))
+        if diff > 0:
+            entries.append(Entry(
+                account=variance, credit=diff, description=f'采购价差 {description}',
+                product=line.product, source_line_id=line.pk,
+            ))
+        elif diff < 0:
+            entries.append(Entry(
+                account=variance, debit=-diff, description=f'采购价差 {description}',
+                product=line.product, source_line_id=line.pk,
+            ))
+        if line.tax_amount > 0:
+            entries.append(Entry(
+                account=tax_input, credit=line.tax_amount, description=description,
+                product=line.product, source_line_id=line.pk,
+            ))
+        net_total += line.net_amount
+        tax_total += line.tax_amount
+    entries.append(Entry(
+        account=payable, debit=net_total + tax_total, description=invoice.description,
+        partner=invoice.partner, source_line_id=None,
+    ))
+    return entries
+
+
 @transaction.atomic
 def post_invoice(invoice):
     """生成进销发票实际分录；重复调用幂等（引擎先删旧 Fact 再重建）。"""
@@ -259,6 +362,10 @@ def post_invoice(invoice):
         from finance.services import ensure_receivable
 
         ensure_receivable(invoice)
+    elif invoice.purchase_order_id:
+        from procurement.services import sync_payable_from_invoices
+
+        sync_payable_from_invoices(invoice.purchase_order_id)
     return fact
 
 
@@ -280,6 +387,10 @@ def reverse_invoice(invoice):
         from finance.services import remove_receivable
 
         remove_receivable(invoice)
+    elif invoice.purchase_order_id:
+        from procurement.services import sync_payable_from_invoices
+
+        sync_payable_from_invoices(invoice.purchase_order_id)
     return reverse_document_fact(
         invoice,
         description=f'冲销 {invoice.doc_no}',

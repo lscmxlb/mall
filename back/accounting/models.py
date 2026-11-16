@@ -150,6 +150,7 @@ class SchemaDefaultAccount(models.Model):
         INVENTORY_ADJUSTMENT = 'inventory_adjustment', '待处理财产损溢'
         ROUNDING = 'rounding', '尾差调整'
         DISCOUNT = 'discount', '现金折扣'
+        PRICE_VARIANCE = 'price_variance', '采购价差'
 
     schema = models.ForeignKey(
         AcctSchema, on_delete=models.CASCADE,
@@ -590,6 +591,27 @@ class Invoice(DocumentModel):
         'partners.BusinessPartner', on_delete=models.PROTECT,
         related_name='invoices', verbose_name='往来单位',
     )
+    # M3-3 采购发票增强：供应商发票号 / 账期 / 关联采购单 / 红字退货
+    partner_ref = models.CharField(
+        max_length=64, blank=True, default='', verbose_name='供应商发票号',
+    )
+    payment_term = models.ForeignKey(
+        'finance.PaymentTerm', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='invoices', verbose_name='账期',
+    )
+    purchase_order = models.ForeignKey(
+        'purchase.PurchaseOrder', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoices', verbose_name='采购单',
+    )
+    sales_order = models.ForeignKey(
+        'sales.SalesOrder', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoices', verbose_name='销售订单',
+    )
+    is_return = models.BooleanField(default=False, verbose_name='红字（退货）')
+    return_of = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='returns', verbose_name='原发票',
+    )
     description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -625,6 +647,13 @@ class Invoice(DocumentModel):
     def total_amount(self):
         return self.net_amount + self.tax_amount
 
+    @property
+    def is_matched(self):
+        """采购发票是否挂三单匹配对象（采购单或明细已关联）。"""
+        return bool(self.purchase_order_id) or any(
+            line.purchase_order_item_id for line in self.lines.all()
+        )
+
     def save(self, *args, **kwargs):
         if self.doc_date and self.period_id is None:
             period = Period.objects.filter(
@@ -643,6 +672,12 @@ class Invoice(DocumentModel):
         try:
             services.period_is_open(self.doc_date, self.doc_type)
             validate_invoice(self)
+            if self.direction == Invoice.Direction.PURCHASE and not self.is_return:
+                from procurement.services import run_match
+
+                if self.purchase_order_id or self.is_matched:
+                    run_match(self)
+            self.build_payment_schedule()
             from .budget import active_budget_exists, check_entries
 
             if active_budget_exists(self.schema_id, self.doc_date.year):
@@ -690,6 +725,41 @@ class Invoice(DocumentModel):
 
         reverse_invoice(self)
 
+    def build_payment_schedule(self):
+        """按账期生成付款计划（幂等）：已有计划不覆盖，无账期默认 0 天到期。"""
+        if self.pay_schedules.exists():
+            return
+        from datetime import timedelta
+
+        days = self.payment_term.net_days if self.payment_term_id else 0
+        InvoicePaySchedule.objects.create(
+            invoice=self, seq=1, due_date=self.doc_date + timedelta(days=days or 0),
+            amount=self.total_amount,
+        )
+
+
+class InvoicePaySchedule(models.Model):
+    """发票付款计划（对标 C_InvoicePaySchedule）：按账期/分期生成的到期计划行。"""
+
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE,
+        related_name='pay_schedules', verbose_name='发票',
+    )
+    seq = models.PositiveSmallIntegerField(default=1, verbose_name='序号')
+    due_date = models.DateField(verbose_name='到期日')
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='计划金额')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '发票付款计划'
+        verbose_name_plural = '发票付款计划'
+        ordering = ['invoice_id', 'seq']
+        unique_together = [['invoice', 'seq']]
+
+    def __str__(self):
+        return f'{self.invoice.doc_no}#{self.seq} {self.due_date} {self.amount}'
+
 
 class InvoiceLine(models.Model):
     """发票明细：数量 × 单价 = 不含税金额，行税额按税率单独计算。"""
@@ -709,8 +779,25 @@ class InvoiceLine(models.Model):
     )
     description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
     quantity = models.DecimalField(max_digits=18, decimal_places=4, default=1, verbose_name='数量')
-    unit_price = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='不含税单价')
+    unit_price = models.DecimalField(max_digits=18, decimal_places=6, default=0, verbose_name='不含税单价')
     tax_rate = models.DecimalField(max_digits=6, decimal_places=4, default=0, verbose_name='税率')
+    # M3-3 三单匹配：发票行 ↔ 采购单行 ↔ 收货行，以及税种主数据
+    purchase_order_item = models.ForeignKey(
+        'purchase.PurchaseOrderItem', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoice_lines', verbose_name='采购单行',
+    )
+    sales_order_item = models.ForeignKey(
+        'sales.SalesOrderItem', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoice_lines', verbose_name='销售订单行',
+    )
+    inout_line = models.ForeignKey(
+        'warehouse.InOutLine', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoice_lines', verbose_name='收货行',
+    )
+    tax = models.ForeignKey(
+        'finance.Tax', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='invoice_lines', verbose_name='税种',
+    )
 
     class Meta:
         verbose_name = '发票明细'
@@ -719,6 +806,12 @@ class InvoiceLine(models.Model):
 
     def __str__(self):
         return f'{self.invoice.doc_no}-{self.line_no} {self.product_id}'
+
+    def save(self, *args, **kwargs):
+        """选择税种时自动带出税率（未显式填写时）。"""
+        if self.tax_id and not self.tax_rate:
+            self.tax_rate = self.tax.rate
+        return super().save(*args, **kwargs)
 
     @property
     def net_amount(self):

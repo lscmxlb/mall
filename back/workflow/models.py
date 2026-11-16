@@ -260,6 +260,7 @@ class ApprovalPolicy(models.Model):
     DOC_TYPE_CHOICES = [
         ('purchase_order', '采购单'),
         ('production_order', '生产单'),
+        ('requisition', '采购申请'),
     ]
 
     name = models.CharField(max_length=100, verbose_name='策略名称')
