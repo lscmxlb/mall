@@ -72,7 +72,10 @@ class WarehouseModelTest(TestCase):
         p = Product.objects.create(
             title='测试商品', slug='test-product'
         )
-        wg = WarehouseGoods.objects.create(warehouse=w, product=p, quantity=100, min_quantity=10)
+        wg = WarehouseGoods.objects.create(
+            warehouse=w, locator=w.default_locator(), product=p,
+            quantity=100, min_quantity=10,
+        )
         self.assertEqual(str(wg), '仓库 - 测试商品 x 100')
         self.assertEqual(wg.quantity, 100)
 

@@ -30,6 +30,19 @@ class Product(ContentBase):
         related_name='products', verbose_name='计量单位',
         help_text='库存/过账基本单位；单据行可录入其他单位并按换算折算到该单位',
     )
+    # M2 库存维度与负库存策略（商品级）
+    allow_negative_stock = models.BooleanField(
+        default=False, verbose_name='允许负库存',
+        help_text='开启后该商品出库可低于在库数量；默认关闭（严格拦截）',
+    )
+    track_lot = models.BooleanField(
+        default=False, verbose_name='启用批次管理',
+        help_text='开启后该商品出入库必须指定批次',
+    )
+    track_serial = models.BooleanField(
+        default=False, verbose_name='启用序列号管理',
+        help_text='开启后按单件序列号追踪出入库',
+    )
     weight = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, verbose_name='重量（kg）')
     dimensions = models.CharField(max_length=100, null=True, blank=True, verbose_name='尺寸')
     featured_image = models.ForeignKey(

@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from roles.services import user_org_id
 
-from .models import StockMovement, Warehouse, WarehouseGoods
+from .models import Locator, Lot, StockMovement, Warehouse, WarehouseGoods
 from .serializers import StockMovementSerializer, WarehouseSerializer, WarehouseGoodsSerializer
 
 
@@ -96,7 +96,7 @@ def warehouse_goods_update(request, pk):
 def warehouse_goods_adjust(request):
     """库存手动调整：sku_id + warehouse_id + change_quantity（增量，可为负），经流水写入口落账。"""
     from products.models import Sku
-    from .services import record_movement
+    from .services import record_movement, stock_summary
 
     sku = Sku.objects.filter(id=request.data.get('sku_id')).first()
     if sku is None:
@@ -112,20 +112,34 @@ def warehouse_goods_adjust(request):
     if change_quantity == 0:
         return Response({'error': 'change_quantity 不能为 0'}, status=400)
 
+    locator = None
+    locator_id = request.data.get('locator_id')
+    if locator_id:
+        locator = Locator.objects.filter(id=locator_id, warehouse=warehouse).first()
+        if locator is None:
+            return Response({'error': '库位不存在或不属于该仓库'}, status=404)
+    lot = None
+    lot_id = request.data.get('lot_id')
+    if lot_id:
+        lot = Lot.objects.filter(id=lot_id, sku=sku).first()
+        if lot is None:
+            return Response({'error': '批次不存在或不属于该 SKU'}, status=404)
+
     try:
         movement = record_movement(
             sku=sku, warehouse=warehouse, biz_type='adjust',
             quantity=change_quantity, operator=request.user,
             remark=request.data.get('remark', ''),
+            locator=locator, lot=lot,
         )
     except ValueError as e:
         return Response({'error': str(e)}, status=400)
 
-    wg = WarehouseGoods.objects.get(sku=sku, warehouse=warehouse)
+    quantity, locked = stock_summary(sku, warehouse)
     return Response({
         'movement_id': movement.id,
-        'quantity': wg.quantity,
-        'locked_quantity': wg.locked_quantity,
+        'quantity': quantity,
+        'locked_quantity': locked,
         'change_quantity': change_quantity,
     })
 
