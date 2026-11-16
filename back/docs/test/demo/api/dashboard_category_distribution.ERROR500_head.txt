@@ -1,0 +1,24 @@
+TYPE: FieldError
+VALUE: Cannot resolve keyword 'category' into field. Choices are: allow_negative_stock, appointment_required, approval_number, batch_number, cart_items, categories, content, created_at, created_by, created_by_id, dimensions, distribution_lines, douyin_listing, fact_lines, favorited_by, featured_image, featured_image_id, goodsbrowse, goodsgiveintegrallog, has_specs, id, invoice_lines, is_combo, journal_lines, lot_control, mall_listing, manufacturer, material_type, max_purchase_quantity, min_order_quantity, opening_items, orderitem, origin, productimage, published_at, reviews, serial_control, service_area, share_image_url, skus, slug, spec_types, status, subscription_types, summary, tags, tax_rate, tax_rate_id, title, track_lot, track_serial, uom, uom_id, updated_at, updated_by, updated_by_id, valid_days, video_url, warehouse_stocks, weight
+LOCATION:  /usr/local/lib/python3.12/site-packages/django/db/models/sql/query.py , line 1846, in names_to_path
+
+--- 响应体前 800 字符（证明 dev 仍开着 DJANGO_DEBUG，见 BUG-007）---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=utf-8">
+  <meta name="color-scheme" content="light" />
+  <meta name="robots" content="NONE,NOARCHIVE">
+  <title>FieldError
+          at /api/data-visualization/dashboard/platform/category-distribution/</title>
+  <style>
+    html * { padding:0; margin:0; }
+    body * { padding:10px 20px; }
+    body * * { padding:0; }
+    body { font-family: sans-serif; background-color:#fff; color:#000; }
+    body > header, body > main, body > footer { border-bottom:1px solid #ddd; }
+    h1 { font-weight:normal; }
+    h2 { margin-bottom:.8em; }
+    h3 { margin:1em 0 .5em 0; }
+    h4 { margin:0 0 .5em 0; font-weight: normal; }
+    code, pre { font-size: 100%; white-space: pre-wrap; word-break: break-word; }

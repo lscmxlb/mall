@@ -1,0 +1,74 @@
+BASE=https://dev-mall.top66.net
+chains=1,2,3,4,5,6,7,8
+
+OK  200 GET /api/products/?page_size=20 :: 1.0 取上架商品
+OK  201 POST /api/orders/create/ :: 1.1 创建订单
+OK  200 POST /api/orders/450/pay/ :: 1.2 发起支付
+OK  200 GET /api/orders/450/ :: 1.3 查订单状态
+OK  200 PUT /api/orders/450/transition/ :: 1.4 发货
+OK  200 PUT /api/orders/450/transition/ :: 1.5 确认收货
+OK  200 GET /api/orders/450/ :: 1.6 终态核对
+OK  200 POST /api/settlement/settlements/generate/ :: 1.8 生成结算单
+OK  200 GET /api/settlement/settlements/?page_size=5 :: 1.9 结算单列表
+OK  200 GET /api/partners/?page_size=50 :: 2.0 供应商列表
+OK  200 GET /api/products/?page_size=20 :: 2.1 取商品
+OK  200 GET /api/warehouse/list/ :: 2.1b 仓库列表
+OK  201 POST /api/purchase/orders/create/ :: 2.2 创建采购单
+OK  200 PUT /api/purchase/orders/222/confirm/ :: 2.3 确认采购单
+OK  200 GET /api/purchase/orders/222/ :: 2.4 采购单明细
+OK  200 POST /api/purchase/orders/222/receive/ :: 2.5 收货入库
+OK  200 GET /api/purchase/orders/222/ :: 2.6 采购单终态
+OK  200 GET /api/finance/payables/?page_size=5 :: 2.7 应付列表
+OK  200 GET /api/production/boms/?page_size=10 :: 3.0 BOM 列表
+OK  200 GET /api/warehouse/list/ :: 3.0b 仓库列表
+OK  201 POST /api/production/orders/create/ :: 3.1 创建生产单
+OK  200 POST /api/production/orders/197/confirm/ :: 3.2 确认生产单
+OK  200 GET /api/production/orders/197/ :: 3.3 生产单用料行
+OK  200 POST /api/production/orders/197/issue/ :: 3.4 生产领料
+OK  200 POST /api/production/orders/197/produce/ :: 3.5 完工入库
+OK  200 GET /api/production/orders/197/ :: 3.6 生产单终态
+OK  200 GET /api/production/orders/197/costs/ :: 3.7 生产成本行
+OK  200 GET /api/warehouse/list/ :: 4.0 仓库列表
+OK  200 GET /api/products/?page_size=20 :: 4.1 取商品
+OK  201 POST /api/warehouse/inouts/create/ :: 4.2 建入库单
+OK  200 POST /api/warehouse/inouts/7/complete/ :: 4.2x 过账
+OK  201 POST /api/warehouse/inouts/create/ :: 4.4 建出库单
+OK  200 POST /api/warehouse/inouts/8/complete/ :: 4.4x 过账
+OK  200 GET /api/warehouse/inouts/?page_size=5 :: 4.6 库存单据列表
+OK  200 GET /api/warehouse/movements/?page_size=5 :: 4.7 库存流水
+OK  200 GET /api/warehouse/valuation/ :: 4.8 库存价值
+OK  200 GET /api/accounting/accounts/?page_size=60 :: 5.0 科目表
+OK  200 GET /api/accounting/periods/?page_size=24 :: 5.1 会计期间
+OK  201 POST /api/accounting/journals/create/ :: 5.2 新建凭证
+OK  200 POST /api/accounting/journals/2/action/ :: 5.3 凭证过账
+OK  200 GET /api/accounting/reports/trial-balance/?year=2026 :: 5.4 试算平衡表
+OK  200 GET /api/accounting/ledger/summary/?year=2026 :: 5.5 总分类账
+OK  200 GET /api/common/currencies/ :: 6.0 币种
+OK  200 GET /api/partners/?page_size=50 :: 6.0b 往来单位
+OK  200 GET /api/products/?page_size=20 :: 6.1 取商品
+OK  200 GET /api/warehouse/list/ :: 6.1b 仓库列表
+OK  201 POST /api/pricing/lists/create/ :: 6.1c 创建价目表
+OK  201 POST /api/sales/quotations/create/ :: 6.2 建报价单
+OK  200 PUT /api/sales/quotations/2/send/ :: 6.3 报价送审
+OK  200 PUT /api/sales/quotations/2/accept/ :: 6.4 报价接受
+OK  201 POST /api/sales/quotations/2/convert/ :: 6.5 报价转销售订单
+OK  200 PUT /api/sales/orders/2/confirm/ :: 6.6 销售订单确认
+OK  200 GET /api/sales/orders/2/ :: 6.6b 销售订单明细
+OK  200 POST /api/sales/orders/2/deliver/ :: 6.7 销售出库
+OK  201 POST /api/sales/orders/2/invoice/ :: 6.8 开票（生成应收）
+OK  200 GET /api/sales/orders/2/ :: 6.8b 销售订单终态
+OK  200 GET /api/finance/receivables/?page_size=5 :: 6.9 应收列表
+OK  200 GET /api/warehouse/list/ :: 7.0 仓库列表
+OK  200 GET /api/products/?page_size=20 :: 7.1 取商品
+OK  201 POST /api/sales/pos/terminals/create/ :: 7.2 创建收银终端
+OK  201 POST /api/sales/pos/shifts/open/ :: 7.3 开班
+OK  201 POST /api/sales/pos/orders/checkout/ :: 7.4 POS 收款
+OK  200 GET /api/sales/pos/orders/2/receipt/ :: 7.5 打印小票
+OK  200 POST /api/sales/pos/shifts/2/close/ :: 7.6 关班
+OK  200 GET /api/sales/pos/shifts/2/ :: 7.7 班次核对
+OK  200 GET /console/api/dashboard/stats/ :: 8.x 控制台 /console/api/dashboard/stats/
+OK  200 GET /console/api/tenants/ :: 8.x 控制台 /console/api/tenants/
+OK  200 GET /console/api/domains/ :: 8.x 控制台 /console/api/domains/
+OK  200 GET /console/api/modules/ :: 8.x 控制台 /console/api/modules/
+OK  200 GET /console/api/subscriptions/ :: 8.x 控制台 /console/api/subscriptions/
+OK  200 GET /console/api/service-plugins/ :: 8.x 控制台 /console/api/service-plugins/

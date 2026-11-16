@@ -1,0 +1,18 @@
+BASE=https://dev-mall.top66.net
+chains=6
+
+OK  200 GET /api/common/currencies/ :: 6.0 币种
+OK  200 GET /api/partners/?page_size=50 :: 6.0b 往来单位
+OK  200 GET /api/products/?page_size=20 :: 6.1 取商品
+OK  200 GET /api/warehouse/list/ :: 6.1b 仓库列表
+OK  201 POST /api/pricing/lists/create/ :: 6.1c 创建价目表
+OK  201 POST /api/sales/quotations/create/ :: 6.2 建报价单
+OK  200 PUT /api/sales/quotations/1/send/ :: 6.3 报价送审
+OK  200 PUT /api/sales/quotations/1/accept/ :: 6.4 报价接受
+OK  201 POST /api/sales/quotations/1/convert/ :: 6.5 报价转销售订单
+OK  200 PUT /api/sales/orders/1/confirm/ :: 6.6 销售订单确认
+OK  200 GET /api/sales/orders/1/ :: 6.6b 销售订单明细
+OK  200 POST /api/sales/orders/1/deliver/ :: 6.7 销售出库
+OK  201 POST /api/sales/orders/1/invoice/ :: 6.8 开票（生成应收）
+OK  200 GET /api/sales/orders/1/ :: 6.8b 销售订单终态
+OK  200 GET /api/finance/receivables/?page_size=5 :: 6.9 应收列表

@@ -1,0 +1,31 @@
+BASE=https://dev-mall.top66.net
+chains=1,2,3,4,5,6,7,8
+
+OK  200 GET /api/products/?page_size=20 :: 1.0 取上架商品
+OK  201 POST /api/orders/create/ :: 1.1 创建订单
+OK  200 POST /api/orders/449/pay/ :: 1.2 发起支付
+OK  200 GET /api/orders/449/ :: 1.3 查订单状态
+OK  200 PUT /api/orders/449/transition/ :: 1.4 发货
+OK  200 PUT /api/orders/449/transition/ :: 1.5 确认收货
+OK  200 GET /api/orders/449/ :: 1.6 终态核对
+OK  200 POST /api/settlement/settlements/generate/ :: 1.8 生成结算单
+OK  200 GET /api/settlement/settlements/?page_size=5 :: 1.9 结算单列表
+OK  200 GET /api/partners/?page_size=20 :: 2.0 供应商列表
+OK  200 GET /api/products/?page_size=20 :: 2.1 取原料商品
+ERR 400 POST /api/purchase/orders/create/ :: 2.2 创建采购单
+OK  200 GET /api/production/boms/?page_size=10 :: 3.0 BOM 列表
+ERR 400 POST /api/production/orders/create/ :: 3.1 创建生产单
+ERR 404 GET /api/warehouses/?page_size=10 :: 4.0 仓库列表
+OK  200 GET /api/accounting/accounts/?page_size=30 :: 5.0 科目表
+OK  200 GET /api/accounting/periods/?page_size=5 :: 5.1 会计期间
+ERR 400 POST /api/accounting/journals/create/ :: 5.2 新建凭证
+OK  200 GET /api/accounting/reports/trial-balance/?year=2026 :: 5.4 试算平衡表
+OK  200 GET /api/pricing/lists/?page_size=10 :: 6.0 价目表
+OK  200 GET /api/products/?page_size=20 :: 6.1 取商品
+OK  200 GET /api/sales/pos/terminals/?page_size=5 :: 7.0 收银终端
+OK  200 GET /console/api/dashboard/stats/ :: 8.x 控制台 /console/api/dashboard/stats/
+OK  200 GET /console/api/tenants/ :: 8.x 控制台 /console/api/tenants/
+OK  200 GET /console/api/domains/ :: 8.x 控制台 /console/api/domains/
+OK  200 GET /console/api/modules/ :: 8.x 控制台 /console/api/modules/
+OK  200 GET /console/api/subscriptions/ :: 8.x 控制台 /console/api/subscriptions/
+OK  200 GET /console/api/service-plugins/ :: 8.x 控制台 /console/api/service-plugins/

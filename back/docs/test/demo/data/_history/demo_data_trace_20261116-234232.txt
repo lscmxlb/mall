@@ -1,0 +1,14 @@
+BASE=https://dev-mall.top66.net
+chains=1
+
+OK  200 GET /api/products/?page_size=20 :: 1.0 取上架商品
+OK  201 POST /api/orders/create/ :: 1.1 创建订单
+OK  200 POST /api/orders/446/pay/ :: 1.2 发起支付
+ERR 405 GET /api/orders/446/pay/sync/ :: 1.3 支付结果同步
+OK  200 GET /api/orders/446/ :: 1.4 查订单状态
+ERR 405 POST /api/orders/446/transition/ :: 1.5 商户确认
+ERR 405 POST /api/orders/446/transition/ :: 1.6 发货
+ERR 405 POST /api/orders/446/transition/ :: 1.7 确认收货
+OK  200 GET /api/orders/446/ :: 1.8 终态核对
+ERR 404 POST /api/settlements/generate/ :: 1.9 生成结算单
+ERR 404 GET /api/settlements/?page_size=5 :: 1.10 结算单列表
