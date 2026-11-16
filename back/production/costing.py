@@ -211,6 +211,12 @@ def finalize_order_cost(order, operator=None):
         f'合格产出 {produced} 件，单位成本 ¥{unit}',
         operator,
     )
+
+    # M4-1：完工成本结转会计（会计未就绪时留痕待重试，不阻断结单）
+    from . import posting as production_posting
+
+    production_posting.try_post_production(order, operator=operator)
+
     return {
         'material_cost': material,
         'labor_cost': labor,

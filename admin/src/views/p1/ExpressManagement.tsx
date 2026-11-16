@@ -14,7 +14,7 @@ const ExpressManagement: React.FC = () => {
     setLoading(true);
     try {
       const res = await expressApi.listAdmin();
-      setExpressList(res.results || []);
+      setExpressList(res.data?.results || []);
     } catch (e) {
       message.error('加载失败');
     }

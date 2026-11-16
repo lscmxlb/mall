@@ -7,11 +7,12 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
+from django.db.models import Max, Sum
 from django.utils import timezone
 
 from accounting.models import Invoice, InvoiceLine
 from accounting.services import default_schema
-from common_doc.doc_status import DocAction
+from common_doc.doc_status import DocAction, DocStatus
 from common_doc.engine import apply_action
 from common_doc.models import Currency
 from common_doc.uom import convert_to_base, product_base_uom
@@ -26,6 +27,7 @@ from .models import (
 )
 
 CUSTOMER_TYPES = ('customer', 'both')
+MATCHED_STATUSES = (DocStatus.COMPLETED, DocStatus.CLOSED)
 MONEY = Decimal('0.01')
 PRICE = Decimal('0.000001')
 
@@ -233,15 +235,51 @@ def update_quotation(quotation, *, partner=None, lines=None, doc_date=None,
 
 
 @transaction.atomic
+def _approval_ctx(doc, related):
+    """审批条件上下文：金额/客户/最大行折扣率（discount_gte 策略用）。"""
+    discount = related.aggregate(peak=Max('discount_percent'))['peak']
+    return {
+        'amount': str(doc.total_amount),
+        'partner_id': doc.partner_id,
+        'discount_percent': str(discount or 0),
+    }
+
+
+@transaction.atomic
 def send_quotation(quotation, operator=None):
+    """发出报价：命中审批策略时保持草稿待审（workflow 回调通过后再发出）。"""
     quotation = Quotation.objects.select_for_update().get(pk=quotation.pk)
     if quotation.status != Quotation.Status.DRAFT:
         raise ValueError(f'当前状态（{quotation.get_status_display()}）不能发出')
     if not quotation.lines.exists():
         raise ValueError('报价单至少需要一条明细')
+
+    from workflow.services import request_approval
+
+    record = request_approval(
+        'quotation', quotation, operator=operator, ctx=_approval_ctx(quotation, quotation.lines),
+    )
+    if record is not None and record.status == 'pending':
+        return quotation
+    return _do_send(quotation, operator)
+
+
+def _do_send(quotation, operator=None):
+    """执行发出落态（免审直通 / 审批通过回调共用入口，幂等）。"""
+    if quotation.status != Quotation.Status.DRAFT:
+        return quotation
     quotation.status = Quotation.Status.SENT
     quotation.save(update_fields=['status', 'updated_at'])
     return quotation
+
+
+def _on_quotation_approval(action, record, operator):
+    """审批结果回调：通过 → 报价发出；驳回 → 保持草稿，可修改后重新提交。"""
+    quotation = Quotation.objects.filter(pk=record.object_id).first()
+    if quotation is None:
+        return
+    if action == 'approved':
+        _do_send(quotation, operator)
 
 
 @transaction.atomic
@@ -300,14 +338,22 @@ def cancel_quotation(quotation, operator=None, reason=''):
     quotation.status = Quotation.Status.CANCELLED
     quotation.cancelled_at = timezone.now()
     quotation.save(update_fields=['status', 'cancelled_at', 'updated_at'])
+    from workflow.services import cancel_pending_approvals
+
+    cancel_pending_approvals(quotation, operator=operator)
     return quotation
 
 
 @transaction.atomic
 def delete_quotation(quotation):
+    from workflow.services import pending_approval_for, purge_approvals
+
     quotation = Quotation.objects.select_for_update().get(pk=quotation.pk)
     if quotation.status != Quotation.Status.DRAFT:
         raise ValueError('仅草稿状态的报价单可以删除')
+    if pending_approval_for(quotation) is not None:
+        raise ValueError('待审批的报价单不能删除，请先取消')
+    purge_approvals(quotation)
     quotation.delete()
 
 
@@ -410,17 +456,55 @@ def update_order(order, *, operator=None, partner=None, lines=None, warehouse=No
 
 
 @transaction.atomic
+@transaction.atomic
 def confirm_order(order, operator=None):
+    """确认销售订单：命中审批策略时保持草稿待审（回调通过后再确认）。"""
     order = SalesOrder.objects.select_for_update().get(pk=order.pk)
     if order.status != SalesOrder.Status.DRAFT:
         raise ValueError(f'当前状态（{order.get_status_display()}）不能确认')
     if not order.items.exists():
         raise ValueError('销售订单至少需要一条明细')
+
+    from workflow.services import request_approval
+
+    record = request_approval(
+        'sales_order', order, operator=operator, ctx=_approval_ctx(order, order.items),
+    )
+    if record is not None and record.status == 'pending':
+        _log(order, 'approval_requested', f'触发审批策略「{record.flow.name}」，等待审批', operator)
+        return order
+    if record is not None:
+        _log(order, 'approval_requested', f'审批流「{record.flow.name}」全自动节点直通', operator)
+    return _do_confirm(order, operator)
+
+
+def _do_confirm(order, operator=None):
+    """执行确认落态（免审直通 / 审批通过回调共用入口，幂等）。"""
+    if order.status != SalesOrder.Status.DRAFT:
+        return order
     order.status = SalesOrder.Status.CONFIRMED
     order.confirmed_at = timezone.now()
     order.save(update_fields=['status', 'confirmed_at', 'updated_at'])
     _log(order, 'confirmed', f'销售订单 {order.code} 已确认', operator)
     return order
+
+
+def _on_sales_order_approval(action, record, operator):
+    """审批结果回调：通过 → 订单确认；驳回 → 留痕保持草稿（可改后重新提交）。"""
+    order = SalesOrder.objects.filter(pk=record.object_id).first()
+    if order is None:
+        return
+    if action == 'approved':
+        _do_confirm(order, operator)
+    elif action == 'rejected':
+        _log(order, 'approval_rejected', f'审批驳回（{record.flow.name}），销售订单保持草稿', operator)
+
+
+def register_approval_handler():
+    from workflow.services import register_handler
+
+    register_handler('quotation', _on_quotation_approval)
+    register_handler('sales_order', _on_sales_order_approval)
 
 
 @transaction.atomic
@@ -569,6 +653,98 @@ def create_sales_invoice(order, *, items=None, operator=None, doc_date=None,
 
 
 @transaction.atomic
+def create_sales_return(invoice, *, items, operator=None, warehouse=None,
+                        return_stock=True, complete=True, doc_date=None, note=''):
+    """销售退货：红字销售发票（默认直接过账）+ 可选客户退货入库。
+
+    items: [{'line_id': 发票行 id, 'quantity': Decimal}]；库存退回要求整数基本单位。
+    红字发票过账后由 finance.ensure_receivable 冲减原发票应收，余款转退款应付。
+    """
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    if invoice.direction != Invoice.Direction.SALES:
+        raise ValueError('只有销售发票可以退货')
+    if invoice.is_return:
+        raise ValueError('红字发票不能再退货')
+    if invoice.doc_status not in MATCHED_STATUSES:
+        raise ValueError('只有已完成/关闭的销售发票可以退货')
+    if not items:
+        raise ValueError('请提供退货明细')
+
+    lines_by_id = {line.id: line for line in invoice.lines.select_related('sku', 'product')}
+    normalized = []
+    stock_lines = []
+    for entry in items:
+        line = lines_by_id.get(entry.get('line_id'))
+        if line is None:
+            raise ValueError(f'退货明细包含不属于本发票的行：{entry.get("line_id")}')
+        if line.sku_id is None:
+            raise ValueError(f'第 {line.line_no} 行缺少 SKU，不能退货')
+        quantity = _qty(Decimal(entry.get('quantity') or 0))
+        if quantity <= 0:
+            raise ValueError('退货数量必须大于 0')
+        returned = returned_quantity(invoice, line)
+        if returned + quantity > line.quantity:
+            raise ValueError(
+                f'{line.sku.code} 退货数量超出可退数（可退 {line.quantity - returned}，本次 {quantity}）'
+            )
+        if quantity != quantity.to_integral_value():
+            raise ValueError(f'{line.sku.code} 的退货数量必须为整数（库存按基本单位整数入账）')
+        normalized.append((line, quantity))
+        stock_lines.append({'sku': line.sku, 'quantity': int(quantity)})
+
+    if return_stock:
+        warehouse = warehouse or (invoice.sales_order.warehouse if invoice.sales_order_id else None)
+        warehouse = warehouse or _default_warehouse()
+        if warehouse is None:
+            raise ValueError('库存退货必须指定仓库')
+        inout = create_inout(
+            io_type=InOut.Type.CUSTOMER_RETURN, doc_date=doc_date or timezone.localdate(),
+            warehouse=warehouse, lines=stock_lines, operator=operator,
+            partner=invoice.partner, source_doc=invoice.doc_no,
+            description=f'销售退货 {invoice.doc_no}',
+        )
+        apply_action(inout, DocAction.COMPLETE, operator=operator)
+
+    red = Invoice.objects.create(
+        doc_no=next_number('sales_invoice'),
+        direction=Invoice.Direction.SALES,
+        doc_date=doc_date or timezone.localdate(),
+        schema=invoice.schema,
+        currency=invoice.currency,
+        conversion_rate=invoice.conversion_rate,
+        partner=invoice.partner,
+        payment_term=invoice.payment_term,
+        sales_order=invoice.sales_order,
+        is_return=True,
+        return_of=invoice,
+        description=note or f'销售退货 {invoice.doc_no}',
+        created_by=operator,
+        org=invoice.org,
+    )
+    for line, quantity in normalized:
+        InvoiceLine.objects.create(
+            invoice=red, line_no=len(red.lines.all()) + 1,
+            product=line.product, sku=line.sku, description=line.description,
+            quantity=quantity, unit_price=line.unit_price, tax_rate=line.tax_rate,
+            tax=line.tax, sales_order_item=line.sales_order_item,
+        )
+    if complete:
+        red = apply_action(red, DocAction.COMPLETE, operator=operator)
+    red.refresh_from_db()
+    return red
+
+
+def returned_quantity(invoice, line):
+    """原发票行已退货数量（按同 SKU 汇总已完成红字销售发票行）。"""
+    total = InvoiceLine.objects.filter(
+        invoice__return_of=invoice,
+        invoice__doc_status__in=MATCHED_STATUSES,
+        sku=line.sku,
+    ).aggregate(total=Sum('quantity'))['total']
+    return Decimal(total or 0)
+
+
+@transaction.atomic
 def close_order(order, operator=None):
     order = SalesOrder.objects.select_for_update().get(pk=order.pk)
     if order.status != SalesOrder.Status.INVOICED:
@@ -580,6 +756,7 @@ def close_order(order, operator=None):
     return order
 
 
+@transaction.atomic
 @transaction.atomic
 def cancel_order(order, operator=None, reason=''):
     order = SalesOrder.objects.select_for_update().get(pk=order.pk)
@@ -594,16 +771,24 @@ def cancel_order(order, operator=None, reason=''):
         order, 'cancelled',
         f'取消销售订单 {order.code}' + (f'：{reason}' if reason else ''), operator,
     )
+    from workflow.services import cancel_pending_approvals
+
+    cancel_pending_approvals(order, operator=operator)
     return order
 
 
 @transaction.atomic
 def delete_order(order):
+    from workflow.services import pending_approval_for, purge_approvals
+
     order = SalesOrder.objects.select_for_update().get(pk=order.pk)
     if order.status != SalesOrder.Status.DRAFT:
         raise ValueError('仅草稿状态的销售订单可以删除')
     if order.invoices.exists():
         raise ValueError('已开票的销售订单不能删除')
+    if pending_approval_for(order) is not None:
+        raise ValueError('待审批的销售订单不能删除，请先取消')
+    purge_approvals(order)
     order.delete()
 
 

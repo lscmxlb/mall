@@ -14,7 +14,7 @@ const ScreeningPriceManagement: React.FC = () => {
     setLoading(true);
     try {
       const res = await screeningApi.listPricesAdmin();
-      setData(res.results || []);
+      setData(res.data?.results || []);
     } catch { message.error('获取数据失败'); }
     finally { setLoading(false); }
   };

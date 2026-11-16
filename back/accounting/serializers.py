@@ -119,7 +119,7 @@ class JournalLineSerializer(serializers.ModelSerializer):
     account_code = serializers.CharField(source='account.code', read_only=True)
     account_name = serializers.CharField(source='account.name', read_only=True)
     partner_name = serializers.CharField(source='partner.name', read_only=True, default='')
-    product_name = serializers.CharField(source='product.name', read_only=True, default='')
+    product_name = serializers.CharField(source='product.title', read_only=True, default='')
 
     class Meta:
         model = JournalLine
@@ -416,7 +416,7 @@ class LedgerLineSerializer(serializers.ModelSerializer):
     account_code = serializers.CharField(source='account.code', read_only=True)
     account_name = serializers.CharField(source='account.name', read_only=True)
     partner_name = serializers.CharField(source='partner.name', read_only=True, default='')
-    product_name = serializers.CharField(source='product.name', read_only=True, default='')
+    product_name = serializers.CharField(source='product.title', read_only=True, default='')
     org_name = serializers.CharField(source='org.name', read_only=True, default='')
     debit = serializers.DecimalField(source='amount_acct_dr', max_digits=18, decimal_places=2, read_only=True)
     credit = serializers.DecimalField(source='amount_acct_cr', max_digits=18, decimal_places=2, read_only=True)
@@ -540,7 +540,7 @@ class DistributionLineSerializer(serializers.ModelSerializer):
     account_code = serializers.CharField(source='account.code', read_only=True)
     account_name = serializers.CharField(source='account.name', read_only=True)
     org_name = serializers.CharField(source='org.name', read_only=True, default='')
-    product_name = serializers.CharField(source='product.name', read_only=True, default='')
+    product_name = serializers.CharField(source='product.title', read_only=True, default='')
 
     class Meta:
         model = DistributionLine

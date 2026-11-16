@@ -18,8 +18,8 @@ const PayRequestLogView: React.FC = () => {
       if (filters.order_id) params.order_id = filters.order_id;
       if (filters.status) params.status = filters.status;
       const res = await ordersP1Api.listPayRequests(params);
-      setLogs(res.results || []);
-      setCount(res.count || 0);
+      setLogs(res.data?.results || []);
+      setCount(res.data?.count || 0);
       setPage(p);
     } catch (e) {
       message.error('加载支付日志失败');

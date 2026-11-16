@@ -410,55 +410,55 @@ export const ordersP1Api = {
 
 // Config API
 export const configApi = {
-  list: (params?: Record<string, any>) => apiClient.get('/api/batch/config/', params),
-  create: (data: any) => apiClient.post('/api/batch/config/create/', data),
-  update: (id: number, data: any) => apiClient.put(`/api/batch/config/${id}/update/`, data),
-  delete: (id: number) => apiClient.delete(`/api/batch/config/${id}/delete/`),
-  getPublic: () => apiClient.get('/api/batch/config/public/'),
+  list: (params?: Record<string, any>) => apiClient.get('/batch/config/', params),
+  create: (data: any) => apiClient.post('/batch/config/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/batch/config/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/batch/config/${id}/delete/`),
+  getPublic: () => apiClient.get('/batch/config/public/'),
 };
 
 // Display API (P2 - Slides, Navigation, QuickNav)
 export const displayApi = {
-  listSlides: () => apiClient.get('/api/display/slides/'),
-  listSlidesAdmin: () => apiClient.get('/api/display/admin/slides/'),
-  createSlide: (data: any) => apiClient.post('/api/display/admin/slides/create/', data),
-  updateSlide: (id: number, data: any) => apiClient.put(`/api/display/admin/slides/${id}/update/`, data),
-  deleteSlide: (id: number) => apiClient.delete(`/api/display/admin/slides/${id}/delete/`),
-  listNavigation: (params?: Record<string, any>) => apiClient.get('/api/display/navigation/', params),
-  listNavigationAdmin: () => apiClient.get('/api/display/admin/navigation/'),
-  createNavigation: (data: any) => apiClient.post('/api/display/admin/navigation/create/', data),
-  updateNavigation: (id: number, data: any) => apiClient.put(`/api/display/admin/navigation/${id}/update/`, data),
-  deleteNavigation: (id: number) => apiClient.delete(`/api/display/admin/navigation/${id}/delete/`),
-  listQuickNav: () => apiClient.get('/api/display/quick-nav/'),
+  listSlides: () => apiClient.get('/display/slides/'),
+  listSlidesAdmin: () => apiClient.get('/display/admin/slides/'),
+  createSlide: (data: any) => apiClient.post('/display/admin/slides/create/', data),
+  updateSlide: (id: number, data: any) => apiClient.put(`/display/admin/slides/${id}/update/`, data),
+  deleteSlide: (id: number) => apiClient.delete(`/display/admin/slides/${id}/delete/`),
+  listNavigation: (params?: Record<string, any>) => apiClient.get('/display/navigation/', params),
+  listNavigationAdmin: () => apiClient.get('/display/admin/navigation/'),
+  createNavigation: (data: any) => apiClient.post('/display/admin/navigation/create/', data),
+  updateNavigation: (id: number, data: any) => apiClient.put(`/display/admin/navigation/${id}/update/`, data),
+  deleteNavigation: (id: number) => apiClient.delete(`/display/admin/navigation/${id}/delete/`),
+  listQuickNav: () => apiClient.get('/display/quick-nav/'),
 };
 
 // Interaction API (P2 - Search, Browse, Messages)
 export const interactionApi = {
-  recordSearch: (data: any) => apiClient.post('/api/interaction/search/record/', data),
-  getSearchHistory: () => apiClient.get('/api/interaction/search/history/'),
-  clearSearchHistory: () => apiClient.delete('/api/interaction/search/history/clear/'),
-  getBrowseHistory: () => apiClient.get('/api/interaction/browse/history/'),
-  clearBrowseHistory: () => apiClient.delete('/api/interaction/browse/history/clear/'),
-  listMessages: (params?: Record<string, any>) => apiClient.get('/api/interaction/messages/', params),
-  getMessage: (id: number) => apiClient.get(`/api/interaction/messages/${id}/`),
-  markReadMessage: (data: any) => apiClient.post('/api/interaction/messages/mark-read/', data),
-  clearMessages: () => apiClient.delete('/api/interaction/messages/clear/'),
+  recordSearch: (data: any) => apiClient.post('/interaction/search/record/', data),
+  getSearchHistory: () => apiClient.get('/interaction/search/history/'),
+  clearSearchHistory: () => apiClient.delete('/interaction/search/history/clear/'),
+  getBrowseHistory: () => apiClient.get('/interaction/browse/history/'),
+  clearBrowseHistory: () => apiClient.delete('/interaction/browse/history/clear/'),
+  listMessages: (params?: Record<string, any>) => apiClient.get('/interaction/messages/', params),
+  getMessage: (id: number) => apiClient.get(`/interaction/messages/${id}/`),
+  markReadMessage: (data: any) => apiClient.post('/interaction/messages/mark-read/', data),
+  clearMessages: () => apiClient.delete('/interaction/messages/clear/'),
 };
 
 // Store API (P2)
 export const storeApi = {
-  list: () => apiClient.get('/api/store/list/'),
-  listAdmin: () => apiClient.get('/api/store/admin/list/'),
-  create: (data: any) => apiClient.post('/api/store/admin/create/', data),
-  update: (id: number, data: any) => apiClient.put(`/api/store/admin/${id}/update/`, data),
-  delete: (id: number) => apiClient.delete(`/api/store/admin/${id}/delete/`),
+  list: () => apiClient.get('/store/list/'),
+  listAdmin: () => apiClient.get('/store/admin/list/'),
+  create: (data: any) => apiClient.post('/store/admin/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/store/admin/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/store/admin/${id}/delete/`),
 };
 
 // Orders P2 API
 export const ordersP2Api = {
-  createExpress: (orderId: number, data: any) => apiClient.post(`/api/orders/orders/${orderId}/express/`, data),
-  getExpress: (orderId: number) => apiClient.get(`/api/orders/order/${orderId}/express/`),
-  listTraceSources: (params?: Record<string, any>) => apiClient.get('/api/orders/trace-sources/', params),
+  createExpress: (orderId: number, data: any) => apiClient.post(`/orders/orders/${orderId}/express/`, data),
+  getExpress: (orderId: number) => apiClient.get(`/orders/order/${orderId}/express/`),
+  listTraceSources: (params?: Record<string, any>) => apiClient.get('/orders/trace-sources/', params),
 };
 
 // Form API (P3)
@@ -539,9 +539,9 @@ export const i18nApi = {
 
 // Storage API (P3)
 export const storageApi = {
-  listFiles: (params?: Record<string, any>) => apiClient.get('/api/storage/admin/files/', params),
-  createFile: (data: any) => apiClient.post('/api/storage/admin/files/create/', data),
-  deleteFile: (id: number) => apiClient.delete(`/api/storage/admin/files/${id}/delete/`),
+  listFiles: (params?: Record<string, any>) => apiClient.get('/storage/admin/files/', params),
+  createFile: (data: any) => apiClient.post('/storage/admin/files/create/', data),
+  deleteFile: (id: number) => apiClient.delete(`/storage/admin/files/${id}/delete/`),
 };
 
 // Coupon API (P4)
@@ -560,25 +560,25 @@ export const couponApi = {
 
 // Link API (P4)
 export const linkApi = {
-  list: () => apiClient.get('/api/links/'),
-  listLinksAdmin: () => apiClient.get('/api/links/admin/list/'),
-  createLink: (data: any) => apiClient.post('/api/links/admin/create/', data),
-  updateLink: (id: number, data: any) => apiClient.put(`/api/links/admin/${id}/update/`, data),
-  deleteLink: (id: number) => apiClient.delete(`/api/links/admin/${id}/delete/`),
+  list: () => apiClient.get('/links/'),
+  listLinksAdmin: () => apiClient.get('/links/admin/list/'),
+  createLink: (data: any) => apiClient.post('/links/admin/create/', data),
+  updateLink: (id: number, data: any) => apiClient.put(`/links/admin/${id}/update/`, data),
+  deleteLink: (id: number) => apiClient.delete(`/links/admin/${id}/delete/`),
 };
 
 // Screening API (P4)
 export const screeningApi = {
-  listPrices: () => apiClient.get('/api/screening/prices/'),
-  listPricesAdmin: () => apiClient.get('/api/screening/admin/prices/'),
-  createPrice: (data: any) => apiClient.post('/api/screening/admin/prices/create/', data),
-  updatePrice: (id: number, data: any) => apiClient.put(`/api/screening/admin/prices/${id}/update/`, data),
-  deletePrice: (id: number) => apiClient.delete(`/api/screening/admin/prices/${id}/delete/`),
+  listPrices: () => apiClient.get('/screening/prices/'),
+  listPricesAdmin: () => apiClient.get('/screening/admin/prices/'),
+  createPrice: (data: any) => apiClient.post('/screening/admin/prices/create/', data),
+  updatePrice: (id: number, data: any) => apiClient.put(`/screening/admin/prices/${id}/update/`, data),
+  deletePrice: (id: number) => apiClient.delete(`/screening/admin/prices/${id}/delete/`),
 };
 
 // Interaction API extended (P4 - hot search)
 export const interactionSearchApi = {
-  getHotSearch: (limit?: number) => apiClient.get(`/api/interaction/search/hot/${limit ? `?limit=${limit}` : ''}`),
+  getHotSearch: (limit?: number) => apiClient.get(`/interaction/search/hot/${limit ? `?limit=${limit}` : ''}`),
 };
 
 // --- P5 APIs ---
@@ -591,7 +591,7 @@ export const integralAdjustApi = {
 
 // Repurchase API
 export const repurchaseApi = {
-  repurchase: (orderId: number) => apiClient.post(`/api/orders/${orderId}/repurchase/`, {}),
+  repurchase: (orderId: number) => apiClient.post(`/orders/${orderId}/repurchase/`, {}),
 };
 
 // Stats API
@@ -604,7 +604,7 @@ export const statsApi = {
 // Manual Payment API
 export const manualPaymentApi = {
   markPayment: (orderId: number, data: { payment_method?: string; transaction_id?: string }) =>
-    apiClient.post(`/api/orders/${orderId}/manual-pay/`, data),
+    apiClient.post(`/orders/${orderId}/manual-pay/`, data),
 };
 
 // Category API
@@ -807,4 +807,101 @@ export const productionOrderApi = {
     apiClient.post(`/production/orders/${id}/costs/add/`, data),
   costDelete: (id: number, costId: number) =>
     apiClient.post(`/production/orders/${id}/costs/${costId}/delete/`),
+};
+
+// --- M4-1 生产计划（独立需求 / 销售预测 / 资源排程 / MRP）---
+
+export const demandApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/production/demands/', params),
+  detail: (id: number) => apiClient.get(`/production/demands/${id}/`),
+  create: (data: any) => apiClient.post('/production/demands/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/production/demands/${id}/update/`, data),
+  activate: (id: number) => apiClient.post(`/production/demands/${id}/activate/`),
+  close: (id: number) => apiClient.post(`/production/demands/${id}/close/`),
+  cancel: (id: number) => apiClient.post(`/production/demands/${id}/cancel/`),
+  delete: (id: number) => apiClient.delete(`/production/demands/${id}/delete/`),
+};
+
+export const forecastApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/production/forecasts/', params),
+  detail: (id: number) => apiClient.get(`/production/forecasts/${id}/`),
+  create: (data: any) => apiClient.post('/production/forecasts/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/production/forecasts/${id}/update/`, data),
+  activate: (id: number) => apiClient.post(`/production/forecasts/${id}/activate/`),
+  close: (id: number) => apiClient.post(`/production/forecasts/${id}/close/`),
+  delete: (id: number) => apiClient.delete(`/production/forecasts/${id}/delete/`),
+};
+
+export const resourceApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/production/resources/', params),
+  create: (data: any) => apiClient.post('/production/resources/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/production/resources/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/production/resources/${id}/delete/`),
+  schedule: (id: number, params?: Record<string, any>) =>
+    apiClient.get(`/production/resources/${id}/schedule/`, params),
+  assign: (id: number, data: any) => apiClient.post(`/production/resources/${id}/assign/`, data),
+  unassign: (assignmentId: number) =>
+    apiClient.delete(`/production/assignments/${assignmentId}/delete/`),
+};
+
+export const mrpApi = {
+  view: (params?: Record<string, any>) => apiClient.get('/production/mrp/', params),
+  run: (data?: Record<string, any>) => apiClient.post('/production/mrp/run/', data || {}),
+};
+
+export const productionPostingApi = {
+  post: (id: number) => apiClient.post(`/production/orders/${id}/post/`),
+};
+
+// --- M4-2 项目 + 工时费用 ---
+export const projectApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/project/projects/', params),
+  detail: (id: number) => apiClient.get(`/project/projects/${id}/`),
+  create: (data: any) => apiClient.post('/project/projects/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/project/projects/${id}/update/`, data),
+  remove: (id: number) => apiClient.delete(`/project/projects/${id}/delete/`),
+  summary: (id: number) => apiClient.get(`/project/projects/${id}/summary/`),
+  activate: (id: number) => apiClient.post(`/project/projects/${id}/activate/`),
+  complete: (id: number) => apiClient.post(`/project/projects/${id}/complete/`),
+  cancel: (id: number) => apiClient.post(`/project/projects/${id}/cancel/`),
+  phases: (id: number) => apiClient.get(`/project/projects/${id}/phases/`),
+  addPhase: (id: number, data: any) =>
+    apiClient.post(`/project/projects/${id}/phases/`, data),
+  updatePhase: (phaseId: number, data: any) =>
+    apiClient.put(`/project/phases/${phaseId}/`, data),
+  removePhase: (phaseId: number) => apiClient.delete(`/project/phases/${phaseId}/delete/`),
+  addTask: (phaseId: number, data: any) =>
+    apiClient.post(`/project/phases/${phaseId}/tasks/`, data),
+  updateTask: (taskId: number, data: any) => apiClient.put(`/project/tasks/${taskId}/`, data),
+  removeTask: (taskId: number) => apiClient.delete(`/project/tasks/${taskId}/delete/`),
+  addLine: (id: number, data: any) =>
+    apiClient.post(`/project/projects/${id}/lines/`, data),
+  removeLine: (lineId: number) => apiClient.delete(`/project/lines/${lineId}/delete/`),
+};
+
+export const projectIssueApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/project/issues/', params),
+  detail: (id: number) => apiClient.get(`/project/issues/${id}/`),
+  create: (data: any) => apiClient.post('/project/issues/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/project/issues/${id}/update/`, data),
+  remove: (id: number) => apiClient.delete(`/project/issues/${id}/delete/`),
+  complete: (id: number) => apiClient.post(`/project/issues/${id}/complete/`),
+  void: (id: number) => apiClient.post(`/project/issues/${id}/void/`),
+};
+
+export const projectExpenseTypeApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/project/expense-types/', params),
+  create: (data: any) => apiClient.post('/project/expense-types/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/project/expense-types/${id}/update/`, data),
+  remove: (id: number) => apiClient.delete(`/project/expense-types/${id}/delete/`),
+};
+
+export const projectTimeExpenseApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/project/time-expenses/', params),
+  detail: (id: number) => apiClient.get(`/project/time-expenses/${id}/`),
+  create: (data: any) => apiClient.post('/project/time-expenses/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/project/time-expenses/${id}/update/`, data),
+  remove: (id: number) => apiClient.delete(`/project/time-expenses/${id}/delete/`),
+  complete: (id: number) => apiClient.post(`/project/time-expenses/${id}/complete/`),
+  void: (id: number) => apiClient.post(`/project/time-expenses/${id}/void/`),
 };

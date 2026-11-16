@@ -49,8 +49,8 @@ const AftersaleList: React.FC = () => {
     try {
       const params: Record<string, any> = { page, page_size: 20, ...filters };
       const res: any = await aftersaleApi.list(params);
-      setData(res.results || []);
-      setTotal(res.count || 0);
+      setData(res.data?.results || []);
+      setTotal(res.data?.count || 0);
     } catch {
       message.error('获取售后列表失败');
     } finally {

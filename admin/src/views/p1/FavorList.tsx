@@ -10,7 +10,7 @@ const FavorList: React.FC = () => {
     setLoading(true);
     try {
       const res = await productsP1Api.listFavors();
-      setFavors(res.results || []);
+      setFavors(res.data?.results || []);
     } catch (e) {
       message.error('加载收藏失败');
     }

@@ -615,12 +615,12 @@ accounting.post(doc):
 | C_Order(Quotation) | `Quotation` / `QuotationLine` | 报价单：报价→转销售订单 |
 | M_PriceList(+Version)/M_ProductPrice | `PriceList` / `PriceListVersion` / `ProductPrice` | 价目表：采购/销售/版本/有效期 |
 | M_DiscountSchema(+Break/Line) | `DiscountSchema` | 折扣表：阶梯/按品类/按伙伴 |
-| C_Invoice(AR)(+Line/Tax/PaySchedule/Schedule) | `SalesInvoice` / `SalesInvoiceLine` | 销售发票：开票计划/分期 |
+| C_Invoice(AR)(+Line/Tax/PaySchedule/Schedule) | `accounting.Invoice`(sales) / `InvoiceLine` | 销售发票：复用统一发票；行/税/付款计划；`is_return` 红字 |
 | C_POS(+Key/KeyLayout) | `POS` / `POSKey` / `POSKeyLayout` | POS 收银[增强：3.02 结账空壳需自研] |
 | C_Commission(+Amt/Detail/Line/Run) | `Commission` / `CommissionRun` | 销售员佣金：规则→计算→佣金单 |
 | C_Subscription(+Type/Delivery) | `Subscription` / `SubscriptionType` | 订阅/服务级别 |
 | C_Campaign / C_Channel | `Campaign` / `Channel` | 营销战役/渠道 |
-| M_InOut(客户退货) | `InOut` 退货子类型 | 销售退货(对接 orders 售后) |
+| M_InOut(客户退货) | `InOut(customer_return)` + 红字 `Invoice` | 销售退货：回库 + 红字发票 + 应收冲减 |
 
 - **B2B 销售链**：`Quotation → SalesOrder → InOut(出库) → SalesInvoice → Receivable → Payment → Allocation`。
 - **与商城 orders 的关系**：`orders`（B2C）保留；`SalesOrder`（B2B）新增。两者共用 `InOut/SalesInvoice/Receivable`。商城已收款订单交付后生成应收并自动核销。
@@ -628,6 +628,8 @@ accounting.post(doc):
 - **POS[增强]**：Compiere 3.02 `SubCheckout` 是空壳，需自研完整收银：班次开班/收银/支付方式(现金/卡/微信)/现金抽屉/班结/小票打印。复用 `orders` 支付网关。
 - **销售员佣金**：`Commission` 按销售员/品类/回款比例计算，`CommissionRun` 周期生成佣金单→应付。与 `settlement` 平台抽佣独立。
 - **订阅**：周期性服务/订阅计费，`Subscription` 到期 Celery 提醒/续费。
+- **销售退货**（M3 补强）：对已完成销售发票按行部分/全部退货，生成 `InOut(customer_return)` 回库与红字销售发票；红字分录借收入/销项税、贷应收，税额取负；应收按未收金额冲减，已收清差额转客户退款应付（AP）；冲销红字回补应收并删除未付款退款应付；原发票存在完成退货时禁止冲销。
+- **报价/订单审批**（M3 补强）：`quotation`/`sales_order` 接入 `ApprovalPolicy`，条件支持金额/数量/折扣率/往来单位；命中时发出/确认返回 202 并保持草稿，审批通过后自动发出/确认，驳回留痕。
 
 ### 7.3 M3 验收标准
 
@@ -636,14 +638,18 @@ accounting.post(doc):
 - [x] 价目表取价+阶梯折扣计算正确（含有效期/版本）。
 - [x] 销售员佣金计算与平台抽佣互不干扰。
 - [x] POS 开班→收银→班结 现金抽屉平衡，小票打印。
+- [x] 销售退货：红字销售发票 + 客户退货入库 + 应收冲减/已收清转退款应付，可退数量与冲销守卫正确。
+- [x] 报价单/销售订单命中审批策略时挂起待审（202），通过后自动发出/确认。
 
 > 已验收（2026-11-16，M3-9）：`back/docs/test/m3_b2b_e2e.sh` 20 组 199 断言双跑幂等全绿——PR/RFQ 两条入口各转 PO、收货 20、挂单发票 20×6.00+13% 税（GRIR 100 / 进项税 15.60 / 价差 20 / 应付 135.60）与三单匹配价差、应付净额 120 付款核销；报价取价 100→95 折扣转单、出库 6 开票 570、收款核销；POS 终端取价与九折含税 203.40、找零 46.60、小票三要素、班结短款 −3.40；佣金 5% 回款 28.50 生成员工应付且平台抽佣台账 3/2/5 不变；订阅 300+6% 计费 318/暂停拒计费/恢复。
+>
+> 补强验收（2026-11-16，M3 遗留第 3/5 项）：`back/docs/test/m3_sales_return_e2e.sh` 12 组 79 断言双跑幂等全绿——报价 950 命中审批 202→通过自动 sent、转单 950 折扣命中 202→通过 confirmed；出库 2 开票 190→应收→收款；退货 1 红字 95 + 回库 + 退款应付 95，再退 1 合计 190、库存回 10；超退/红字再退/原票冲销（`invoice_has_returns`）均 400；既有 `m3_b2b_e2e.sh` 199 断言回归全绿。
 
 ---
 
 ## 8. P3 生产增强 + 其他域（M4）
 
-### 8.1 生产增强（production 扩展）
+### 8.1 生产增强（production 扩展）—— ✅ 已完成（2026-11-16）
 
 | Compiere | 新模型 | 说明 |
 |---|---|---|
@@ -657,7 +663,9 @@ accounting.post(doc):
 - 现有 BOM/生产订单/成本卷积保留；成本与会计过账打通（`DocProduction`）。
 - 资源排程：`Resource` 产能日历 + `ResourceAssignment` 生产订单占用，冲突检测。
 
-### 8.2 项目 + 工时费用（project）
+已落地口径（M4-1）：`Demand/DemandLine`（DM 取号，草稿→生效→关闭/取消，独立需求按预测期间先消化预测、未消化部分计入毛需求）、`Forecast/ForecastLine`（FC 取号，期间交集入 MRP）、`Resource/ResourceAssignment`（RS 取号、日产能、按日累计冲突检测与负荷视图）；MRP 净需求 = 毛需求（生效需求 + 生效预测 + 在制未领料）+ 安全库存 − 在库 − 在途（采购未收 + 在制未产出），有启用 BOM 建议生产否则采购；`DocProduction` 完工自动过账（借 WIP 材料/贷库存、借 WIP 工费/贷应付职工薪酬、借库存/贷 WIP 产出），会计缺失留痕 `posted=E` 可手动重试；admin 四页签计划页（需求/预测/MRP/资源）。验收脚本 `back/docs/test/m4_planning_e2e.sh` 82 断言双跑幂等。
+
+### 8.2 项目 + 工时费用（project）✅ 已完成
 
 | Compiere | 新模型 |
 |---|---|
@@ -665,6 +673,8 @@ accounting.post(doc):
 | S_TimeExpense(+Line)/S_ExpenseType/S_TimeType | `TimeExpense` / `TimeExpenseLine` / `ExpenseType` |
 
 - 项目树（阶段/任务）、项目领料（`ProjectIssue`→库存+过账项目成本）、工时费用报销（`TimeExpense`→应付）。
+
+已落地口径（M4-2）：`Project`（PJ 取号，草稿→进行中→完成/取消，工时材料/固定总价/内部三型，合同额与客户/负责人/起止日期）、`ProjectPhase`/`ProjectTask`/`ProjectLine`（阶段名项目内唯一、任务负责人与计划工时、预算/收入/成本计划行）；`ProjectIssue`/`ProjectIssueLine`（PJI 取号，`DocumentModel` 草稿→完成/冲销；完成时逐行 `record_movement` 出库并按成本引擎回填单位成本/金额，合计归集项目成本，借 1472 合同履约成本/贷库存；冲销回补库存并生成红字分录）、`ExpenseType`（编码唯一、小时/天/次、默认费率、可计费）与 `TimeExpense`/`TimeExpenseLine`（TE 取号；行金额缺省按工时×费率，完成生成员工 AP 应付并借 1472/贷应付，已发生付款的应付禁止冲销）；项目成本汇总（材料+工时/毛利/阶段明细）与守卫（存在未完成领料/工时不可完成、已有归集成本不可取消、非草稿不可删除、仅进行中项目可领料/登记工时）；`accounting.0016` 新增 1472 科目与 `project_cost` 映射，`core.0024` 三条取号规则，`roles.0041` 项目/领料/工时费用/费用类型四菜单与权限键；admin 四页（项目树详情/领料/工时费用/费用类型）。验收脚本 `back/docs/test/m4_project_e2e.sh` 87 断言双跑幂等。
 
 ### 8.3 资产（asset）
 
@@ -773,8 +783,8 @@ accounting.post(doc):
 
 ### 8.15 M4 验收标准
 
-- [ ] MRP[增强] 净需求计算正确（扣库存/在途/安全库存），生成采购/生产建议。
-- [ ] 项目领料→项目成本归集→过账；工时费用→应付。
+- [x] MRP[增强] 净需求计算正确（扣库存/在途/安全库存），生成采购/生产建议。（2026-11-16 验收：`m4_planning_e2e.sh` 需求 8 先消化预测 7（毛 8）−在库 2→生产 6、外购 7−3→采购 4，GET/POST 同口径）
+- [x] 项目领料→项目成本归集→过账；工时费用→应付。（2026-11-17 验收：领料 3×5=15 出库 20→17 自动过账；工时 4h+2h 显式金额 50→450 生成 AP 应付；冲销回补库存并生成红字分录、未付应付删除；`m4_project_e2e.sh` 87 断言双跑幂等）
 - [ ] 资产月度折旧计提过账，处置损益正确。
 - [ ] 工单 SLA 超时升级触发；绩效指标 Celery 计算正确。
 - [ ] 工作流会签/并行/超时催办可用。

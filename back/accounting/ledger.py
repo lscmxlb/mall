@@ -135,7 +135,9 @@ def ledger_lines(schema, *, date_from=None, date_to=None, org=None, partner=None
             'partner_id': line.partner_id,
             'partner_name': line.partner.name if line.partner else '',
             'product_id': line.product_id,
-            'product_name': line.product.name if line.product else '',
+            # Product 继承 content.ContentBase，显示字段是 title 而非 name；
+            # 早期误写 .name，一旦分录行带产品段就抛 AttributeError → 明细账接口 500。
+            'product_name': line.product.title if line.product else '',
             'org_id': line.org_id,
             'org_name': line.org.name if line.org else '',
         })

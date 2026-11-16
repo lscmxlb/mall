@@ -16,7 +16,7 @@ const NavigationManagement: React.FC = () => {
     setLoading(true);
     try {
       const res = await displayApi.listNavigationAdmin();
-      setNavigations(res.results || []);
+      setNavigations(res.data?.results || []);
     } catch (e) {
       message.error('加载失败');
     }

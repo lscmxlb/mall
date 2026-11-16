@@ -201,8 +201,12 @@ const SalesOrderManagement: React.FC = () => {
 
   const doConfirm = async (record: any) => {
     try {
-      await salesOrderApi.confirm(record.id);
-      message.success('订单已确认');
+      const res = await salesOrderApi.confirm(record.id);
+      if (res.status === 202) {
+        message.info('已提交审批，审批通过后自动确认订单');
+      } else {
+        message.success('订单已确认');
+      }
       load(page);
     } catch (e: any) {
       message.error(e?.message || '确认失败');

@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from accounting.models import Invoice, InvoiceLine
+
 from .models import Quotation, QuotationLine, SalesOrder, SalesOrderItem, SalesOrderLog
 
 
@@ -245,3 +247,80 @@ class SalesInvoiceSerializer(serializers.Serializer):
         max_digits=6, decimal_places=4, min_value=0, max_value=1, required=False,
     )
     note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+
+
+class SalesReturnWriteSerializer(serializers.Serializer):
+    """销售退货入参：按发票行部分/全部退货。"""
+
+    class LineSerializer(serializers.Serializer):
+        line_id = serializers.IntegerField()
+        quantity = serializers.DecimalField(
+            max_digits=18, decimal_places=4, min_value=Decimal('0.0001'),
+        )
+
+    lines = LineSerializer(many=True)
+    warehouse_id = serializers.IntegerField(required=False, allow_null=True)
+    doc_date = serializers.DateField(required=False)
+    return_stock = serializers.BooleanField(required=False, default=True)
+    complete = serializers.BooleanField(required=False, default=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+
+    def validate_lines(self, value):
+        if not value:
+            raise serializers.ValidationError('请提供退货明细')
+        return value
+
+
+class SalesReturnInvoiceLineSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.title', read_only=True)
+    sku_code = serializers.CharField(source='sku.code', read_only=True, default='')
+    net_amount = serializers.DecimalField(max_digits=18, decimal_places=2, read_only=True)
+    tax_amount = serializers.DecimalField(max_digits=18, decimal_places=2, read_only=True)
+    returned_quantity = serializers.SerializerMethodField()
+    returnable_quantity = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InvoiceLine
+        fields = [
+            'id', 'line_no', 'product', 'product_name', 'sku', 'sku_code', 'description',
+            'quantity', 'unit_price', 'tax_rate', 'net_amount', 'tax_amount',
+            'returned_quantity', 'returnable_quantity',
+        ]
+
+    def get_returned_quantity(self, obj):
+        from .services import returned_quantity
+
+        return str(returned_quantity(obj.invoice, obj))
+
+    def get_returnable_quantity(self, obj):
+        from .services import returned_quantity
+
+        return str(obj.quantity - returned_quantity(obj.invoice, obj))
+
+
+class SalesReturnInvoiceSerializer(serializers.ModelSerializer):
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    doc_status_display = serializers.CharField(source='get_doc_status_display', read_only=True)
+    sales_order_code = serializers.CharField(source='sales_order.code', read_only=True, default='')
+    return_of_doc_no = serializers.CharField(source='return_of.doc_no', read_only=True, default='')
+    refund_payable_code = serializers.CharField(
+        source='refund_payable.code', read_only=True, default='',
+    )
+    refund_payable_id = serializers.IntegerField(read_only=True)
+    net_amount = serializers.DecimalField(max_digits=18, decimal_places=2, read_only=True)
+    tax_amount = serializers.DecimalField(max_digits=18, decimal_places=2, read_only=True)
+    total_amount = serializers.DecimalField(max_digits=18, decimal_places=2, read_only=True)
+    lines = SalesReturnInvoiceLineSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Invoice
+        fields = [
+            'id', 'doc_no', 'direction', 'doc_date', 'partner', 'partner_name',
+            'currency', 'currency_code', 'sales_order', 'sales_order_code',
+            'is_return', 'return_of', 'return_of_doc_no', 'return_ar_adjusted',
+            'refund_payable_id', 'refund_payable_code', 'description',
+            'doc_status', 'doc_status_display', 'posted',
+            'net_amount', 'tax_amount', 'total_amount', 'lines',
+            'created_at', 'updated_at',
+        ]

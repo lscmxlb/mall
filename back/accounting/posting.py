@@ -230,6 +230,8 @@ def _invoice_entries(invoice):
             partner=invoice.partner, source_line_id=None,
         ))
     else:
+        if invoice.is_return:
+            return _sales_return_entries(invoice, lines, schema)
         receivable = resolve_account(schema, SchemaDefaultAccount.Key.RECEIVABLE)
         revenue = resolve_account(schema, SchemaDefaultAccount.Key.REVENUE)
         tax_output = resolve_account(schema, SchemaDefaultAccount.Key.TAX_OUTPUT)
@@ -257,6 +259,34 @@ def _invoice_entries(invoice):
 
 def _variance_account(schema):
     return resolve_account(schema, SchemaDefaultAccount.Key.PRICE_VARIANCE)
+
+
+def _sales_return_entries(invoice, lines, schema):
+    """红字销售发票：借 收入 + 销项税 / 贷 应收（销售发票的完整反向）。"""
+    entries = []
+    receivable = resolve_account(schema, SchemaDefaultAccount.Key.RECEIVABLE)
+    revenue = resolve_account(schema, SchemaDefaultAccount.Key.REVENUE)
+    tax_output = resolve_account(schema, SchemaDefaultAccount.Key.TAX_OUTPUT)
+    net_total = tax_total = Decimal('0')
+    for line in lines:
+        description = line.description or invoice.description
+        if line.net_amount > 0:
+            entries.append(Entry(
+                account=revenue, debit=line.net_amount, description=description,
+                product=line.product, quantity=line.quantity, source_line_id=line.pk,
+            ))
+        if line.tax_amount > 0:
+            entries.append(Entry(
+                account=tax_output, debit=line.tax_amount, description=description,
+                product=line.product, source_line_id=line.pk,
+            ))
+        net_total += line.net_amount
+        tax_total += line.tax_amount
+    entries.append(Entry(
+        account=receivable, credit=net_total + tax_total, description=invoice.description,
+        partner=invoice.partner, source_line_id=None,
+    ))
+    return entries
 
 
 def _matched_purchase_entries(invoice, lines, schema):

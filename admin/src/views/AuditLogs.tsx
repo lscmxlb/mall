@@ -59,7 +59,8 @@ const AuditLogs: React.FC = () => {
       }
       
       const response = await auditLogApi.list(params);
-      setLogs(response.results || response || []);
+      // apiClient resolves {data, status}; the payload is a paginated object or a bare list
+      setLogs(response.data?.results || (Array.isArray(response.data) ? response.data : []));
     } catch (error) {
       console.error('获取操作日志失败:', error);
       message.error('获取操作日志失败，请检查网络连接或后端服务');

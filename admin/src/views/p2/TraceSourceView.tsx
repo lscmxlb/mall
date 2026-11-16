@@ -17,8 +17,8 @@ const TraceSourceView: React.FC = () => {
       const params: Record<string, any> = { page: p, page_size: 20 };
       if (sourceType) params.source_type = sourceType;
       const res = await ordersP2Api.listTraceSources(params);
-      setTraces(res.results || []);
-      setCount(res.count || 0);
+      setTraces(res.data?.results || []);
+      setCount(res.data?.count || 0);
       setPage(p);
     } catch (e) {
       message.error('加载溯源数据失败');

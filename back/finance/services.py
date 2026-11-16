@@ -61,11 +61,13 @@ def accrue_payable(purchase_order, amount, operator=None):
 
 @transaction.atomic
 def ensure_receivable(invoice):
-    """销售发票过账后生成应收（幂等）；采购发票不生成。"""
+    """销售发票过账后生成应收（幂等）；红字销售发票冲减原应收/生成退款应付。"""
     from accounting.models import Invoice
 
     if invoice.direction != Invoice.Direction.SALES:
         return None
+    if invoice.is_return:
+        return apply_sales_return(invoice)
     receivable = Receivable.objects.select_for_update().filter(sales_invoice=invoice).first()
     if receivable is not None:
         return receivable
@@ -87,8 +89,102 @@ def ensure_receivable(invoice):
 
 
 @transaction.atomic
+def apply_sales_return(invoice):
+    """红字销售发票过账：冲减原发票未收应收，余下部分转客户退款应付（幂等）。
+
+    - 原发票应收仍在 → 先冲减未收部分（最多到已收金额），避免出现负应收；
+    - 若退货金额超过未收部分（如货款已收清）→ 差额生成供应商=客户的应付，
+      后续按普通付款登记退款；反向冲销红字发票时回补应收并删除未付款的退款应付。
+    """
+    from accounting.models import Invoice
+
+    if not invoice.is_return:
+        raise ValueError('只有红字销售发票可以冲减应收')
+    if invoice.return_of_id is None:
+        raise ValueError('红字销售发票缺少原发票')
+    existing = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    if existing.return_ar_adjusted or existing.refund_payable_id:
+        return existing.refund_payable
+
+    total = _money(invoice.total_amount)
+    applied = Decimal('0')
+    original = invoice.return_of
+    receivable = Receivable.objects.select_for_update().filter(sales_invoice=original).first()
+    if receivable is not None:
+        available = max(receivable.amount - receivable.received_amount, Decimal('0'))
+        applied = min(total, _money(available))
+        if applied > 0:
+            remaining = _money(receivable.amount - applied)
+            if remaining == 0 and receivable.received_amount == 0:
+                # 全额退货且未收款：应收清零后不再保留空单
+                receivable.delete()
+            else:
+                receivable.amount = remaining
+                receivable.save(update_fields=['amount', 'updated_at'])
+                receivable.refresh_status()
+    payable = None
+    leftover = _money(total - applied)
+    if leftover > 0:
+        payable = Payable.objects.create(
+            code=next_number('payable'),
+            partner=invoice.partner,
+            amount=leftover,
+            currency=invoice.currency,
+            conversion_rate=invoice.conversion_rate or 1,
+            due_date=invoice.doc_date,
+            note=f'销售退货退款 {invoice.doc_no}（原发票 {original.doc_no}）',
+        )
+    invoice.return_ar_adjusted = applied
+    invoice.refund_payable = payable
+    invoice.save(update_fields=['return_ar_adjusted', 'refund_payable', 'updated_at'])
+    return payable
+
+
+@transaction.atomic
+def revert_sales_return(invoice):
+    """冲销红字销售发票：回补原应收；退款应付未付款可删除，已付款则拒绝。"""
+    from accounting.models import Invoice
+
+    if not invoice.is_return:
+        return None
+    existing = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    receivable = Receivable.objects.select_for_update().filter(
+        sales_invoice_id=existing.return_of_id,
+    ).first()
+    if existing.return_ar_adjusted:
+        if receivable is None:
+            original = existing.return_of
+            receivable = Receivable.objects.create(
+                code=next_number('receivable'),
+                partner=original.partner,
+                sales_invoice=original,
+                amount=existing.return_ar_adjusted,
+                currency=original.currency,
+                conversion_rate=original.conversion_rate or 1,
+                note=f'红字发票 {existing.doc_no} 冲销回补',
+                org=original.org,
+                created_by=original.created_by,
+            )
+        else:
+            receivable.amount = _money(receivable.amount + existing.return_ar_adjusted)
+            receivable.save(update_fields=['amount', 'updated_at'])
+            receivable.refresh_status()
+    payable = existing.refund_payable
+    if payable is not None:
+        if payable.paid_amount > 0 or payable.payment_allocations.exists():
+            raise ValueError('退货退款应付已付款，不能冲销红字发票')
+        payable.delete()
+    existing.return_ar_adjusted = Decimal('0')
+    existing.refund_payable = None
+    existing.save(update_fields=['return_ar_adjusted', 'refund_payable', 'updated_at'])
+    return True
+
+
+@transaction.atomic
 def remove_receivable(invoice):
     """发票冲销：未核销的应收随发票一起作废；已有收付款核销则拒绝。"""
+    if invoice.is_return:
+        return revert_sales_return(invoice)
     receivable = Receivable.objects.select_for_update().filter(sales_invoice=invoice).first()
     if receivable is None:
         return None

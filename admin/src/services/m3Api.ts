@@ -133,6 +133,15 @@ export const salesOrderApi = {
 };
 
 // ---------------------------------------------------------------------------
+// 销售退货（M3 补强）
+// ---------------------------------------------------------------------------
+export const salesReturnApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/sales/invoices/', params),
+  detail: (id: number) => apiClient.get(`/sales/invoices/${id}/`),
+  createReturn: (id: number, data: any) => apiClient.post(`/sales/invoices/${id}/return/`, data),
+};
+
+// ---------------------------------------------------------------------------
 // POS 收银（M3-5）
 // ---------------------------------------------------------------------------
 export const posApi = {

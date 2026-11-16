@@ -44,6 +44,31 @@ fi
 
 COMPOSE="docker compose -f $COMPOSE_FILE --env-file $ENV_FILE"
 
+# ---------- 服务器 .env 关键开关同步（BUG-007）----------
+# dev 机历史上手工写着 DJANGO_DEBUG=true（当时支付/短信/小程序 mock 依赖 DEBUG），
+# 导致任意 500 都把 traceback 和 settings 变量表暴露到公网。mock 已拆到
+# MOCK_EXTERNAL_SERVICES 独立开关，这里幂等落两个键：compose 的默认值会被
+# .env 里的旧值覆盖，不同步就等于修复不生效。
+sync_env_flag() {
+  local key="$1" value="$2"
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "!! $ENV_FILE 不存在，跳过 $key 同步"
+    return
+  fi
+  if grep -q "^${key}=" "$ENV_FILE"; then
+    local cur
+    cur=$(grep -m1 "^${key}=" "$ENV_FILE")
+    [ "$cur" = "${key}=${value}" ] && { echo "== $key 已是 ${value}"; return; }
+    sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+    echo "== $key 由 [$cur] 改为 ${key}=${value}"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+    echo "== $key=${value} 追加到 $ENV_FILE"
+  fi
+}
+sync_env_flag DJANGO_DEBUG false
+sync_env_flag MOCK_EXTERNAL_SERVICES true
+
 # ---------- 后端镜像 ----------
 # 保留上一版镜像为 :prev，健康检查失败可一条命令回滚
 if docker image inspect mall-dev-backend:latest >/dev/null 2>&1; then

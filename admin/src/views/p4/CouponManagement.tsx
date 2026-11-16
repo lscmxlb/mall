@@ -17,7 +17,7 @@ const CouponManagement: React.FC = () => {
     setLoading(true);
     try {
       const res = await couponApi.listCouponsAdmin();
-      setData(res.results || []);
+      setData(res.data?.results || []);
     } catch { message.error('获取数据失败'); }
     finally { setLoading(false); }
   };

@@ -8,7 +8,8 @@ import {
   BellOutlined, EnvironmentOutlined, BranchesOutlined, StarOutlined, IdcardOutlined,
   AuditOutlined, PartitionOutlined, BuildOutlined, MoneyCollectOutlined, RiseOutlined,
   SettingOutlined, MenuOutlined, ApartmentOutlined, AccountBookOutlined,
-  VideoCameraOutlined,
+  VideoCameraOutlined, ProjectOutlined, ImportOutlined, FieldTimeOutlined,
+  TagsOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { rbacApi, MenuNode } from '../../services/rbacApi';
@@ -46,6 +47,10 @@ const ICONS: Record<string, React.ReactNode> = {
   ApartmentOutlined: <ApartmentOutlined />,
   AccountBookOutlined: <AccountBookOutlined />,
   VideoCameraOutlined: <VideoCameraOutlined />,
+  ProjectOutlined: <ProjectOutlined />,
+  ImportOutlined: <ImportOutlined />,
+  FieldTimeOutlined: <FieldTimeOutlined />,
+  TagsOutlined: <TagsOutlined />,
 };
 
 const dirKey = (node: MenuNode) => `dir-${node.id}`;

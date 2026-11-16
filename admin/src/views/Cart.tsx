@@ -27,8 +27,8 @@ const Cart: React.FC = () => {
     setLoading(true);
     try {
       const res: any = await cartApi.list();
-      setData(res.results || []);
-      setTotal(res.count || 0);
+      setData(res.data?.results || []);
+      setTotal(res.data?.count || 0);
     } catch (err: any) {
       message.error('获取购物车失败');
     } finally {

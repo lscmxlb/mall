@@ -16,9 +16,9 @@ const MessageCenter: React.FC = () => {
       const params: Record<string, any> = { page: p, page_size: 20 };
       if (typeFilter) params.type = typeFilter;
       const res = await interactionApi.listMessages(params);
-      setMessages(res.results || []);
-      setUnread(res.unread || 0);
-      setCount(res.count || 0);
+      setMessages(res.data?.results || []);
+      setUnread(res.data?.unread || 0);
+      setCount(res.data?.count || 0);
       setPage(p);
     } catch (e) {
       message.error('加载消息失败');

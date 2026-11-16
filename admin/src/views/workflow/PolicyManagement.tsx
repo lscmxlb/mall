@@ -10,7 +10,11 @@ import Permission from '../../components/auth/Permission';
 const { Option } = Select;
 const { Text } = Typography;
 
-const DOC_TYPES = [{ value: 'purchase_order', label: '采购单' }];
+const DOC_TYPES = [
+  { value: 'purchase_order', label: '采购单' },
+  { value: 'quotation', label: '报价单' },
+  { value: 'sales_order', label: '销售订单' },
+];
 
 const NODE_TYPES = [
   { value: 'user', label: '指定用户' },
@@ -21,14 +25,22 @@ const NODE_TYPES = [
 
 const CONDITION_LABELS: Record<string, string> = {
   amount_gte: '金额≥', amount_gt: '金额>', amount_lte: '金额≤', amount_lt: '金额<',
+  discount_gte: '折扣率≥(%)', discount_gt: '折扣率>(%)', discount_lte: '折扣率≤(%)',
+  discount_lt: '折扣率<(%)',
 };
 
-const simpleKeys = ['amount_gte', 'amount_lte', 'partner_id'];
+const simpleKeys = ['amount_gte', 'amount_lte', 'partner_id', 'discount_gte'];
 
-const buildCondition = (amountGte?: number | null, amountLte?: number | null, partnerId?: number | null) => {
+const buildCondition = (
+  amountGte?: number | null,
+  amountLte?: number | null,
+  partnerId?: number | null,
+  discountGte?: number | null,
+) => {
   const condition: Record<string, any> = {};
   if (amountGte !== undefined && amountGte !== null) condition.amount_gte = amountGte;
   if (amountLte !== undefined && amountLte !== null) condition.amount_lte = amountLte;
+  if (discountGte !== undefined && discountGte !== null) condition.discount_gte = discountGte;
   if (partnerId) condition.partner_id = partnerId;
   return condition;
 };
@@ -90,6 +102,7 @@ const PolicyManagement: React.FC = () => {
   const [policies, setPolicies] = useState<any[]>([]);
   const [flows, setFlows] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -128,6 +141,9 @@ const PolicyManagement: React.FC = () => {
     partnerApi.list({ type: 'supplier', is_active: 'true', page_size: 200 })
       .then((res) => setSuppliers(res.data?.results || []))
       .catch(() => { /* 忽略 */ });
+    partnerApi.list({ type: 'customer', is_active: 'true', page_size: 200 })
+      .then((res) => setCustomers(res.data?.results || []))
+      .catch(() => { /* 忽略 */ });
     adminApi.listUsers({ page_size: 100 })
       .then((res) => setUsers(res.data?.results || []))
       .catch(() => { /* 忽略 */ });
@@ -136,12 +152,18 @@ const PolicyManagement: React.FC = () => {
       .catch(() => { /* 忽略 */ });
   }, []);
 
-  const supplierName = (id: number) => suppliers.find((s) => s.id === id)?.name || `#${id}`;
+  const docType = Form.useWatch('doc_type', policyForm);
+  const isPurchasePolicy = docType === 'purchase_order';
+  const partnerOptions = isPurchasePolicy ? suppliers : customers;
+
+  const partnerName = (id: number) => (
+    suppliers.find((s) => s.id === id) || customers.find((c) => c.id === id)
+  )?.name || `#${id}`;
 
   const summarizeCondition = (condition: any) => {
     if (!condition || !Object.keys(condition).length) return '全部命中';
     return Object.entries(condition).map(([k, v]) => (
-      k === 'partner_id' ? `供应商：${supplierName(v as number)}` : `${CONDITION_LABELS[k] || k} ${v}`
+      k === 'partner_id' ? `往来单位：${partnerName(v as number)}` : `${CONDITION_LABELS[k] || k} ${v}`
     )).join('；');
   };
 
@@ -163,6 +185,7 @@ const PolicyManagement: React.FC = () => {
       doc_type: record.doc_type,
       amount_gte: isSimple ? condition.amount_gte : undefined,
       amount_lte: isSimple ? condition.amount_lte : undefined,
+      discount_gte: isSimple ? condition.discount_gte : undefined,
       partner_id: isSimple ? condition.partner_id : undefined,
       condition_json: isSimple || !keys.length ? undefined : JSON.stringify(condition),
       flow: record.flow,
@@ -183,7 +206,9 @@ const PolicyManagement: React.FC = () => {
         return;
       }
     } else {
-      condition = buildCondition(values.amount_gte, values.amount_lte, values.partner_id);
+      condition = buildCondition(
+        values.amount_gte, values.amount_lte, values.partner_id, values.discount_gte,
+      );
     }
     const payload = {
       name: values.name,
@@ -431,16 +456,23 @@ const PolicyManagement: React.FC = () => {
             <Form.Item name="amount_lte" label="金额上限（≤）">
               <InputNumber min={0} style={{ width: 160 }} placeholder="不限" />
             </Form.Item>
-            <Form.Item name="partner_id" label="指定供应商">
+            <Form.Item
+              name="discount_gte"
+              label="折扣率下限（≥，%）"
+              tooltip="按单据行最高折扣率命中，如 10 表示折扣≥10%"
+            >
+              <InputNumber min={0} max={100} style={{ width: 160 }} placeholder="不限" />
+            </Form.Item>
+            <Form.Item name="partner_id" label={isPurchasePolicy ? '指定供应商' : '指定客户'}>
               <Select style={{ width: 200 }} allowClear showSearch optionFilterProp="children" placeholder="不限">
-                {suppliers.map((s) => <Option key={s.id} value={s.id}>{s.name}</Option>)}
+                {partnerOptions.map((s) => <Option key={s.id} value={s.id}>{s.name}</Option>)}
               </Select>
             </Form.Item>
           </Space>
           <Form.Item
             name="condition_json"
             label="高级条件 JSON（填写后覆盖上方结构化条件）"
-            tooltip='支持 amount_gte/amount_gt/amount_lte/amount_lt/partner_id，如 {"amount_gt": 10000}'
+            tooltip='支持 amount_gte/amount_gt/amount_lte/amount_lt/discount_gte/discount_gt/discount_lte/discount_lt/partner_id，如 {"amount_gt": 10000}'
           >
             <Input.TextArea rows={2} placeholder="留空则使用上方条件" />
           </Form.Item>

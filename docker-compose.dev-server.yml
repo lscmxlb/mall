@@ -23,8 +23,10 @@ x-back-env: &back-env
   REDIS_HOST: redis
   REDIS_PORT: '6379'
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?需在 .env 设置 DJANGO_SECRET_KEY}
-  # dev 测试服保留 DEBUG=true：支付/短信/OSS/抖音插件的确定性 mock 依赖它
-  DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
+  # BUG-007：dev 测试机改为 DEBUG=false（500 不再对外暴露 traceback/settings），
+  # 支付/短信/小程序登录的确定性 mock 迁到独立开关 MOCK_EXTERNAL_SERVICES。
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+  MOCK_EXTERNAL_SERVICES: ${MOCK_EXTERNAL_SERVICES:-true}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-dev-mall.top66.net,localhost,127.0.0.1}
   CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-https://dev-mall.top66.net}
   STATIC_ROOT: /app/staticfiles

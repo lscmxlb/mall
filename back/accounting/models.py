@@ -147,10 +147,12 @@ class SchemaDefaultAccount(models.Model):
         RETAINED_EARNINGS = 'retained_earnings', '利润分配—未分配利润'
         CURRENT_YEAR_PROFIT = 'current_year_profit', '本年利润'
         PRODUCTION_WIP = 'production_wip', '生产成本—基本生产成本'
+        LABOR_COST = 'labor_cost', '应付职工薪酬（生产工费贷方）'
         INVENTORY_ADJUSTMENT = 'inventory_adjustment', '待处理财产损溢'
         ROUNDING = 'rounding', '尾差调整'
         DISCOUNT = 'discount', '现金折扣'
         PRICE_VARIANCE = 'price_variance', '采购价差'
+        PROJECT_COST = 'project_cost', '合同履约成本（项目成本）'
 
     schema = models.ForeignKey(
         AcctSchema, on_delete=models.CASCADE,
@@ -612,6 +614,14 @@ class Invoice(DocumentModel):
         'self', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='returns', verbose_name='原发票',
     )
+    # 销售退货：冲减原发票应收的金额 + 冲减后仍有余额时生成的客户退款应付
+    return_ar_adjusted = models.DecimalField(
+        max_digits=14, decimal_places=2, default=0, verbose_name='冲减应收金额',
+    )
+    refund_payable = models.ForeignKey(
+        'finance.Payable', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='sales_return_invoices', verbose_name='退货退款应付',
+    )
     description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -709,6 +719,15 @@ class Invoice(DocumentModel):
             raise DocActionError('发票未注册过账适配器', code='invoice_not_postable', field='doc_status')
         if self.posted != Posted.POSTED:
             raise DocActionError('发票未过账，无需冲销', code='invoice_not_postable', field='posted')
+
+        if self.direction == Invoice.Direction.SALES and not self.is_return:
+            if self.returns.filter(
+                doc_status__in=(DocStatus.COMPLETED, DocStatus.CLOSED),
+            ).exists():
+                raise DocActionError(
+                    '该发票已有退货红字发票，不能冲销原发票',
+                    code='invoice_has_returns', field='doc_status',
+                )
 
         from finance.models import Receivable
 

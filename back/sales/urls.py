@@ -25,6 +25,10 @@ urlpatterns = [
     path('orders/<int:pk>/close/', views.order_close, name='sales_order_close'),
     path('orders/<int:pk>/cancel/', views.order_cancel, name='sales_order_cancel'),
     path('orders/<int:pk>/logs/', views.order_logs, name='sales_order_logs'),
+    # 销售退货（红字销售发票 + 客户退货入库）
+    path('invoices/', views.sales_invoice_list, name='sales_return_invoice_list'),
+    path('invoices/<int:pk>/', views.sales_invoice_detail, name='sales_return_invoice_detail'),
+    path('invoices/<int:pk>/return/', views.sales_invoice_return, name='sales_return_create'),
     # POS 终端
     path('pos/terminals/', views_pos.terminal_list, name='sales_pos_terminal_list'),
     path('pos/terminals/create/', views_pos.terminal_create, name='sales_pos_terminal_create'),

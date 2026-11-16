@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Row, Col, Statistic, Spin, message, Table, Tag } from 'antd';
+import { Card, Row, Col, Statistic, Spin, message, Table, Tag, Select } from 'antd';
 import { ArrowUpOutlined, ShopOutlined } from '@ant-design/icons';
 import ReactECharts from 'echarts-for-react';
 import { useNavigate } from 'react-router-dom';
@@ -7,8 +7,8 @@ import { dashboardApi } from '../services/dashboardApi';
 import { rbacApi } from '../services/rbacApi';
 import { getPermissionKeys, setPermissionKeys, RBAC_MENU_CACHE } from '../utils/permissions';
 
-const statusColors: Record<string, string> = { active: 'green', suspended: 'red', pending: 'orange' };
-const statusLabels: Record<string, string> = { active: '营业中', suspended: '已停业', pending: '待审核' };
+const statusColors: Record<string, string> = { active: 'green', suspended: 'red', pending: 'orange', approved: 'green' };
+const statusLabels: Record<string, string> = { active: '营业中', suspended: '已停业', pending: '待审核', approved: '已通过' };
 
 // 入驻商主理人（仅 merchant:* 权限键）不具备平台看板权限，重定向到其工作台
 const isMerchantOnly = async (): Promise<boolean> => {
@@ -35,8 +35,10 @@ const Dashboard: React.FC = () => {
   const [categoryData, setCategoryData] = useState<any[]>([]);
   const [cityData, setCityData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  // 时间窗：默认「全部」，避免历史/种子数据落在近 7 天窗外导致看板首屏零数据
+  const [timeRange, setTimeRange] = useState('all');
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { fetchAll(); }, [timeRange]);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -45,13 +47,14 @@ const Dashboard: React.FC = () => {
         navigate('/merchant/products', { replace: true });
         return;
       }
+      const range = { time_range: timeRange };
       const results = await Promise.allSettled([
-        dashboardApi.platformOverview(),
-        dashboardApi.platformOrderTrend(),
-        dashboardApi.platformRevenueTrend(),
-        dashboardApi.platformMerchantRanking(),
-        dashboardApi.platformCategoryDistribution(),
-        dashboardApi.platformCityDistribution(),
+        dashboardApi.platformOverview(range),
+        dashboardApi.platformOrderTrend(range),
+        dashboardApi.platformRevenueTrend(range),
+        dashboardApi.platformMerchantRanking(range),
+        dashboardApi.platformCategoryDistribution(range),
+        dashboardApi.platformCityDistribution(range),
       ]);
 
       // Check if any request failed with Unauthorized
@@ -62,12 +65,13 @@ const Dashboard: React.FC = () => {
       }
 
       const [ov, ot, rt, mr, cat, city] = results.map(r => r.status === 'fulfilled' ? r.value?.data : null);
+      // 后端契约（P4-5 重建后）：overview 平铺 KPI，趋势取 .trend，排名取 .ranking，分布取 .distribution
       setOverview(ov);
-      setOrderTrend(Array.isArray(ot?.results) ? ot.results : Array.isArray(ot) ? ot : []);
-      setRevenueTrend(Array.isArray(rt?.results) ? rt.results : Array.isArray(rt) ? rt : []);
-      setMerchantRanking(Array.isArray(mr?.results) ? mr.results : Array.isArray(mr) ? mr : []);
-      setCategoryData(Array.isArray(cat?.results) ? cat.results : Array.isArray(cat) ? cat : []);
-      setCityData(Array.isArray(city?.results) ? city.results : Array.isArray(city) ? city : []);
+      setOrderTrend(Array.isArray(ot?.trend) ? ot.trend : Array.isArray(ot?.results) ? ot.results : []);
+      setRevenueTrend(Array.isArray(rt?.trend) ? rt.trend : Array.isArray(rt?.results) ? rt.results : []);
+      setMerchantRanking(Array.isArray(mr?.ranking) ? mr.ranking : Array.isArray(mr?.results) ? mr.results : []);
+      setCategoryData(Array.isArray(cat?.distribution) ? cat.distribution : Array.isArray(cat?.results) ? cat.results : []);
+      setCityData(Array.isArray(city?.distribution) ? city.distribution : Array.isArray(city?.results) ? city.results : []);
     } catch {
       message.error('获取看板数据失败');
     } finally {
@@ -87,11 +91,11 @@ const Dashboard: React.FC = () => {
   };
 
   const revenueChartOption = {
-    title: { text: '收入趋势', left: 'center', textStyle: { fontSize: 14 } },
+    title: { text: '抽佣趋势', left: 'center', textStyle: { fontSize: 14 } },
     tooltip: { trigger: 'axis', formatter: (p: any) => `${p[0].name}<br/>¥${p[0].value}` },
     xAxis: { type: 'category', data: revenueTrend.map((r: any) => r.date) },
     yAxis: { type: 'value' },
-    series: [{ name: '收入', type: 'bar', data: revenueTrend.map((r: any) => Number(r.revenue)) }],
+    series: [{ name: '抽佣收入', type: 'bar', data: revenueTrend.map((r: any) => Number(r.commission ?? r.revenue ?? 0)) }],
     grid: { bottom: 30 },
   };
 
@@ -100,7 +104,10 @@ const Dashboard: React.FC = () => {
     tooltip: { trigger: 'item' },
     series: [{
       type: 'pie', radius: '50%',
-      data: categoryData.map((r: any) => ({ name: r.category__name || r.category_name, value: r.total_sales })),
+      data: categoryData.map((r: any) => ({
+        name: r.category || r.category__name || r.category_name || '未分类',
+        value: r.total ?? r.count ?? r.total_sales ?? 0,
+      })),
     }],
   };
 
@@ -109,7 +116,10 @@ const Dashboard: React.FC = () => {
     tooltip: { trigger: 'item' },
     series: [{
       type: 'pie', radius: ['40%', '70%'],
-      data: cityData.map((r: any) => ({ name: r.city, value: r.total_sales })),
+      data: cityData.map((r: any) => ({
+        name: r.city || r.mall__city || '未填写',
+        value: r.total ?? r.count ?? r.total_sales ?? 0,
+      })),
     }],
   };
 
@@ -124,7 +134,20 @@ const Dashboard: React.FC = () => {
 
   return (
     <div>
-      <h2 style={{ marginBottom: 16 }}>平台数据看板</h2>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <h2 style={{ margin: 0 }}>平台数据看板</h2>
+        <Select
+          value={timeRange}
+          style={{ width: 140 }}
+          onChange={(v) => setTimeRange(v)}
+          options={[
+            { value: 'all', label: '全部时间' },
+            { value: 'last_90_days', label: '近 90 天' },
+            { value: 'last_30_days', label: '近 30 天' },
+            { value: 'last_7_days', label: '近 7 天' },
+          ]}
+        />
+      </div>
 
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         <Col span={6}>
@@ -144,7 +167,7 @@ const Dashboard: React.FC = () => {
         </Col>
         <Col span={6}>
           <Card>
-            <Statistic title="抽佣收入" value={overview?.total_commission || 0} precision={2} prefix="¥" suffix={<ArrowUpOutlined style={{ fontSize: 16 }} />} />
+            <Statistic title="抽佣收入" value={overview?.platform_commission ?? overview?.total_commission ?? 0} precision={2} prefix="¥" suffix={<ArrowUpOutlined style={{ fontSize: 16 }} />} />
           </Card>
         </Col>
       </Row>

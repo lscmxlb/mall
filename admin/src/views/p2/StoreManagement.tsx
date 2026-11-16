@@ -16,7 +16,7 @@ const StoreManagement: React.FC = () => {
     setLoading(true);
     try {
       const res = await storeApi.listAdmin();
-      setStores(res.results || []);
+      setStores(res.data?.results || []);
     } catch (e) {
       message.error('加载失败');
     }

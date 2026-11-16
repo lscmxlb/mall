@@ -245,6 +245,34 @@ class LedgerTest(JournalTestBase):
         self.assertEqual(cash_row['doc_no'], journal.doc_no)
         self.assertEqual(cash_row['debit'], '100.00')
 
+    def test_detail_lines_read_product_segment_title(self):
+        """BUG-011 回归：明细账必须能带产品段出数。
+
+        Product 继承 content.ContentBase，显示字段是 title 而非 name；
+        ledger.py 早期写成 line.product.name，dev（PG）上一有带产品段的分录就 500，
+        本地夹具的产品段恒为空所以一直没暴露。
+        """
+        from products.models import Product
+
+        product = Product.objects.create(title='明细账回归商品', content='')
+        journal = self.post_journal([
+            (self.cash, Decimal('100.00'), Decimal('0')),
+            (self.revenue, Decimal('0'), Decimal('100.00')),
+        ])
+        fact = Fact.objects.get(doc_type='journal', doc_id=journal.pk)
+        line = fact.lines.get(account=self.cash)
+        line.product = product
+        line.save(update_fields=['product'])
+
+        rows, total = ledger.ledger_lines(self.schema, date_from=DOC_DATE, date_to=DOC_DATE)
+        self.assertEqual(total, 2)
+        product_row = next(row for row in rows if row['id'] == line.pk)
+        self.assertEqual(product_row['product_id'], product.pk)
+        self.assertEqual(product_row['product_name'], '明细账回归商品')
+        # 无产品段的行回落为空串而不是报错
+        other_row = next(row for row in rows if row['id'] != line.pk)
+        self.assertEqual(other_row['product_name'], '')
+
 
 class JournalApiTest(JournalTestBase):
     def setUp(self):
@@ -371,6 +399,42 @@ class JournalApiTest(JournalTestBase):
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data['count'], 1)
         self.assertEqual(res.data['results'][0]['doc_no'], journal.doc_no)
+
+    def test_ledger_lines_endpoint_with_product_segment(self):
+        """BUG-011 线上回归：明细账接口带产品段不得 500，凭证接口的 product_name 要有值。
+
+        dev 上 Product 有数据后 /api/accounting/ledger/lines/ 直接 500（AttributeError：
+        'Product' object has no attribute 'name'）；本地夹具产品段恒空所以未暴露。
+        """
+        from products.models import Product
+
+        product = Product.objects.create(title='接口回归商品', content='')
+        journal = self.balanced_journal()
+        apply_and_refresh(journal)
+        fact = Fact.objects.get(doc_type='journal', doc_id=journal.pk)
+        line = fact.lines.get(account=self.cash)
+        line.product = product
+        line.save(update_fields=['product'])
+
+        res = self.client.get(f'/api/accounting/ledger/lines/?date_from={DOC_DATE}&date_to={DOC_DATE}')
+        self.assertEqual(res.status_code, 200, getattr(res, 'data', None))
+        target = next(row for row in res.data['results'] if row['id'] == line.pk)
+        self.assertEqual(target['product_id'], product.pk)
+        self.assertEqual(target['product_name'], '接口回归商品')
+
+        # 凭证行的 product_name 走 JournalLineSerializer（source='product.title'）：
+        # 修复前写 source='product.name'，DRF 会吞掉 AttributeError 并回落 default=''，
+        # 表现为「有产品的凭证行产品名恒为空白」，故这里显式落产品段并断言取到 title。
+        journal_line = journal.lines.get(account=self.cash)
+        journal_line.product = product
+        journal_line.save(update_fields=['product'])
+
+        res = self.client.get(f'/api/accounting/journals/{journal.pk}/')
+        self.assertEqual(res.status_code, 200, res.data)
+        journal_row = next(
+            row for row in res.data['lines'] if row['account'] == self.cash.pk
+        )
+        self.assertEqual(journal_row['product_name'], '接口回归商品')
 
     def test_batch_create(self):
         res = self.client.post(

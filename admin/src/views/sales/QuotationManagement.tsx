@@ -161,8 +161,12 @@ const QuotationManagement: React.FC = () => {
 
   const doSend = async (record: any) => {
     try {
-      await quotationApi.send(record.id);
-      message.success('报价单已发出');
+      const res = await quotationApi.send(record.id);
+      if (res.status === 202) {
+        message.info('已提交审批，审批通过后自动发出报价');
+      } else {
+        message.success('报价单已发出');
+      }
       load(page);
     } catch (e: any) {
       message.error(e?.message || '发出失败');

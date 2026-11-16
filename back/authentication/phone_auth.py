@@ -23,7 +23,8 @@ SMS_CODE_INTERVAL = 60
 def _send_sms_code(phone: str, code: str, tenant=None) -> bool:
     """
     发送短信验证码：仅走租户插件通道（service_plugins 阿里云短信，PLG-3）。
-    插件未开通时仅 DEBUG 打印验证码；生产环境抛 ServicePluginError。
+    插件未开通时，只有 mock 开关（settings.MOCK_EXTERNAL_SERVICES）打开才打印验证码；
+    生产环境抛 ServicePluginError。
     插件已启用但发送失败时由网关抛 ServicePluginError（不静默回退，避免双发）。
     """
     from django.conf import settings
@@ -33,7 +34,7 @@ def _send_sms_code(phone: str, code: str, tenant=None) -> bool:
         logger.info(f'短信验证码经插件通道发送: {phone}')
         return True
 
-    if not settings.DEBUG:
+    if not getattr(settings, 'MOCK_EXTERNAL_SERVICES', settings.DEBUG):
         from service_plugins.protocol import ServicePluginError
         raise ServicePluginError('该店铺未开通短信服务')
 
@@ -97,9 +98,10 @@ def send_sms_code(request):
         cache.delete(f'sms_interval_{phone}')
         return JsonResponse({'message': str(exc)}, status=400)
 
-    # 开发模式返回验证码
+    # 演示/开发环境回显验证码：开关从 DEBUG 拆出（BUG-007），
+    # 线上必须 MOCK_EXTERNAL_SERVICES=false，否则任何人可通过发送接口拿到验证码。
     from django.conf import settings
-    if getattr(settings, 'DEBUG', False):
+    if getattr(settings, 'MOCK_EXTERNAL_SERVICES', settings.DEBUG):
         return JsonResponse({'message': '验证码已发送', 'debug_code': code})
     return JsonResponse({'message': '验证码已发送'})
 

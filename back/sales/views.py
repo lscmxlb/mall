@@ -5,6 +5,7 @@ from rest_framework.authentication import SessionAuthentication, TokenAuthentica
 from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
+from accounting.models import Invoice
 from accounting.serializers import InvoiceSerializer
 from common_doc.models import UOM, Currency
 from finance.models import PaymentTerm
@@ -27,6 +28,8 @@ from .serializers import (
     SalesOrderLogSerializer,
     SalesOrderSerializer,
     SalesOrderWriteSerializer,
+    SalesReturnInvoiceSerializer,
+    SalesReturnWriteSerializer,
 )
 
 User = get_user_model()
@@ -229,6 +232,16 @@ def quotation_send(request, pk):
         quotation = services.send_quotation(quotation, operator=request.user)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    from workflow.serializers_approval import ApprovalRecordSerializer
+    from workflow.services import pending_approval_for
+
+    record = pending_approval_for(quotation)
+    if record is not None:
+        return Response({
+            'approval_required': True,
+            'quotation': QuotationSerializer(quotation).data,
+            'approval': ApprovalRecordSerializer(record).data,
+        }, status=status.HTTP_202_ACCEPTED)
     return Response(QuotationSerializer(quotation).data)
 
 
@@ -411,6 +424,7 @@ def order_delete(request, pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('sales:order:confirm')
 def order_confirm(request, pk):
+    """确认销售订单：命中审批策略返回 202（待审批，订单保持草稿）；否则直接确认返回 200。"""
     order = _get_order(pk, request.user)
     if order is None:
         return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
@@ -418,6 +432,16 @@ def order_confirm(request, pk):
         order = services.confirm_order(order, operator=request.user)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    from workflow.serializers_approval import ApprovalRecordSerializer
+    from workflow.services import pending_approval_for
+    record = pending_approval_for(order)
+    if record is not None:
+        return Response({
+            'approval_required': True,
+            'order': SalesOrderSerializer(order).data,
+            'approval': ApprovalRecordSerializer(record).data,
+        }, status=status.HTTP_202_ACCEPTED)
     return Response(SalesOrderSerializer(order).data)
 
 
@@ -509,3 +533,80 @@ def order_logs(request, pk):
         return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
     serializer = SalesOrderLogSerializer(order.logs.select_related('user'), many=True)
     return Response({'results': serializer.data, 'count': len(serializer.data)})
+
+
+# ---------------------------------------------------------------------------
+# 销售退货（红字销售发票 + 客户退货入库）
+# ---------------------------------------------------------------------------
+
+def _sales_invoice(pk):
+    return (
+        Invoice.objects.select_related('partner', 'currency', 'sales_order', 'return_of')
+        .prefetch_related('lines__sku', 'lines__product')
+        .filter(pk=pk, direction=Invoice.Direction.SALES)
+        .first()
+    )
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:return:view')
+def sales_invoice_list(request):
+    qs = (
+        Invoice.objects.select_related('partner', 'currency', 'sales_order', 'return_of')
+        .prefetch_related('lines')
+        .filter(direction=Invoice.Direction.SALES)
+    )
+    is_return = request.query_params.get('is_return')
+    if is_return in ('true', 'false'):
+        qs = qs.filter(is_return=is_return == 'true')
+    doc_status = request.query_params.get('doc_status')
+    if doc_status:
+        qs = qs.filter(doc_status=doc_status)
+    partner_id = request.query_params.get('partner_id')
+    if partner_id:
+        qs = qs.filter(partner_id=partner_id)
+    search = (request.query_params.get('search') or '').strip()
+    if search:
+        qs = qs.filter(Q(doc_no__icontains=search) | Q(description__icontains=search))
+    data = InvoiceSerializer(qs, many=True).data
+    return Response({'results': data, 'count': len(data)})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:return:view')
+def sales_invoice_detail(request, pk):
+    invoice = _sales_invoice(pk)
+    if invoice is None:
+        return Response({'error': '销售发票不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(SalesReturnInvoiceSerializer(invoice).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:return:create')
+def sales_invoice_return(request, pk):
+    invoice = _sales_invoice(pk)
+    if invoice is None:
+        return Response({'error': '销售发票不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = SalesReturnWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    warehouse = None
+    if data.get('warehouse_id'):
+        warehouse = Warehouse.objects.filter(pk=data['warehouse_id']).first()
+        if warehouse is None:
+            return Response({'error': '仓库不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        red = services.create_sales_return(
+            invoice, items=data['lines'], operator=request.user, warehouse=warehouse,
+            return_stock=data.get('return_stock', True),
+            complete=data.get('complete', True),
+            doc_date=data.get('doc_date'), note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    red = _sales_invoice(red.pk)
+    return Response(SalesReturnInvoiceSerializer(red).data, status=status.HTTP_201_CREATED)

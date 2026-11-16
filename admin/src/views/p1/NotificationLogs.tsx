@@ -21,8 +21,8 @@ const NotificationLogs: React.FC = () => {
       const params: Record<string, any> = { page, page_size: 20 };
       if (smsFilter) params.status = smsFilter;
       const res = await notificationApi.listSms(params);
-      setSmsLogs(res.results || []);
-      setSmsCount(res.count || 0);
+      setSmsLogs(res.data?.results || []);
+      setSmsCount(res.data?.count || 0);
       setSmsPage(page);
     } catch (e) {
       message.error('加载短信日志失败');
@@ -36,8 +36,8 @@ const NotificationLogs: React.FC = () => {
       const params: Record<string, any> = { page, page_size: 20 };
       if (emailFilter) params.status = emailFilter;
       const res = await notificationApi.listEmail(params);
-      setEmailLogs(res.results || []);
-      setEmailCount(res.count || 0);
+      setEmailLogs(res.data?.results || []);
+      setEmailCount(res.data?.count || 0);
       setEmailPage(page);
     } catch (e) {
       message.error('加载邮件日志失败');

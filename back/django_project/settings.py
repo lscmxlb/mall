@@ -89,6 +89,8 @@ INSTALLED_APPS = [
     'sales',
     # Phase 3 apps
     'production',
+    # M4-2 项目 + 工时费用
+    'project',
     # 插件层（控制平面，D25）
     'service_plugins',
     # M0 基础设施（D26 统一单据框架 / D30 Celery 调度）
@@ -152,6 +154,16 @@ WSGI_APPLICATION = 'django_project.wsgi.application'
 # 测试请求走 default（测试库即租户 #1），避免查询控制库触发 DatabaseOperationForbidden。
 TESTING = 'test' in sys.argv or 'PYTEST_VERSION' in os.environ
 TENANT_ROUTING_ENABLED = not TESTING
+
+# 外部服务确定性 mock 开关（微信支付预下单 / 小程序 code2session / 短信验证码）。
+# 历史实现把这三处 mock 直接挂在 DEBUG 上，dev 测试机因此只能保持 DEBUG=True，
+# 结果任意 500 都把 traceback、代码路径和 settings 变量表暴露到公网（BUG-007）。
+# 现在拆出独立开关：默认仍跟随 DEBUG/TESTING（行为不变），部署侧可以
+# DJANGO_DEBUG=false + MOCK_EXTERNAL_SERVICES=true，既关掉调试页又保留演示 mock。
+_MOCK_ENV = os.environ.get('MOCK_EXTERNAL_SERVICES', '').strip().lower()
+MOCK_EXTERNAL_SERVICES = (
+    _MOCK_ENV in ('1', 'true', 'yes', 'on') if _MOCK_ENV else (DEBUG or TESTING)
+)
 
 # Database（双平面，D29：生产 PostgreSQL，SQLite 仅保留单测临时库）
 #  default = 租户平面（当前租户库，后续由域名路由中间件按请求切换）

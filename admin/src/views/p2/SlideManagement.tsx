@@ -16,7 +16,7 @@ const SlideManagement: React.FC = () => {
     setLoading(true);
     try {
       const res = await displayApi.listSlidesAdmin();
-      setSlides(res.results || []);
+      setSlides(res.data?.results || []);
     } catch (e) {
       message.error('加载失败');
     }

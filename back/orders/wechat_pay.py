@@ -27,16 +27,16 @@ def _generate_mock_pay_sign() -> dict:
 
 
 class WechatPayService:
-    """仅 DEBUG 可用的模拟支付服务。"""
+    """未开通真实网关时的确定性模拟支付服务（开关见 settings.MOCK_EXTERNAL_SERVICES）。"""
 
     @staticmethod
-    def _ensure_debug():
-        if not settings.DEBUG:
+    def _ensure_mock_available():
+        if not getattr(settings, 'MOCK_EXTERNAL_SERVICES', settings.DEBUG):
             raise RuntimeError('该店铺未开通微信支付')
 
     @staticmethod
     def jsapi_prepay(order) -> dict:
-        WechatPayService._ensure_debug()
+        WechatPayService._ensure_mock_available()
         logger.info('[WechatPay] 调试模式，返回模拟 pay_params for order %s', order.id)
         return {
             'pay_params': _generate_mock_pay_sign(),
@@ -46,7 +46,7 @@ class WechatPayService:
 
     @staticmethod
     def h5_prepay(order) -> dict:
-        WechatPayService._ensure_debug()
+        WechatPayService._ensure_mock_available()
         logger.info('[WechatPay] 调试模式，返回模拟 mweb_url for order %s', order.id)
         return {
             'mweb_url': f'/h5/orders/{order.id}/pay-confirm?amount={order.final_amount}',

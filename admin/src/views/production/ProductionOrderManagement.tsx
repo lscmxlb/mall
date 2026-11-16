@@ -9,7 +9,7 @@ import {
   ApartmentOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { productionOrderApi, warehouseApi, productApi } from '../../services/api';
+import { productionOrderApi, productionPostingApi, warehouseApi, productApi } from '../../services/api';
 import Permission from '../../components/auth/Permission';
 import { hasPermissionKey } from '../../utils/permissions';
 
@@ -399,6 +399,16 @@ const ProductionOrderManagement: React.FC = () => {
     }
   };
 
+  const handlePostOrder = async () => {
+    try {
+      await productionPostingApi.post(detail.id);
+      message.success('生产完工已过账（材料/工费结转，产出入库）');
+      refreshDetail(detail.id);
+    } catch (e: any) {
+      message.error(e?.message || '过账失败');
+    }
+  };
+
   const columns = [
     {
       title: '单号', dataIndex: 'code', key: 'code', width: 190,
@@ -491,6 +501,28 @@ const ProductionOrderManagement: React.FC = () => {
         <Descriptions.Item label="完工时间">{detail.completed_at ? dayjs(detail.completed_at).format('YYYY-MM-DD HH:mm') : '-'}</Descriptions.Item>
         <Descriptions.Item label="备注" span={2}>{detail.note || '-'}</Descriptions.Item>
       </Descriptions>
+
+      {detail.status === 'completed' && (
+        <Alert
+          style={{ marginTop: 12 }}
+          type={detail.posted === 'Y' ? 'success' : detail.posted === 'E' ? 'error' : 'warning'}
+          showIcon
+          message={
+            detail.posted === 'Y'
+              ? '已过账：材料/工费转入生产成本，产出入库已记账'
+              : detail.posted === 'E'
+                ? `过账失败：${detail.posting_note || '会计科目未配置，请检查后重试'}`
+                : '未过账：可手动执行生产完工结转'
+          }
+          action={(
+            <Permission required="production:order:post">
+              <Button size="small" onClick={handlePostOrder} disabled={detail.posted === 'Y'}>
+                {detail.posted === 'E' ? '重试过账' : '过账'}
+              </Button>
+            </Permission>
+          )}
+        />
+      )}
 
       <div style={{ marginTop: 16, marginBottom: 8, fontWeight: 500 }}>领料明细（BOM 快照）</div>
       <Table

@@ -281,6 +281,7 @@ class StockMovement(models.Model):
         ('transfer_out', '调拨出'),
         ('produce_issue', '生产领料'),
         ('produce_in', '生产入库'),
+        ('project_issue', '项目领料'),
         ('supplier_return_out', '供应商退货出库'),
         ('other_in', '其他入库'),
         ('other_out', '其他出库'),

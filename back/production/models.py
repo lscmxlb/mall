@@ -234,6 +234,202 @@ class ProductionOrderCost(models.Model):
         return f'{self.order.code} - {self.get_cost_type_display()} ¥{self.amount}'
 
 
+class Demand(models.Model):
+    """独立需求（对标 M_Demand，M4-1）：与销售预测互补的「非订单驱动」需求。
+
+    需求单按需求日期汇总 SKU 需求数量，状态 draft→active→closed/cancelled；
+    仅 active 需求参与 MRP 毛需求汇总（源单据可再拆到 DemandLine.required_date）。
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        ACTIVE = 'active', '生效'
+        CLOSED = 'closed', '已关闭'
+        CANCELLED = 'cancelled', '已取消'
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='需求单号')
+    demand_date = models.DateField(verbose_name='需求日期')
+    warehouse = models.ForeignKey(
+        'warehouse.Warehouse', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='demands', verbose_name='需求仓库',
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, verbose_name='状态')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='demands_created', verbose_name='创建人',
+    )
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='demands', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='demands', verbose_name='所属部门',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '独立需求'
+        verbose_name_plural = '独立需求'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.code}（{self.demand_date}，{self.get_status_display()}）'
+
+
+class DemandLine(models.Model):
+    """独立需求行：SKU × 数量 × 需求日期（基本单位整数数量）。"""
+
+    demand = models.ForeignKey(
+        Demand, on_delete=models.CASCADE, related_name='lines', verbose_name='需求单',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT, related_name='demand_lines', verbose_name='SKU',
+    )
+    quantity = models.PositiveIntegerField(verbose_name='需求数量')
+    required_date = models.DateField(verbose_name='需求日期')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+
+    class Meta:
+        verbose_name = '独立需求行'
+        verbose_name_plural = '独立需求行'
+        ordering = ['required_date', 'id']
+        unique_together = [['demand', 'sku']]
+
+    def __str__(self):
+        return f'{self.demand.code} - {self.sku.code} x {self.quantity}'
+
+
+class Forecast(models.Model):
+    """销售预测（对标 M_Forecast，M4-1）：按期间汇总 SKU 预测数量。
+
+    状态 draft→active→closed；仅 active 预测参与 MRP 毛需求汇总。
+    同期间内同一 SKU 仅允许一行（ForecastLine 唯一约束）。
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        ACTIVE = 'active', '生效'
+        CLOSED = 'closed', '已关闭'
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='预测单号')
+    period_start = models.DateField(verbose_name='预测开始日期')
+    period_end = models.DateField(verbose_name='预测结束日期')
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, verbose_name='状态')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='forecasts_created', verbose_name='创建人',
+    )
+    org = models.ForeignKey(
+        'roles.Org', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='forecasts', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='forecasts', verbose_name='所属部门',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '销售预测'
+        verbose_name_plural = '销售预测'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.code}（{self.period_start}~{self.period_end}，{self.get_status_display()}）'
+
+
+class ForecastLine(models.Model):
+    """预测行：SKU × 预测数量。"""
+
+    forecast = models.ForeignKey(
+        Forecast, on_delete=models.CASCADE, related_name='lines', verbose_name='预测单',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT, related_name='forecast_lines', verbose_name='SKU',
+    )
+    quantity = models.PositiveIntegerField(verbose_name='预测数量')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+
+    class Meta:
+        verbose_name = '预测行'
+        verbose_name_plural = '预测行'
+        ordering = ['id']
+        unique_together = [['forecast', 'sku']]
+
+    def __str__(self):
+        return f'{self.forecast.code} - {self.sku.code} x {self.quantity}'
+
+
+class Resource(models.Model):
+    """产能资源（对标 S_Resource，M4-1）：设备/班组等，按日产能（小时）排程。"""
+
+    class ResourceType(models.TextChoices):
+        MACHINE = 'machine', '设备'
+        LABOR = 'labor', '人力'
+        OTHER = 'other', '其他'
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='资源编码')
+    name = models.CharField(max_length=100, verbose_name='资源名称')
+    resource_type = models.CharField(
+        max_length=20, choices=ResourceType.choices, default=ResourceType.MACHINE, verbose_name='资源类型',
+    )
+    daily_capacity = models.DecimalField(
+        max_digits=12, decimal_places=2, default=8, verbose_name='日产能（小时）',
+    )
+    warehouse = models.ForeignKey(
+        'warehouse.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='resources', verbose_name='所属仓库',
+    )
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '产能资源'
+        verbose_name_plural = '产能资源'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} {self.name}'
+
+
+class ResourceAssignment(models.Model):
+    """资源占用（对标 S_ResourceAssignment，M4-1）：生产单 × 资源 × 起止日期 × 日投入工时。
+
+    冲突检测按日累计：同一资源同一天所有占用的小时数不得超过日产能。
+    """
+
+    resource = models.ForeignKey(
+        Resource, on_delete=models.CASCADE, related_name='assignments', verbose_name='资源',
+    )
+    order = models.ForeignKey(
+        ProductionOrder, on_delete=models.CASCADE, related_name='assignments', verbose_name='生产单',
+    )
+    start_date = models.DateField(verbose_name='开始日期')
+    end_date = models.DateField(verbose_name='结束日期')
+    hours_per_day = models.DecimalField(max_digits=12, decimal_places=2, verbose_name='日投入工时')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='resource_assignments_created', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '资源占用'
+        verbose_name_plural = '资源占用'
+        ordering = ['start_date', 'id']
+
+    def __str__(self):
+        return f'{self.resource.code}@{self.start_date}~{self.end_date}'
+
+
 class ProductionOrderLog(models.Model):
     """生产单操作日志：状态流转、领料与产出留痕。"""
 

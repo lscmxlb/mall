@@ -23,6 +23,7 @@ from .models import (
 CONDITION_KEYS = frozenset({
     'amount_gte', 'amount_gt', 'amount_lte', 'amount_lt', 'partner_id',
     'quantity_gte', 'quantity_gt', 'quantity_lte', 'quantity_lt', 'sku_id',
+    'discount_gte', 'discount_gt', 'discount_lte', 'discount_lt',
 })
 
 _ID_KEYS = {
@@ -42,6 +43,13 @@ _QUANTITY_COMPARATORS = {
     'quantity_gt': lambda a, b: a > b,
     'quantity_lte': lambda a, b: a <= b,
     'quantity_lt': lambda a, b: a < b,
+}
+
+_DISCOUNT_COMPARATORS = {
+    'discount_gte': lambda a, b: a >= b,
+    'discount_gt': lambda a, b: a > b,
+    'discount_lte': lambda a, b: a <= b,
+    'discount_lt': lambda a, b: a < b,
 }
 
 _HANDLERS = {}
@@ -82,6 +90,13 @@ def match_condition(condition, ctx):
             if quantity is None or expected_num is None:
                 return False
             if not _QUANTITY_COMPARATORS[key](quantity, expected_num):
+                return False
+        elif key in _DISCOUNT_COMPARATORS:
+            discount = _as_decimal(ctx.get('discount_percent'))
+            expected_num = _as_decimal(expected)
+            if discount is None or expected_num is None:
+                return False
+            if not _DISCOUNT_COMPARATORS[key](discount, expected_num):
                 return False
         else:
             return False

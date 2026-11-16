@@ -141,6 +141,13 @@ import PolicyManagement from '../views/workflow/PolicyManagement';
 // Phase 3 生产 P3-5 - 新增
 import BomManagement from '../views/production/BomManagement';
 import ProductionOrderManagement from '../views/production/ProductionOrderManagement';
+import ProductionPlanning from '../views/production/ProductionPlanning';
+
+// M4 项目与工时费用
+import ProjectManagement from '../views/project/ProjectManagement';
+import ProjectIssueManagement from '../views/project/ProjectIssueManagement';
+import TimeExpenseManagement from '../views/project/TimeExpenseManagement';
+import ExpenseTypeManagement from '../views/project/ExpenseTypeManagement';
 
 // M3 通用 B2B 采购销售链
 import PriceListManagement from '../views/pricing/PriceListManagement';
@@ -154,6 +161,7 @@ import InvoiceBatchManagement from '../views/procurement/InvoiceBatchManagement'
 import PurchaseReturnManagement from '../views/procurement/PurchaseReturnManagement';
 import QuotationManagement from '../views/sales/QuotationManagement';
 import SalesOrderManagement from '../views/sales/SalesOrderManagement';
+import SalesReturnManagement from '../views/sales/SalesReturnManagement';
 import PosCheckout from '../views/sales/PosCheckout';
 import PosTerminalManagement from '../views/sales/PosTerminalManagement';
 import CommissionRuleManagement from '../views/sales/CommissionRuleManagement';
@@ -173,6 +181,7 @@ import PlatformModules from '../platform/PlatformModules';
 import PlatformPlugins from '../platform/PlatformPlugins';
 import PlatformSubscriptions from '../platform/PlatformSubscriptions';
 import PrivateConsoleRoute from '../platform/PrivateConsoleRoute';
+import NotFound from '../views/NotFound';
 
 const router = createBrowserRouter([
   {
@@ -306,6 +315,15 @@ const router = createBrowserRouter([
       // Phase 3 生产 P3-5 - 新增路由
       { path: 'production/boms', element: <BomManagement /> },
       { path: 'production/orders', element: <ProductionOrderManagement /> },
+      { path: 'production/demands', element: <ProductionPlanning /> },
+      { path: 'production/forecasts', element: <ProductionPlanning /> },
+      { path: 'production/mrp', element: <ProductionPlanning /> },
+      { path: 'production/resources', element: <ProductionPlanning /> },
+      // M4 项目与工时费用
+      { path: 'project/projects', element: <ProjectManagement /> },
+      { path: 'project/issues', element: <ProjectIssueManagement /> },
+      { path: 'project/time-expenses', element: <TimeExpenseManagement /> },
+      { path: 'project/expense-types', element: <ExpenseTypeManagement /> },
       // M3 通用 B2B 采购销售链
       { path: 'pricing/lists', element: <PriceListManagement /> },
       { path: 'pricing/discounts', element: <DiscountSchemaManagement /> },
@@ -318,6 +336,7 @@ const router = createBrowserRouter([
       { path: 'procurement/returns', element: <PurchaseReturnManagement /> },
       { path: 'sales/quotations', element: <QuotationManagement /> },
       { path: 'sales/orders', element: <SalesOrderManagement /> },
+      { path: 'sales/returns', element: <SalesReturnManagement /> },
       { path: 'sales/pos', element: <PosCheckout /> },
       { path: 'sales/pos-terminals', element: <PosTerminalManagement /> },
       { path: 'sales/commission-rules', element: <CommissionRuleManagement /> },
@@ -326,6 +345,8 @@ const router = createBrowserRouter([
       { path: 'sales/subscriptions', element: <SubscriptionManagement /> },
       { path: 'sales/campaigns', element: <CampaignManagement /> },
       { path: 'sales/channels', element: <ChannelManagement /> },
+      // BUG-008：未注册路径要有兜底页，不能再露出 React Router 原始报错或白屏
+      { path: '*', element: <NotFound /> },
     ],
   },
   { path: '/login', element: <Login /> },
@@ -348,6 +369,7 @@ const router = createBrowserRouter([
       { path: 'modules', element: <PlatformModules /> },
       { path: 'plugins', element: <PlatformPlugins /> },
       { path: 'subscriptions', element: <PlatformSubscriptions /> },
+      { path: '*', element: <NotFound /> },
     ],
   },
 ], {

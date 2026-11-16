@@ -36,7 +36,7 @@ def code2session(tenant, code):
     """js_code 换取 openid；返回 dict（openid/unionid/session_key/mock）。"""
     config = tenant_wechat_config(tenant)
     if config is None:
-        if settings.DEBUG or getattr(settings, 'TESTING', False):
+        if getattr(settings, 'MOCK_EXTERNAL_SERVICES', settings.DEBUG):
             return {'openid': f'dev_{code}', 'session_key': '', 'unionid': '', 'mock': True}
         raise WechatError('该租户未配置微信小程序凭证')
 

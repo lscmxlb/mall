@@ -10,12 +10,18 @@ from products.models import Sku
 from roles.permissions import require_permission
 from warehouse.models import Warehouse
 
-from . import costing, services
-from .models import Bom, ProductionOrder
+from . import costing, planning, services
+from .models import Bom, Demand, Forecast, ProductionOrder, Resource, ResourceAssignment
 from .serializers import (
     BomListSerializer,
     BomSerializer,
     BomWriteSerializer,
+    DemandListSerializer,
+    DemandSerializer,
+    DemandWriteSerializer,
+    ForecastListSerializer,
+    ForecastSerializer,
+    ForecastWriteSerializer,
     IssueSerializer,
     ProduceSerializer,
     ProductionCostSerializer,
@@ -24,6 +30,10 @@ from .serializers import (
     ProductionOrderLogSerializer,
     ProductionOrderSerializer,
     ProductionOrderWriteSerializer,
+    ResourceAssignWriteSerializer,
+    ResourceAssignmentSerializer,
+    ResourceSerializer,
+    ResourceWriteSerializer,
 )
 
 
@@ -482,3 +492,475 @@ def order_cost_delete(request, pk, cost_id):
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     return Response({'success': True})
+
+
+
+# ---------------------------------------------------------------- M4-1 生产计划
+
+def _planning_lines(validated_lines, *, with_date=False):
+    """把明细入参解析为服务层对象；返回 (lines, error_response)。"""
+    sku_ids = [entry['sku_id'] for entry in validated_lines]
+    skus = {sku.id: sku for sku in Sku.objects.filter(id__in=sku_ids)}
+    lines = []
+    for entry in validated_lines:
+        sku = skus.get(entry['sku_id'])
+        if sku is None:
+            return None, Response(
+                {'error': f'SKU 不存在：{entry["sku_id"]}'}, status=status.HTTP_400_BAD_REQUEST,
+            )
+        line = {'sku': sku, 'quantity': entry['quantity'], 'note': entry.get('note') or ''}
+        if with_date:
+            line['required_date'] = entry.get('required_date')
+        lines.append(line)
+    return lines, None
+
+
+def _paginate(request, qs, serializer_class):
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    total = qs.count()
+    serializer = serializer_class(qs[start:start + page_size], many=True)
+    return Response({
+        'count': total, 'page': page, 'page_size': page_size, 'results': serializer.data,
+    })
+
+
+def _resolve_warehouse(warehouse_id):
+    if warehouse_id in (None, ''):
+        return None, None
+    warehouse = Warehouse.objects.filter(pk=warehouse_id).first()
+    if warehouse is None:
+        return None, Response({'error': '仓库不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    return warehouse, None
+
+
+# ---- 独立需求
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:demand:view')
+def demand_list(request):
+    """独立需求列表：status / q 筛选。"""
+    qs = Demand.objects.select_related('warehouse', 'created_by').prefetch_related(
+        'lines__sku__product',
+    )
+    demand_status = request.GET.get('status')
+    if demand_status:
+        qs = qs.filter(status=demand_status)
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) | Q(note__icontains=q)
+            | Q(lines__sku__code__icontains=q)
+            | Q(lines__sku__product__title__icontains=q)
+        ).distinct()
+    return _paginate(request, qs.order_by('-created_at'), DemandListSerializer)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:demand:create')
+def demand_create(request):
+    """创建独立需求（草稿，DM 取号）。"""
+    serializer = DemandWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    lines, error = _planning_lines(data.get('lines', []), with_date=True)
+    if error:
+        return error
+    warehouse, error = _resolve_warehouse(data.get('warehouse_id'))
+    if error:
+        return error
+    try:
+        demand = planning.create_demand(
+            lines=lines, demand_date=data.get('demand_date'), warehouse=warehouse,
+            operator=request.user, note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(DemandSerializer(demand).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:demand:view')
+def demand_detail(request, pk):
+    demand = Demand.objects.filter(pk=pk).first()
+    if demand is None:
+        return Response({'error': '需求单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(DemandSerializer(demand).data)
+
+
+@api_view(['PUT', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:demand:update')
+def demand_update(request, pk):
+    demand = Demand.objects.filter(pk=pk).first()
+    if demand is None:
+        return Response({'error': '需求单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = DemandWriteSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    lines = None
+    if 'lines' in data:
+        lines, error = _planning_lines(data.get('lines') or [], with_date=True)
+        if error:
+            return error
+    warehouse = None
+    if 'warehouse_id' in data:
+        warehouse, error = _resolve_warehouse(data.get('warehouse_id'))
+        if error:
+            return error
+    try:
+        demand = planning.update_demand(
+            demand, lines=lines, demand_date=data.get('demand_date'),
+            warehouse=warehouse, note=data.get('note'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(DemandSerializer(demand).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:demand:status')
+def demand_transition(request, pk, action):
+    """需求状态流转：activate / close / cancel。"""
+    demand = Demand.objects.filter(pk=pk).first()
+    if demand is None:
+        return Response({'error': '需求单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    handlers = {
+        'activate': planning.activate_demand,
+        'close': planning.close_demand,
+        'cancel': planning.cancel_demand,
+    }
+    handler = handlers.get(action)
+    if handler is None:
+        return Response({'error': '未知操作'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        demand = handler(demand)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(DemandSerializer(demand).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:demand:delete')
+def demand_delete(request, pk):
+    demand = Demand.objects.filter(pk=pk).first()
+    if demand is None:
+        return Response({'error': '需求单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        planning.delete_demand(demand)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'success': True})
+
+
+# ---- 销售预测
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:forecast:view')
+def forecast_list(request):
+    qs = Forecast.objects.select_related('created_by').prefetch_related('lines__sku__product')
+    forecast_status = request.GET.get('status')
+    if forecast_status:
+        qs = qs.filter(status=forecast_status)
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) | Q(note__icontains=q)
+            | Q(lines__sku__code__icontains=q)
+            | Q(lines__sku__product__title__icontains=q)
+        ).distinct()
+    return _paginate(request, qs.order_by('-created_at'), ForecastListSerializer)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:forecast:create')
+def forecast_create(request):
+    serializer = ForecastWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    lines, error = _planning_lines(data.get('lines', []))
+    if error:
+        return error
+    try:
+        forecast = planning.create_forecast(
+            lines=lines, period_start=data['period_start'], period_end=data['period_end'],
+            operator=request.user, note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ForecastSerializer(forecast).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:forecast:view')
+def forecast_detail(request, pk):
+    forecast = Forecast.objects.filter(pk=pk).first()
+    if forecast is None:
+        return Response({'error': '预测单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(ForecastSerializer(forecast).data)
+
+
+@api_view(['PUT', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:forecast:update')
+def forecast_update(request, pk):
+    forecast = Forecast.objects.filter(pk=pk).first()
+    if forecast is None:
+        return Response({'error': '预测单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ForecastWriteSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    lines = None
+    if 'lines' in data:
+        lines, error = _planning_lines(data.get('lines') or [])
+        if error:
+            return error
+    try:
+        forecast = planning.update_forecast(
+            forecast, lines=lines, period_start=data.get('period_start'),
+            period_end=data.get('period_end'), note=data.get('note'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ForecastSerializer(forecast).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:forecast:status')
+def forecast_transition(request, pk, action):
+    forecast = Forecast.objects.filter(pk=pk).first()
+    if forecast is None:
+        return Response({'error': '预测单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    handlers = {'activate': planning.activate_forecast, 'close': planning.close_forecast}
+    handler = handlers.get(action)
+    if handler is None:
+        return Response({'error': '未知操作'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        forecast = handler(forecast)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ForecastSerializer(forecast).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:forecast:delete')
+def forecast_delete(request, pk):
+    forecast = Forecast.objects.filter(pk=pk).first()
+    if forecast is None:
+        return Response({'error': '预测单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        planning.delete_forecast(forecast)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'success': True})
+
+
+# ---- 资源排程
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:view')
+def resource_list(request):
+    qs = Resource.objects.select_related('warehouse')
+    resource_type = request.GET.get('resource_type')
+    if resource_type:
+        qs = qs.filter(resource_type=resource_type)
+    active = request.GET.get('is_active')
+    if active in ('0', '1'):
+        qs = qs.filter(is_active=active == '1')
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(code__icontains=q) | Q(name__icontains=q))
+    return _paginate(request, qs.order_by('code'), ResourceSerializer)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:create')
+def resource_create(request):
+    serializer = ResourceWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    warehouse, error = _resolve_warehouse(data.get('warehouse_id'))
+    if error:
+        return error
+    try:
+        resource = planning.create_resource(
+            name=data['name'], daily_capacity=data['daily_capacity'],
+            resource_type=data.get('resource_type') or 'machine',
+            warehouse=warehouse, note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ResourceSerializer(resource).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PUT', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:update')
+def resource_update(request, pk):
+    resource = Resource.objects.filter(pk=pk).first()
+    if resource is None:
+        return Response({'error': '资源不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ResourceWriteSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    warehouse = None
+    if 'warehouse_id' in data:
+        warehouse, error = _resolve_warehouse(data.get('warehouse_id'))
+        if error:
+            return error
+    try:
+        resource = planning.update_resource(
+            resource, name=data.get('name'), daily_capacity=data.get('daily_capacity'),
+            resource_type=data.get('resource_type') or None, warehouse=warehouse,
+            is_active=data.get('is_active'), note=data.get('note'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ResourceSerializer(resource).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:delete')
+def resource_delete(request, pk):
+    resource = Resource.objects.filter(pk=pk).first()
+    if resource is None:
+        return Response({'error': '资源不存在'}, status=status.HTTP_404_NOT_FOUND)
+    if resource.assignments.exists():
+        return Response({'error': '资源仍有排程占用，请先取消排程'}, status=status.HTTP_400_BAD_REQUEST)
+    resource.delete()
+    return Response({'success': True})
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:view')
+def resource_schedule(request, pk):
+    resource = Resource.objects.filter(pk=pk).first()
+    if resource is None:
+        return Response({'error': '资源不存在'}, status=status.HTTP_404_NOT_FOUND)
+    start_date = request.GET.get('start_date') or None
+    end_date = request.GET.get('end_date') or None
+    try:
+        payload = planning.resource_schedule(resource, start_date=start_date, end_date=end_date)
+    except (TypeError, ValueError) as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    data = _jsonable({
+        'resource_id': payload['resource_id'],
+        'code': payload['code'],
+        'name': payload['name'],
+        'daily_capacity': payload['daily_capacity'],
+        'assignments': ResourceAssignmentSerializer(payload['assignments'], many=True).data,
+        'daily_loads': payload['daily_loads'],
+    })
+    return Response(data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:assign')
+def resource_assign(request, pk):
+    resource = Resource.objects.filter(pk=pk).first()
+    if resource is None:
+        return Response({'error': '资源不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ResourceAssignWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    order = ProductionOrder.objects.filter(pk=data['order_id']).first()
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        assignment = planning.assign_resource(
+            resource=resource, order=order, start_date=data['start_date'],
+            end_date=data['end_date'], hours_per_day=data['hours_per_day'],
+            operator=request.user, note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        ResourceAssignmentSerializer(assignment).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:resource:unassign')
+def assignment_delete(request, pk):
+    assignment = ResourceAssignment.objects.filter(pk=pk).first()
+    if assignment is None:
+        return Response({'error': '排程不存在'}, status=status.HTTP_404_NOT_FOUND)
+    planning.delete_assignment(assignment)
+    return Response({'success': True})
+
+
+# ---- MRP 净需求
+
+def _mrp_payload(request, warehouse_id, horizon):
+    warehouse, error = _resolve_warehouse(warehouse_id)
+    if error:
+        return error
+    try:
+        payload = planning.run_mrp(warehouse=warehouse, horizon_days=horizon)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(_jsonable(payload))
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:mrp:view')
+def mrp_view(request):
+    """MRP 净需求查看（只读计算，不落库）。"""
+    return _mrp_payload(
+        request, request.GET.get('warehouse_id'), request.GET.get('horizon_days', 30),
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:mrp:run')
+def mrp_execute(request):
+    """运行 MRP 净需求（计算并返回采购/生产建议）。"""
+    return _mrp_payload(
+        request, request.data.get('warehouse_id'),
+        request.data.get('horizon_days') or 30,
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('production:order:post')
+def order_post(request, pk):
+    """生产单手动过账（完工后重试/首次过账）。"""
+    from accounting.services import AccountingError
+
+    from .posting import post_production
+
+    order = ProductionOrder.objects.filter(pk=pk).first()
+    if order is None:
+        return Response({'error': '生产单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        order = post_production(order, operator=request.user)
+    except (ValueError, AccountingError) as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ProductionOrderSerializer(order).data)

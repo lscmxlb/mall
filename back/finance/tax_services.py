@@ -22,11 +22,13 @@ def sync_invoice_taxes(invoice):
         return []
     groups = {}
     lines = invoice.lines.select_related('product__tax_rate').order_by('line_no', 'id')
+    # 红字（退货）发票的税额行取负，申报汇总才能正确抵减销项/进项
+    sign = Decimal('-1') if invoice.is_return else Decimal('1')
     for line in lines:
         tax = line.product.tax_rate if line.product_id else None
         key = (tax.pk if tax else None, Decimal(line.tax_rate))
         base, amount = groups.get(key, (Decimal('0'), Decimal('0')))
-        groups[key] = (base + line.net_amount, amount + line.tax_amount)
+        groups[key] = (base + line.net_amount * sign, amount + line.tax_amount * sign)
 
     rows = []
     for (tax_id, rate), (base, amount) in groups.items():

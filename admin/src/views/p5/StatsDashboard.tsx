@@ -20,9 +20,9 @@ const StatsDashboard: React.FC = () => {
         statsApi.getPaymentDistribution({ days }),
         statsApi.getUserTrend({ days }),
       ]);
-      setTopProducts(p.results || []);
-      setPaymentDist(d.results || []);
-      setUserTrend(u.results || []);
+      setTopProducts(p.data?.results || []);
+      setPaymentDist(d.data?.results || []);
+      setUserTrend(u.data?.results || []);
     } catch { /* silent */ }
     finally { setLoading(false); }
   };

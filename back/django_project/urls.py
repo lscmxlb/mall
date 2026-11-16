@@ -116,6 +116,8 @@ urlpatterns = [
     path('api/sales/', include('sales.urls')),
     # Phase 3 URLs
     path('api/production/', include('production.urls')),
+    # M4-2 项目 + 工时费用
+    path('api/project/', include('project.urls')),
     # 插件层（D25）：外部回调等租户平面入口
     path('api/service-plugins/', include('service_plugins.urls')),
     # Platform console (control plane)

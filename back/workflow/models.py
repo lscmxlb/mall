@@ -261,6 +261,8 @@ class ApprovalPolicy(models.Model):
         ('purchase_order', '采购单'),
         ('production_order', '生产单'),
         ('requisition', '采购申请'),
+        ('quotation', '报价单'),
+        ('sales_order', '销售订单'),
     ]
 
     name = models.CharField(max_length=100, verbose_name='策略名称')
@@ -270,7 +272,7 @@ class ApprovalPolicy(models.Model):
     condition = models.JSONField(
         null=True, blank=True, verbose_name='命中条件',
         help_text='空=全部命中；支持金额 amount_gte/gt/lte/lt、数量 quantity_gte/gt/lte/lt、'
-                  'partner_id、sku_id，多键为与逻辑',
+                  '折扣率 discount_gte/gt/lte/lt、partner_id、sku_id，多键为与逻辑',
     )
     flow = models.ForeignKey(
         ApprovalFlow, on_delete=models.PROTECT,

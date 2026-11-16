@@ -5,10 +5,16 @@ from rest_framework import serializers
 from .models import (
     Bom,
     BomItem,
+    Demand,
+    DemandLine,
+    Forecast,
+    ForecastLine,
     ProductionOrder,
     ProductionOrderCost,
     ProductionOrderLine,
     ProductionOrderLog,
+    Resource,
+    ResourceAssignment,
 )
 
 
@@ -103,6 +109,7 @@ class ProductionOrderSerializer(serializers.ModelSerializer):
             'quantity', 'warehouse', 'warehouse_name', 'status', 'status_display',
             'parent_order', 'parent_order_code', 'order_date', 'expected_date', 'note',
             'produced_quantity', 'waste_quantity', 'remaining_quantity',
+            'posted', 'posting_note',
             'created_by_name', 'confirmed_at', 'started_at', 'completed_at', 'cancelled_at',
             'created_at', 'updated_at', 'lines', 'sub_orders', 'pending_approval',
         ]
@@ -212,3 +219,155 @@ class ProductionOrderLogSerializer(serializers.ModelSerializer):
 
     def get_username(self, obj):
         return obj.user.username if obj.user else ''
+
+
+# ---------------------------------------------------------------- M4-1 生产计划
+
+class DemandLineSerializer(serializers.ModelSerializer):
+    sku_code = serializers.CharField(source='sku.code', read_only=True)
+    product_title = serializers.CharField(source='sku.product.title', read_only=True)
+
+    class Meta:
+        model = DemandLine
+        fields = ['id', 'sku', 'sku_code', 'product_title', 'quantity', 'required_date', 'note']
+
+
+class DemandSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    warehouse_name = serializers.CharField(source='warehouse.name', read_only=True, default='')
+    created_by_name = serializers.SerializerMethodField()
+    lines = DemandLineSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Demand
+        fields = [
+            'id', 'code', 'demand_date', 'warehouse', 'warehouse_name',
+            'status', 'status_display', 'note', 'created_by_name',
+            'created_at', 'updated_at', 'lines',
+        ]
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.username if obj.created_by else ''
+
+
+class DemandListSerializer(DemandSerializer):
+    line_count = serializers.SerializerMethodField()
+
+    class Meta(DemandSerializer.Meta):
+        fields = [f for f in DemandSerializer.Meta.fields if f != 'lines'] + ['line_count']
+
+    def get_line_count(self, obj):
+        return obj.lines.count()
+
+
+class DemandLineWriteSerializer(serializers.Serializer):
+    sku_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
+    required_date = serializers.DateField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+
+
+class DemandWriteSerializer(serializers.Serializer):
+    demand_date = serializers.DateField(required=False, allow_null=True)
+    warehouse_id = serializers.IntegerField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    lines = DemandLineWriteSerializer(many=True, required=False)
+
+
+class ForecastLineSerializer(serializers.ModelSerializer):
+    sku_code = serializers.CharField(source='sku.code', read_only=True)
+    product_title = serializers.CharField(source='sku.product.title', read_only=True)
+
+    class Meta:
+        model = ForecastLine
+        fields = ['id', 'sku', 'sku_code', 'product_title', 'quantity', 'note']
+
+
+class ForecastSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    lines = ForecastLineSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Forecast
+        fields = [
+            'id', 'code', 'period_start', 'period_end', 'status', 'status_display',
+            'note', 'created_by_name', 'created_at', 'updated_at', 'lines',
+        ]
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.username if obj.created_by else ''
+
+
+class ForecastListSerializer(ForecastSerializer):
+    line_count = serializers.SerializerMethodField()
+
+    class Meta(ForecastSerializer.Meta):
+        fields = [f for f in ForecastSerializer.Meta.fields if f != 'lines'] + ['line_count']
+
+    def get_line_count(self, obj):
+        return obj.lines.count()
+
+
+class ForecastLineWriteSerializer(serializers.Serializer):
+    sku_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+
+
+class ForecastWriteSerializer(serializers.Serializer):
+    period_start = serializers.DateField()
+    period_end = serializers.DateField()
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    lines = ForecastLineWriteSerializer(many=True, required=False)
+
+
+class ResourceSerializer(serializers.ModelSerializer):
+    resource_type_display = serializers.CharField(source='get_resource_type_display', read_only=True)
+    warehouse_name = serializers.CharField(source='warehouse.name', read_only=True, default='')
+    assignment_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Resource
+        fields = [
+            'id', 'code', 'name', 'resource_type', 'resource_type_display',
+            'daily_capacity', 'warehouse', 'warehouse_name', 'is_active',
+            'note', 'assignment_count', 'created_at', 'updated_at',
+        ]
+
+    def get_assignment_count(self, obj):
+        return obj.assignments.count()
+
+
+class ResourceWriteSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+    daily_capacity = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    resource_type = serializers.CharField(required=False, allow_blank=True)
+    warehouse_id = serializers.IntegerField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    is_active = serializers.BooleanField(required=False)
+
+
+class ResourceAssignmentSerializer(serializers.ModelSerializer):
+    resource_code = serializers.CharField(source='resource.code', read_only=True)
+    order_code = serializers.CharField(source='order.code', read_only=True)
+    sku_code = serializers.CharField(source='order.sku.code', read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ResourceAssignment
+        fields = [
+            'id', 'resource', 'resource_code', 'order', 'order_code', 'sku_code',
+            'start_date', 'end_date', 'hours_per_day', 'note', 'created_by_name', 'created_at',
+        ]
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.username if obj.created_by else ''
+
+
+class ResourceAssignWriteSerializer(serializers.Serializer):
+    order_id = serializers.IntegerField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    hours_per_day = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
