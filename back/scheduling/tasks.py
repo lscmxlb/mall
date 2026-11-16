@@ -214,3 +214,30 @@ def expire_subscriptions(self, period=''):
         ).update(status=Subscription.Status.EXPIRED)
         run.output = f'到期订阅 {count} 条'
         return {'expired': count}
+
+
+@shared_task(bind=True, base=TenantTask)
+def run_replenish(self, tenant_code='', period='', warehouse_id=None):
+    """M2-5 补货计算：按 Replenish 规则计算净需求并刷新待处理建议。
+
+    period 默认按日幂等；同一租户同一日只成功执行一次（重跑需换 period）。
+    """
+    from warehouse.services_docs import run_replenish as compute_replenish
+
+    period = period or timezone.localdate().strftime('%Y%m%d')
+    with task_run(
+        self.name, tenant_code=tenant_code, biz_type='replenish', period=period,
+    ) as run:
+        if run is None:
+            return {'skipped': True}
+        warehouse = None
+        if warehouse_id:
+            from warehouse.models import Warehouse
+
+            warehouse = Warehouse.objects.filter(pk=warehouse_id).first()
+        suggestions = compute_replenish(warehouse=warehouse)
+        run.output = f'补货建议 {len(suggestions)} 条'
+        return {
+            'count': len(suggestions),
+            'suggestion_ids': [row.id for row in suggestions],
+        }

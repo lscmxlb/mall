@@ -13,7 +13,7 @@ from django.utils import timezone
 from common_doc.uom import integral_base_quantity, product_base_uom
 from core.services import next_number
 from roles.data_scope import scope_kwargs
-from warehouse.models import Warehouse
+from warehouse.models import InOut, Warehouse
 from warehouse.services import record_movement
 
 from .models import PurchaseOrder, PurchaseOrderItem, PurchaseOrderLog
@@ -223,6 +223,7 @@ def receive_order(order, receive_items, operator=None):
 
     received_now = []
     received_value = 0
+    receipt_lines = []
     for entry in receive_items:
         item = items_by_id.get(entry.get('item_id'))
         if item is None:
@@ -236,15 +237,28 @@ def receive_order(order, receive_items, operator=None):
                 f'（未收 {item.unreceived_quantity}，本次 {quantity}）'
             )
 
-        record_movement(
-            sku=item.sku, warehouse=order.warehouse, biz_type='purchase_in',
-            quantity=quantity, unit_cost=item.unit_price, biz_ref=order.code,
-            operator=operator, remark=f'采购入库 {order.code}',
-        )
-        item.received_quantity += quantity
-        item.save(update_fields=['received_quantity'])
+        receipt_lines.append({
+            'sku': item.sku, 'quantity': quantity, 'unit_cost': item.unit_price,
+        })
         received_now.append(f'{item.sku.code} x{quantity}')
         received_value += item.unit_price * quantity
+
+    # M2-6：采购收货落 InOut 单据（complete 内经唯一写入口写 purchase_in 流水）
+    from common_doc.engine import apply_action
+    from warehouse.services_docs import create_inout
+
+    receipt = create_inout(
+        io_type=InOut.Type.PURCHASE_RECEIPT, doc_date=timezone.localdate(),
+        warehouse=order.warehouse, lines=receipt_lines, operator=operator,
+        partner=order.partner, source_doc=order.code,
+        description=f'采购收货 {order.code}',
+    )
+    apply_action(receipt, 'complete', operator=operator)
+
+    for entry in receive_items:
+        item = items_by_id[entry['item_id']]
+        item.received_quantity += entry['quantity']
+        item.save(update_fields=['received_quantity'])
 
     from finance.services import accrue_payable
     accrue_payable(order, received_value, operator=operator)

@@ -33,6 +33,11 @@ app.conf.beat_schedule = {
         'schedule': crontab(minute='*/10'),
         'args': ('finance.tasks.post_pending_orders',),
     },
+    'warehouse-run-replenish': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=3, minute=30),
+        'args': ('scheduling.tasks.run_replenish',),
+    },
     'tenants-expire-subscriptions': {
         'task': 'scheduling.tasks.expire_subscriptions',
         'schedule': crontab(hour=2, minute=0),

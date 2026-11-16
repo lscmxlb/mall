@@ -42,6 +42,22 @@ def _tax_split(order):
     return final - tax_total, tax_total
 
 
+def _cogs_total(order):
+    """M2-6：按 sale_out 流水的成本结转 COGS（主单+拆分子单）。"""
+    from warehouse.models import StockMovement
+
+    refs = [order.order_number] + list(
+        order.sub_orders.values_list('order_number', flat=True))
+    total = Decimal('0')
+    for row in StockMovement.objects.filter(
+        biz_type='sale_out', biz_ref__in=refs,
+    ).values('quantity', 'unit_cost'):
+        if row['unit_cost'] is None:
+            continue
+        total += abs(Decimal(row['quantity'])) * Decimal(row['unit_cost'])
+    return _money(total)
+
+
 def _paid_on(order):
     from django.utils import timezone
 
@@ -73,6 +89,16 @@ def post_mall_order(order):
         entries.append(Entry(
             account=resolve_account(schema, SchemaDefaultAccount.Key.TAX_OUTPUT),
             credit=tax, description=f'{description} 销项税', org=order.org,
+        ))
+    cogs = _cogs_total(order)
+    if cogs > 0:
+        entries.append(Entry(
+            account=resolve_account(schema, SchemaDefaultAccount.Key.COGS),
+            debit=cogs, description=f'{description} 成本结转', org=order.org,
+        ))
+        entries.append(Entry(
+            account=resolve_account(schema, SchemaDefaultAccount.Key.INVENTORY),
+            credit=cogs, description=f'{description} 库存结转', org=order.org,
         ))
     return post_external_fact(
         doc_type=DOC_TYPE,

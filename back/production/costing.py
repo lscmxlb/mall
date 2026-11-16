@@ -190,6 +190,13 @@ def finalize_order_cost(order, operator=None):
     if unit is None:
         unit = Decimal('0.00')
 
+    movements = list(StockMovement.objects.filter(
+        biz_type='produce_in', biz_ref=order.code,
+    ))
+    # M2-3：完工成本回填库存成本主档（材料/工费卷积结果落到 Cost.total_value）
+    from warehouse.costing import revalue_movements
+
+    revalue_movements(movements, unit)
     StockMovement.objects.filter(
         biz_type='produce_in', biz_ref=order.code,
     ).update(unit_cost=unit)

@@ -1,8 +1,10 @@
 from django.contrib import admin
 
 from .models import (
-    AttributeSet, AttributeSetInstance, Locator, Lot, LotControl, SerialControl,
-    StockMovement, Warehouse, WarehouseGoods,
+    AttributeSet, AttributeSetInstance, Cost, CostDetail, CostElement, CostQueue, CostType,
+    InOut, InOutConfirm, InOutLine, Inventory, InventoryLine, Locator, Lot, LotControl,
+    Movement, MovementConfirm, MovementLine, Replenish, ReplenishSuggestion, SerialControl,
+    StockMovement, Warehouse, WarehouseAcct, WarehouseGoods,
 )
 
 
@@ -67,3 +69,63 @@ class StockMovementAdmin(admin.ModelAdmin):
     list_filter = ['biz_type', 'warehouse']
     search_fields = ['sku__code', 'biz_ref', 'lot__code', 'serial_no']
     date_hierarchy = 'created_at'
+
+
+@admin.register(InOut)
+class InOutAdmin(admin.ModelAdmin):
+    list_display = ['doc_no', 'io_type', 'doc_date', 'warehouse', 'doc_status', 'posted']
+    list_filter = ['io_type', 'doc_status', 'posted', 'warehouse']
+    search_fields = ['doc_no', 'source_doc']
+    date_hierarchy = 'doc_date'
+
+
+@admin.register(Inventory)
+class InventoryAdmin(admin.ModelAdmin):
+    list_display = ['doc_no', 'doc_date', 'warehouse', 'doc_status', 'posted']
+    list_filter = ['doc_status', 'posted', 'warehouse']
+    search_fields = ['doc_no']
+
+
+@admin.register(Movement)
+class MovementAdmin(admin.ModelAdmin):
+    list_display = ['doc_no', 'doc_date', 'from_warehouse', 'to_warehouse', 'doc_status', 'posted']
+    list_filter = ['doc_status', 'posted']
+    search_fields = ['doc_no']
+
+
+admin.site.register(InOutLine)
+admin.site.register(InventoryLine)
+admin.site.register(MovementLine)
+admin.site.register(InOutConfirm)
+admin.site.register(MovementConfirm)
+
+
+@admin.register(Cost)
+class CostAdmin(admin.ModelAdmin):
+    list_display = ['warehouse', 'sku', 'lot', 'method', 'quantity', 'unit_cost', 'total_value']
+    list_filter = ['warehouse', 'method']
+    search_fields = ['sku__code']
+
+
+@admin.register(CostDetail)
+class CostDetailAdmin(admin.ModelAdmin):
+    list_display = ['created_at', 'cost', 'direction', 'quantity', 'unit_cost', 'amount']
+    list_filter = ['direction']
+
+
+admin.site.register(CostQueue)
+admin.site.register(CostType)
+admin.site.register(CostElement)
+admin.site.register(WarehouseAcct)
+
+
+@admin.register(Replenish)
+class ReplenishAdmin(admin.ModelAdmin):
+    list_display = ['warehouse', 'sku', 'min_qty', 'max_qty', 'safety_qty', 'reorder_point', 'is_active']
+    list_filter = ['warehouse', 'is_active']
+
+
+@admin.register(ReplenishSuggestion)
+class ReplenishSuggestionAdmin(admin.ModelAdmin):
+    list_display = ['warehouse', 'sku', 'on_hand', 'in_transit', 'suggested_qty', 'status', 'created_at']
+    list_filter = ['warehouse', 'status']

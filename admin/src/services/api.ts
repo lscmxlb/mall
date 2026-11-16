@@ -296,6 +296,69 @@ export const warehouseApi = {
     apiClient.post('/warehouse/goods/adjust/', data),
   // 库存流水
   movements: (params?: Record<string, any>) => apiClient.get('/warehouse/movements/', params),
+
+  // --- M2-2 出入库单 ---
+  inouts: (params?: Record<string, any>) => apiClient.get('/warehouse/inouts/', params),
+  inoutDetail: (id: number) => apiClient.get(`/warehouse/inouts/${id}/`),
+  createInout: (data: any) => apiClient.post('/warehouse/inouts/create/', data),
+  updateInout: (id: number, data: any) => apiClient.put(`/warehouse/inouts/${id}/update/`, data),
+  completeInout: (id: number) => apiClient.post(`/warehouse/inouts/${id}/complete/`),
+  inoutAction: (id: number, action: string) => apiClient.post(`/warehouse/inouts/${id}/action/${action}/`),
+  createInoutConfirm: (id: number, data: any) => apiClient.post(`/warehouse/inouts/${id}/confirm/`, data),
+  inoutConfirms: (params?: Record<string, any>) => apiClient.get('/warehouse/inout-confirms/', params),
+  completeInoutConfirm: (id: number) => apiClient.post(`/warehouse/inout-confirms/${id}/complete/`),
+
+  // --- M2-2 盘点单 ---
+  inventories: (params?: Record<string, any>) => apiClient.get('/warehouse/inventories/', params),
+  inventoryDetail: (id: number) => apiClient.get(`/warehouse/inventories/${id}/`),
+  createInventory: (data: any) => apiClient.post('/warehouse/inventories/create/', data),
+  updateInventoryLines: (id: number, data: any) => apiClient.put(`/warehouse/inventories/${id}/lines/`, data),
+  completeInventory: (id: number) => apiClient.post(`/warehouse/inventories/${id}/complete/`),
+  inventoryAction: (id: number, action: string) => apiClient.post(`/warehouse/inventories/${id}/action/${action}/`),
+
+  // --- M2-2 调拨单 ---
+  movementDocs: (params?: Record<string, any>) => apiClient.get('/warehouse/movements/docs/', params),
+  movementDocDetail: (id: number) => apiClient.get(`/warehouse/movements/docs/${id}/`),
+  createMovementDoc: (data: any) => apiClient.post('/warehouse/movements/docs/create/', data),
+  completeMovementDoc: (id: number) => apiClient.post(`/warehouse/movements/docs/${id}/complete/`),
+  movementDocAction: (id: number, action: string) =>
+    apiClient.post(`/warehouse/movements/docs/${id}/action/${action}/`),
+
+  // --- M2 主数据 ---
+  locators: (params?: Record<string, any>) => apiClient.get('/warehouse/locators/', params),
+  createLocator: (data: any) => apiClient.post('/warehouse/locators/', data),
+  updateLocator: (id: number, data: any) => apiClient.put(`/warehouse/locators/${id}/update/`, data),
+  lots: (params?: Record<string, any>) => apiClient.get('/warehouse/lots/', params),
+  createLot: (data: any) => apiClient.post('/warehouse/lots/', data),
+  attributeSets: () => apiClient.get('/warehouse/attribute-sets/'),
+  createAttributeSet: (data: any) => apiClient.post('/warehouse/attribute-sets/', data),
+  attributeInstances: (params?: Record<string, any>) => apiClient.get('/warehouse/attribute-instances/', params),
+  createAttributeInstance: (data: any) => apiClient.post('/warehouse/attribute-instances/', data),
+
+  // --- M2-3 成本 / M2-7 估值 ---
+  costs: (params?: Record<string, any>) => apiClient.get('/warehouse/costs/', params),
+  costDetails: (params?: Record<string, any>) => apiClient.get('/warehouse/cost-details/', params),
+  costReference: () => apiClient.get('/warehouse/cost-reference/'),
+  valuation: (params?: Record<string, any>) => apiClient.get('/warehouse/valuation/', params),
+
+  // --- M2-5 补货 ---
+  replenishRules: (params?: Record<string, any>) => apiClient.get('/warehouse/replenish/', params),
+  saveReplenishRule: (data: any) => apiClient.post('/warehouse/replenish/', data),
+  deleteReplenishRule: (id: number) => apiClient.delete(`/warehouse/replenish/${id}/`),
+  runReplenish: (data?: any) => apiClient.post('/warehouse/replenish/run/', data || {}),
+  replenishSuggestions: (params?: Record<string, any>) =>
+    apiClient.get('/warehouse/replenish-suggestions/', params),
+  updateReplenishSuggestion: (id: number, data: { status: string }) =>
+    apiClient.put(`/warehouse/replenish-suggestions/${id}/`, data),
+
+  // --- M2-4 追溯 ---
+  traceLot: (id: number) => apiClient.get(`/warehouse/trace/lot/${id}/`),
+  traceSerial: (serialNo: string) => apiClient.get('/warehouse/trace/serial/', { serial_no: serialNo }),
+  traceDocument: (docNo: string) => apiClient.get('/warehouse/trace/document/', { doc_no: docNo }),
+
+  // --- M2-6 仓库科目映射 ---
+  accounts: (params?: Record<string, any>) => apiClient.get('/warehouse/accounts/', params),
+  createAccount: (data: any) => apiClient.post('/warehouse/accounts/', data),
 };
 
 // Express API

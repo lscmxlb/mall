@@ -71,6 +71,12 @@ import AdminUserManagement from '../views/AdminUserManagement';
 // Phase 1 P1 - 新增
 import BrandManagement from '../views/p1/BrandManagement';
 import WarehouseManagement from '../views/p1/WarehouseManagement';
+import InOutManagement from '../views/warehouse/InOutManagement';
+import InventoryManagement from '../views/warehouse/InventoryManagement';
+import MovementManagement from '../views/warehouse/MovementManagement';
+import WarehouseMasterData from '../views/warehouse/WarehouseMasterData';
+import WarehouseCosting from '../views/warehouse/WarehouseCosting';
+import WarehouseReplenish from '../views/warehouse/WarehouseReplenish';
 import ExpressManagement from '../views/p1/ExpressManagement';
 import NotificationLogs from '../views/p1/NotificationLogs';
 import InventoryLogView from '../views/p1/InventoryLogView';
@@ -214,6 +220,13 @@ const router = createBrowserRouter([
       // Phase 1 P1 - 新增路由
       { path: 'brands', element: <BrandManagement /> },
       { path: 'warehouses', element: <WarehouseManagement /> },
+      // M2 库存单据 / 主数据 / 成本 / 补货
+      { path: 'warehouse/inouts', element: <InOutManagement /> },
+      { path: 'warehouse/inventories', element: <InventoryManagement /> },
+      { path: 'warehouse/movements', element: <MovementManagement /> },
+      { path: 'warehouse/masterdata', element: <WarehouseMasterData /> },
+      { path: 'warehouse/costing', element: <WarehouseCosting /> },
+      { path: 'warehouse/replenish', element: <WarehouseReplenish /> },
       { path: 'express', element: <ExpressManagement /> },
       { path: 'notifications', element: <NotificationLogs /> },
       { path: 'inventory-logs', element: <InventoryLogView /> },

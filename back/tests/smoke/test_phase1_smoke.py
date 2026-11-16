@@ -30,6 +30,9 @@ def test_stock_movement_biz_types():
         'opening', 'purchase_in', 'sale_lock', 'sale_unlock', 'sale_out',
         'refund_in', 'adjust', 'transfer_in', 'transfer_out',
         'produce_issue', 'produce_in',
+        # M2 库存单据新增业务类型
+        'supplier_return_out', 'other_in', 'other_out',
+        'inventory_gain', 'inventory_loss', 'reverse',
     }
 
 

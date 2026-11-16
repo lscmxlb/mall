@@ -103,7 +103,7 @@ def record_movement(sku, warehouse, biz_type, quantity=0, locked_quantity=0,
     wg.locked_quantity = after_l
     wg.save(update_fields=['quantity', 'locked_quantity', 'updated_at'])
 
-    return StockMovement.objects.create(
+    movement = StockMovement.objects.create(
         sku=sku, warehouse=warehouse, biz_type=biz_type,
         locator=locator, lot=lot, attribute_instance=attribute_instance,
         serial_no=serial_no,
@@ -113,6 +113,11 @@ def record_movement(sku, warehouse, biz_type, quantity=0, locked_quantity=0,
         biz_ref=biz_ref, unit_cost=unit_cost, operator=operator, remark=remark,
         **scope_kwargs(StockMovement, operator),
     )
+    # M2-3：数量落库后由成本引擎派生金额/成本层（出库可能回填 unit_cost）
+    from . import costing
+
+    costing.post_movement(movement)
+    return movement
 
 
 def lock_stock(sku, warehouse, quantity, biz_ref='', operator=None, remark='',
