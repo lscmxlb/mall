@@ -2,6 +2,8 @@
 
 幂等键 = (tenant, task, biz_type, biz_id, period)，唯一约束防重复执行；
 超过最大重试次数置 dead（死信），供人工排查后重放。
+
+告警域（M4-13）位于租户平面 app `alerting`，不复用本 app。
 """
 import hashlib
 

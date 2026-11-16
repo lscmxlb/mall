@@ -27,3 +27,10 @@ alibabacloud-tea-util==0.3.14
 alibabacloud_gateway_spi==0.0.3
 darabonba-core==1.0.6
 wechatpayv3>=2.0.2
+
+# M4-5 打印引擎（PDF/条码/二维码/Excel）
+reportlab==5.1.0
+python-barcode==0.16.1
+qrcode==8.2
+pillow==13.0.0
+openpyxl==3.1.5

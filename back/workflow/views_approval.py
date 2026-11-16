@@ -186,6 +186,81 @@ def approval_reject(request, pk):
     return _handle_record(request, pk, 'reject')
 
 
+def _find_user(pk):
+    from django.contrib.auth import get_user_model
+
+    return get_user_model().objects.filter(pk=pk).first() if pk else None
+
+
+def _node_or_current(record, node_id):
+    if not node_id:
+        return record.current_node
+    return ApprovalNode.objects.filter(pk=node_id).first()
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:approval:approve')
+def approval_add_sign(request, pk):
+    """加签：在当前节点追加审批人。"""
+    record = _get_record(pk, request.user)
+    if record is None:
+        return Response({'error': '审批单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    data = request.data if isinstance(request.data, dict) else {}
+    user = _find_user(data.get('user_id'))
+    node = _node_or_current(record, data.get('node_id'))
+    try:
+        record = services.add_assignee(
+            record, user, request.user, node=node, comment=data.get('comment', '') or '')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    record = _get_record(record.pk, request.user)
+    return Response(ApprovalRecordDetailSerializer(record).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:approval:approve')
+def approval_reassign(request, pk):
+    """转办：把待办转给其他审批人。"""
+    record = _get_record(pk, request.user)
+    if record is None:
+        return Response({'error': '审批单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    data = request.data if isinstance(request.data, dict) else {}
+    from_user = _find_user(data.get('from_user_id')) or request.user
+    to_user = _find_user(data.get('to_user_id'))
+    node = _node_or_current(record, data.get('node_id'))
+    try:
+        record = services.reassign(
+            record, from_user, to_user, request.user, node=node,
+            comment=data.get('comment', '') or '')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    record = _get_record(record.pk, request.user)
+    return Response(ApprovalRecordDetailSerializer(record).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:approval:approve')
+def approval_return_to(request, pk):
+    """退回指定节点重新审批。"""
+    record = _get_record(pk, request.user)
+    if record is None:
+        return Response({'error': '审批单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    data = request.data if isinstance(request.data, dict) else {}
+    node = ApprovalNode.objects.filter(pk=data.get('node_id')).first()
+    if node is None:
+        return Response({'error': '目标节点不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        record = services.return_to_node(
+            record, node, request.user, comment=data.get('comment', '') or '')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    record = _get_record(record.pk, request.user)
+    return Response(ApprovalRecordDetailSerializer(record).data)
+
+
 def _replace_nodes(flow, nodes_data):
     """整体替换节点（order 按数组顺序 1..n 重排）。"""
     flow.nodes.all().delete()

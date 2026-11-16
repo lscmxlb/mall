@@ -1,6 +1,7 @@
 """银行账户 / 对账单导入 / 自动匹配 / 手工勾对（spec §5.6）。"""
 import csv
 import io
+import re
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -103,6 +104,49 @@ def parse_statement_csv(text):
     return parsed
 
 
+def _ofx_tag(block, tag):
+    match = re.search(rf'<{tag}>([^<\r\n]*)', block, re.IGNORECASE)
+    return match.group(1).strip() if match else ''
+
+
+def parse_statement_ofx(text):
+    """解析 OFX/OFX SGML 对账单：DTPOSTED/TRNAMT/NAME/MEMO/FITID。
+
+    金额为负记支出、为正记收入；OFX 无摘要时用 MEMO 兜底。
+    """
+    if not (text or '').strip():
+        raise BankError('OFX 内容为空')
+    blocks = re.findall(r'<STMTTRN>(.*?)(?:</STMTTRN>|(?=<STMTTRN>))', text,
+                        re.IGNORECASE | re.DOTALL)
+    if not blocks:
+        raise BankError('OFX 中没有交易记录（STMTTRN）')
+    parsed = []
+    for index, block in enumerate(blocks, start=1):
+        posted = _ofx_tag(block, 'DTPOSTED')[:8]
+        try:
+            value_date = datetime.strptime(posted, '%Y%m%d').date()
+        except ValueError as exc:
+            raise BankError(f'第 {index} 条 OFX 交易日期无法解析：{posted}') from exc
+        amount_text = _ofx_tag(block, 'TRNAMT').replace(',', '')
+        try:
+            amount = Decimal(amount_text)
+        except InvalidOperation as exc:
+            raise BankError(f'第 {index} 条 OFX 金额无法解析：{amount_text}') from exc
+        if amount == 0:
+            continue
+        description = _ofx_tag(block, 'NAME') or _ofx_tag(block, 'MEMO')
+        parsed.append({
+            'value_date': value_date,
+            'description': description[:300],
+            'reference': _ofx_tag(block, 'FITID')[:100],
+            'deposit_amount': amount.quantize(Decimal('0.01')) if amount > 0 else Decimal('0'),
+            'withdrawal_amount': (-amount).quantize(Decimal('0.01')) if amount < 0 else Decimal('0'),
+        })
+    if not parsed:
+        raise BankError('OFX 中没有有效的资金交易')
+    return parsed
+
+
 def _normalize_rows(rows):
     normalized = []
     for index, row in enumerate(rows or (), start=1):
@@ -131,10 +175,15 @@ def _normalize_rows(rows):
 
 @transaction.atomic
 def import_bank_statement(*, bank_account, statement_no, statement_date, begin_balance=0,
-                          end_balance=0, rows=None, csv_text='', operator=None, note=''):
+                          end_balance=0, rows=None, csv_text='', ofx_text='', operator=None, note=''):
     if BankStatement.objects.filter(statement_no=statement_no).exists():
         raise BankError(f'对账单号 {statement_no} 已存在')
-    parsed = _normalize_rows(rows) if rows else parse_statement_csv(csv_text)
+    if rows:
+        parsed = _normalize_rows(rows)
+    elif (ofx_text or '').strip():
+        parsed = parse_statement_ofx(ofx_text)
+    else:
+        parsed = parse_statement_csv(csv_text)
     if not parsed:
         raise BankError('对账单没有明细行')
 

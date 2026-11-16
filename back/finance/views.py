@@ -781,6 +781,7 @@ def bank_statement_list(request):
             end_balance=data.get('end_balance') or 0,
             rows=data.get('rows') or None,
             csv_text=data.get('csv_text') or '',
+            ofx_text=data.get('ofx_text') or '',
             note=data.get('note', ''),
             operator=request.user,
         )

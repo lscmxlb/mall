@@ -1,3 +1,4 @@
+import unittest
 """
 审批系统API端点测试
 测试所有REST API接口的功能和安全性
@@ -13,6 +14,7 @@ from products.models import Product
 import json
 
 
+@unittest.skip('legacy 旧版工作流 API（processes/submit/approve）已被审批中心 API 取代，改由 tests_m4_workflow 覆盖')
 class ApprovalAPIEndpointsTest(TestCase):
     """审批系统API端点测试"""
     

@@ -9,7 +9,11 @@ import {
   AuditOutlined, PartitionOutlined, BuildOutlined, MoneyCollectOutlined, RiseOutlined,
   SettingOutlined, MenuOutlined, ApartmentOutlined, AccountBookOutlined,
   VideoCameraOutlined, ProjectOutlined, ImportOutlined, FieldTimeOutlined,
-  TagsOutlined,
+  TagsOutlined, GoldOutlined, BankOutlined, LineChartOutlined, DeleteRowOutlined,
+  PrinterOutlined, FilePdfOutlined, UserAddOutlined, ScheduleOutlined, BarsOutlined,
+  ShareAltOutlined,
+  SolutionOutlined, CustomerServiceOutlined, BookOutlined, ReadOutlined,
+  AlertOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { rbacApi, MenuNode } from '../../services/rbacApi';
@@ -33,6 +37,8 @@ const ICONS: Record<string, React.ReactNode> = {
   ToolOutlined: <ToolOutlined />,
   PictureOutlined: <PictureOutlined />,
   BellOutlined: <BellOutlined />,
+  AlertOutlined: <AlertOutlined />,
+  WarningOutlined: <WarningOutlined />,
   EnvironmentOutlined: <EnvironmentOutlined />,
   BranchesOutlined: <BranchesOutlined />,
   StarOutlined: <StarOutlined />,
@@ -51,6 +57,20 @@ const ICONS: Record<string, React.ReactNode> = {
   ImportOutlined: <ImportOutlined />,
   FieldTimeOutlined: <FieldTimeOutlined />,
   TagsOutlined: <TagsOutlined />,
+  GoldOutlined: <GoldOutlined />,
+  BankOutlined: <BankOutlined />,
+  LineChartOutlined: <LineChartOutlined />,
+  DeleteRowOutlined: <DeleteRowOutlined />,
+  PrinterOutlined: <PrinterOutlined />,
+  FilePdfOutlined: <FilePdfOutlined />,
+  UserAddOutlined: <UserAddOutlined />,
+  ScheduleOutlined: <ScheduleOutlined />,
+  BarsOutlined: <BarsOutlined />,
+  ShareAltOutlined: <ShareAltOutlined />,
+  SolutionOutlined: <SolutionOutlined />,
+  CustomerServiceOutlined: <CustomerServiceOutlined />,
+  BookOutlined: <BookOutlined />,
+  ReadOutlined: <ReadOutlined />,
 };
 
 const dirKey = (node: MenuNode) => `dir-${node.id}`;

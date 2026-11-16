@@ -388,6 +388,7 @@ class BankStatementImportSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, max_length=300)
     rows = serializers.ListField(child=serializers.DictField(), required=False)
     csv_text = serializers.CharField(required=False, allow_blank=True, style={'base_template': 'textarea.html'})
+    ofx_text = serializers.CharField(required=False, allow_blank=True, style={'base_template': 'textarea.html'})
 
 
 class BankStatementMatchSerializer(serializers.Serializer):

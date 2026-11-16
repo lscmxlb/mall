@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import training_views, views
 
 urlpatterns = [
     path('projects/', views.project_list, name='project_list'),
@@ -41,4 +41,27 @@ urlpatterns = [
          name='time_expense_delete'),
     path('time-expenses/<int:pk>/<str:action>/', views.time_expense_action,
          name='time_expense_action'),
+
+    # M4-12 培训
+    path('training/stats/', training_views.training_stats, name='training_stats'),
+    path('training/courses/', training_views.training_list, name='training_list'),
+    path('training/courses/create/', training_views.training_create,
+         name='training_create'),
+    path('training/courses/<int:pk>/', training_views.training_detail,
+         name='training_detail'),
+    path('training/classes/', training_views.class_list, name='training_class_list'),
+    path('training/classes/create/', training_views.class_create,
+         name='training_class_create'),
+    path('training/classes/<int:pk>/', training_views.class_detail,
+         name='training_class_detail'),
+    path('training/classes/<int:pk>/<str:action>/', training_views.class_action,
+         name='training_class_action'),
+    path('training/enrollments/', training_views.enrollment_list,
+         name='training_enrollment_list'),
+    path('training/enrollments/create/', training_views.enrollment_create,
+         name='training_enrollment_create'),
+    path('training/enrollments/<int:pk>/cancel/', training_views.enrollment_cancel,
+         name='training_enrollment_cancel'),
+    path('training/enrollments/<int:pk>/complete/', training_views.enrollment_complete,
+         name='training_enrollment_complete'),
 ]

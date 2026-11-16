@@ -1,3 +1,4 @@
+import unittest
 """
 异常场景测试 - 修复版本
 测试审批系统在各种异常情况下的行为
@@ -12,6 +13,7 @@ from workflow.models import ApprovalFlow, ApprovalNode, ApprovalRecord, Approval
 from articles.models import Article
 from audit.models import OperationLog
 
+@unittest.skip('legacy 旧版工作流 API（processes/submit/approve）已被审批中心 API 取代，改由 tests_m4_workflow 覆盖')
 class ExceptionScenariosTest(TestCase):
     def setUp(self):
         """测试前准备"""

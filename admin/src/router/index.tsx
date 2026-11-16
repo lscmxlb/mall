@@ -149,6 +149,23 @@ import ProjectIssueManagement from '../views/project/ProjectIssueManagement';
 import TimeExpenseManagement from '../views/project/TimeExpenseManagement';
 import ExpenseTypeManagement from '../views/project/ExpenseTypeManagement';
 
+// M4 资产与折旧
+import AssetManagement from '../views/asset/AssetManagement';
+import AssetGroupManagement from '../views/asset/AssetGroupManagement';
+import DeliveryManagement from '../views/asset/DeliveryManagement';
+import DepreciationManagement from '../views/asset/DepreciationManagement';
+import RetirementManagement from '../views/asset/RetirementManagement';
+import PrintCenter from '../views/print/PrintCenter';
+import CrmCenter from '../views/crm/CrmCenter';
+import HrCenter from '../views/hr/HrCenter';
+import PerformanceCenter from '../views/performance/PerformanceCenter';
+import RequestCenter from '../views/request/RequestCenter';
+import KnowledgeCenter from '../views/knowledge/KnowledgeCenter';
+import AuctionCenter from '../views/auction/AuctionCenter';
+import TrainingCenter from '../views/training/TrainingCenter';
+import AlertCenter from '../views/alerts/AlertCenter';
+import ImportCenter from '../views/impexp/ImportCenter';
+
 // M3 通用 B2B 采购销售链
 import PriceListManagement from '../views/pricing/PriceListManagement';
 import DiscountSchemaManagement from '../views/pricing/DiscountSchemaManagement';
@@ -324,6 +341,49 @@ const router = createBrowserRouter([
       { path: 'project/issues', element: <ProjectIssueManagement /> },
       { path: 'project/time-expenses', element: <TimeExpenseManagement /> },
       { path: 'project/expense-types', element: <ExpenseTypeManagement /> },
+      // M4 资产与折旧
+      { path: 'asset/assets', element: <AssetManagement /> },
+      { path: 'asset/groups', element: <AssetGroupManagement /> },
+      { path: 'asset/deliveries', element: <DeliveryManagement /> },
+      { path: 'asset/depreciations', element: <DepreciationManagement /> },
+      { path: 'asset/retirements', element: <RetirementManagement /> },
+      { path: 'print/formats', element: <PrintCenter /> },
+      { path: 'print/archives', element: <PrintCenter /> },
+      // M4-6 CRM
+      { path: 'crm/leads', element: <CrmCenter /> },
+      { path: 'crm/opportunities', element: <CrmCenter /> },
+      { path: 'crm/activities', element: <CrmCenter /> },
+      { path: 'crm/contracts', element: <CrmCenter /> },
+      { path: 'crm/stages', element: <CrmCenter /> },
+      { path: 'crm/sources', element: <CrmCenter /> },
+      { path: 'hr/categories', element: <HrCenter /> },
+      { path: 'hr/jobs', element: <HrCenter /> },
+      { path: 'hr/assignments', element: <HrCenter /> },
+      { path: 'hr/types', element: <HrCenter /> },
+      { path: 'hr/payrolls', element: <HrCenter /> },
+      // M4-8 服务工单与 SLA
+      { path: 'request/tickets', element: <RequestCenter /> },
+      { path: 'request/types', element: <RequestCenter /> },
+      // M4-9 绩效与 SLA
+      { path: 'performance/measures', element: <PerformanceCenter /> },
+      { path: 'performance/reports', element: <PerformanceCenter /> },
+      { path: 'performance/sla', element: <PerformanceCenter /> },
+      // M4-10 知识库
+      { path: 'knowledge/entries', element: <KnowledgeCenter /> },
+      { path: 'knowledge/categories', element: <KnowledgeCenter /> },
+      { path: 'knowledge/config', element: <KnowledgeCenter /> },
+      // M4-11 竞价拍卖
+      { path: 'auction/topics', element: <AuctionCenter /> },
+      { path: 'auction/parties', element: <AuctionCenter /> },
+      // M4-12 培训
+      { path: 'training/courses', element: <TrainingCenter /> },
+      // M4-13 告警
+      { path: 'alerts/rules', element: <AlertCenter /> },
+      { path: 'alerts/records', element: <AlertCenter /> },
+      // M4-14 数据导入导出
+      { path: 'impexp/formats', element: <ImportCenter /> },
+      { path: 'impexp/runs', element: <ImportCenter /> },
+      { path: 'impexp/export', element: <ImportCenter /> },
       // M3 通用 B2B 采购销售链
       { path: 'pricing/lists', element: <PriceListManagement /> },
       { path: 'pricing/discounts', element: <DiscountSchemaManagement /> },

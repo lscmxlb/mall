@@ -125,7 +125,10 @@ const Dashboard: React.FC = () => {
 
   const rankingColumns = [
     { title: '排名', key: 'rank', width: 60, render: (_: any, __: any, i: number) => i + 1 },
-    { title: '商户', dataIndex: 'merchant_name', key: 'merchant_name' },
+    // BUG-012：/api/data-visualization/dashboard/platform/merchant-ranking/ 返回的是
+    // `name`（见 views_dashboard.py），而这里按 `merchant_name` 取 → 订单数/GMV 有值、
+    // 商户名整列空白。两个键都兜，避免后端换名再踩一次。
+    { title: '商户', key: 'merchant_name', render: (_: any, r: any) => r.merchant_name || r.name || '-' },
     { title: '订单数', dataIndex: 'order_count', key: 'order_count', width: 80 },
     { title: 'GMV', dataIndex: 'gmv', key: 'gmv', width: 100, render: (v: string) => `¥${v}` },
     { title: '评分', dataIndex: 'avg_rating', key: 'avg_rating', width: 70, render: (v: string) => v ? Number(v).toFixed(1) : '-' },

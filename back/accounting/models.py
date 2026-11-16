@@ -153,6 +153,11 @@ class SchemaDefaultAccount(models.Model):
         DISCOUNT = 'discount', '现金折扣'
         PRICE_VARIANCE = 'price_variance', '采购价差'
         PROJECT_COST = 'project_cost', '合同履约成本（项目成本）'
+        FIXED_ASSET = 'fixed_asset', '固定资产原值'
+        ACCUMULATED_DEPRECIATION = 'accumulated_depreciation', '累计折旧'
+        DEPRECIATION_EXPENSE = 'depreciation_expense', '折旧费用'
+        DISPOSAL_GAIN_LOSS = 'disposal_gain_loss', '资产处置损益（6115）'
+        SALARY_EXPENSE = 'salary_expense', '工资费用（管理费用）'
 
     schema = models.ForeignKey(
         AcctSchema, on_delete=models.CASCADE,

@@ -23,6 +23,16 @@ app.conf.beat_schedule = {
         'schedule': crontab(minute=0),
         'args': ('scheduling.tasks.workflow_expire_timeouts',),
     },
+    'workflow-remind-timeouts': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=9, minute=0),
+        'args': ('scheduling.tasks.workflow_remind_timeouts',),
+    },
+    'asset-monthly-depreciation': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(day_of_month='1', hour=1, minute=0),
+        'args': ('scheduling.tasks.run_asset_depreciation',),
+    },
     'accounting-post-pending': {
         'task': 'scheduling.tasks.dispatch_tenant_task',
         'schedule': crontab(minute='*/10'),
@@ -56,5 +66,20 @@ app.conf.beat_schedule = {
         'task': 'scheduling.tasks.dispatch_tenant_task',
         'schedule': crontab(hour=2, minute=30),
         'args': ('sales.tasks.run_subscription_expire',),
+    },
+    'request-process-escalation': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(minute='*/30'),
+        'args': ('request.tasks.process_escalation',),
+    },
+    'performance-monthly': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=1, minute=10, day_of_month='1'),
+        'args': ('performance.tasks.calc_performance',),
+    },
+    'scheduling-run-alerts': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(minute='*/10'),
+        'args': ('scheduling.tasks.run_alerts',),
     },
 }

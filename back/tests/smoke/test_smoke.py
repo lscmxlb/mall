@@ -262,7 +262,7 @@ def test_p3_order_domain_contracts():
     assert ProductionOrderLog._meta.get_field('order').remote_field.related_name == 'logs'
 
     biz_types = dict(StockMovement.BIZ_TYPE_CHOICES)
-    assert len(biz_types) == 17
+    assert len(biz_types) == 18
     assert biz_types['produce_issue'] == '生产领料'
     assert biz_types['produce_in'] == '生产入库'
 

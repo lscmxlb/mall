@@ -7,7 +7,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from core.services import next_number
-from partners.models import BusinessPartner
+from finance.services import ensure_employee_partner
 from roles.data_scope import scope_kwargs
 from warehouse.services import record_movement
 
@@ -419,19 +419,6 @@ def project_cost_summary(project):
 # ---------------------------------------------------------------------------
 # 工时费用
 # ---------------------------------------------------------------------------
-
-def ensure_employee_partner(user):
-    """员工作为工时费用应付往来单位（复用 EMPLOYEE 类型，按用户唯一）。"""
-    marker = f'项目工时费用往来（{user.username}）'
-    partner = BusinessPartner.objects.filter(
-        type=BusinessPartner.Type.EMPLOYEE, note=marker,
-    ).first()
-    if partner is not None:
-        return partner
-    name = user.get_full_name() or user.username
-    return BusinessPartner.objects.create(
-        type=BusinessPartner.Type.EMPLOYEE, name=name, credit_days=0, note=marker,
-    )
 
 
 def _resolve_expense_lines(lines):

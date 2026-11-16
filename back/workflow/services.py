@@ -4,7 +4,7 @@
 单据模块经 `register_handler(doc_type, fn)` 注册审批结果回调，审批终态时由本层回调
 （approved/rejected），模块侧执行对应动作（如采购单确认落态）。
 """
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
@@ -16,8 +16,10 @@ from roles.data_scope import scope_ownership
 from .models import (
     ApprovalAssignment,
     ApprovalLog,
+    ApprovalNodeState,
     ApprovalPolicy,
     ApprovalRecord,
+    ApprovalVote,
 )
 
 CONDITION_KEYS = frozenset({
@@ -136,10 +138,18 @@ def _actionable_nodes(flow, ctx):
     return result
 
 
-def _create_assignments(record, node):
-    """为用户/角色节点建立待办分派；无分派对象（如条件门）则由持权限者处理。"""
-    ApprovalAssignment.objects.filter(record=record, node=node).delete()
-    user_ids = []
+def _stages(flow, ctx):
+    """把可处理节点按 order 分组：相同 order = 并行分支，同组内节点同时推进。"""
+    stages = []
+    for node in _actionable_nodes(flow, ctx):
+        if stages and stages[-1][0].order == node.order:
+            stages[-1].append(node)
+        else:
+            stages.append([node])
+    return stages
+
+
+def _assignee_ids(node):
     if node.node_type == 'user' and node.user_id:
         user_ids = [node.user_id]
     elif node.node_type == 'role' and node.role_id:
@@ -147,12 +157,20 @@ def _create_assignments(record, node):
         user_ids = list(
             UserRole.objects.filter(role_id=node.role_id).values_list('user_id', flat=True)
         )
+    else:
+        user_ids = []
     if not user_ids:
-        return
+        return []
     valid_ids = set(
         get_user_model().objects.filter(id__in=set(user_ids)).values_list('id', flat=True)
     )
-    for uid in valid_ids:
+    return sorted(valid_ids)
+
+
+def _create_assignments(record, node):
+    """为用户/角色节点建立待办分派；无分派对象（如条件门）则由持权限者处理。"""
+    ApprovalAssignment.objects.filter(record=record, node=node).delete()
+    for uid in _assignee_ids(node):
         ApprovalAssignment.objects.create(record=record, node=node, assigned_to_id=uid)
 
 
@@ -165,11 +183,34 @@ def _complete_assignments(record, node):
 def _check_can_handle(record, user):
     if getattr(user, 'is_superuser', False):
         return
-    pending = ApprovalAssignment.objects.filter(
-        record=record, node=record.current_node, status='pending',
+    # 并行阶段：只要在任一待处理节点被分派即可处理，不局限于 current_node
+    my_pending = ApprovalAssignment.objects.filter(
+        record=record, assigned_to=user, status='pending',
+        node__record_states__record=record,
+        node__record_states__status=ApprovalNodeState.Status.PENDING,
     )
-    if pending.exists() and not pending.filter(assigned_to=user).exists():
+    if my_pending.exists():
+        return
+    pending = ApprovalAssignment.objects.filter(
+        record=record, status='pending',
+        node__record_states__record=record,
+        node__record_states__status=ApprovalNodeState.Status.PENDING,
+    )
+    if pending.exists():
         raise ValueError('当前审批节点未分配给该用户')
+
+
+def _node_for_user(record, user):
+    """并行阶段中，取该用户实际待办所在的节点；无分派则用当前节点。"""
+    states = ApprovalNodeState.objects.filter(
+        record=record, status=ApprovalNodeState.Status.PENDING,
+    ).select_related('node')
+    for state in states:
+        if ApprovalAssignment.objects.filter(
+            record=record, node=state.node, assigned_to=user, status='pending',
+        ).exists():
+            return state.node
+    return record.current_node
 
 
 def _notify(record, action, operator):
@@ -178,17 +219,86 @@ def _notify(record, action, operator):
         handler(action, record, operator)
 
 
-def _advance(record, operator):
-    """流转到下一人工节点；无后续节点 → 审批通过并回调。"""
-    nodes = _actionable_nodes(record.flow, record.context or {})
-    node_ids = [n.id for n in nodes]
-    try:
-        index = node_ids.index(record.current_node_id) if record.current_node_id else -1
-    except ValueError:
-        index = -1
-    next_node = nodes[index + 1] if index + 1 < len(nodes) else None
+def _node_threshold(node, total):
+    """节点通过所需票数：single/any=1，all=全部，ratio=按比例向上取整。"""
+    if node.approval_mode == 'all':
+        return max(total, 1)
+    if node.approval_mode == 'ratio':
+        ratio = Decimal(node.approval_ratio or 1)
+        needed = int(
+            (Decimal(max(total, 1)) * ratio).to_integral_value(rounding=ROUND_CEILING)
+        )
+        return max(needed, 1)
+    return 1
 
-    if next_node is None:
+
+def _start_stage(record, nodes, operator=None):
+    """进入一个阶段：为同阶段所有节点建立进度与分派（并行分支同阶段）。"""
+    for node in nodes:
+        ApprovalNodeState.objects.update_or_create(
+            record=record, node=node,
+            defaults={'status': ApprovalNodeState.Status.PENDING, 'completed_at': None},
+        )
+        _create_assignments(record, node)
+    record.current_node = nodes[0]
+    record.save(update_fields=['current_node', 'updated_at'])
+    _log(record, operator, 'assign', '进入节点：' + '、'.join(n.name for n in nodes))
+
+
+def _maybe_complete_node(record, node):
+    """按会签方式判断节点是否达到通过票数，达到则标记完成并结算分派。"""
+    state = ApprovalNodeState.objects.filter(record=record, node=node).first()
+    if state is None or state.status != ApprovalNodeState.Status.PENDING:
+        return False
+    total = ApprovalAssignment.objects.filter(record=record, node=node).count()
+    votes = ApprovalVote.objects.filter(
+        record=record, node=node, decision=ApprovalVote.Decision.APPROVE,
+    ).count()
+    if votes < _node_threshold(node, total):
+        return False
+    state.status = ApprovalNodeState.Status.APPROVED
+    state.completed_at = timezone.now()
+    state.save(update_fields=['status', 'completed_at'])
+    _complete_assignments(record, node)
+    return True
+
+
+def _advance(record, operator):
+    """推进到下一阶段；当前阶段未全部完成时只切换到下一个待办节点。"""
+    stages = _stages(record.flow, record.context or {})
+    index = -1
+    if record.current_node_id:
+        for i, stage in enumerate(stages):
+            if any(node.id == record.current_node_id for node in stage):
+                index = i
+                break
+
+    if index >= 0:
+        stage = stages[index]
+        states = {
+            state.node_id: state
+            for state in ApprovalNodeState.objects.filter(record=record, node__in=stage)
+        }
+        complete = all(
+            states.get(node.id) and states[node.id].status == ApprovalNodeState.Status.APPROVED
+            for node in stage
+        )
+        if not complete:
+            pending = next(
+                (node for node in stage
+                 if not states.get(node.id)
+                 or states[node.id].status == ApprovalNodeState.Status.PENDING),
+                None,
+            )
+            if pending is not None and record.current_node_id != pending.id:
+                record.current_node = pending
+                record.save(update_fields=['current_node', 'updated_at'])
+            return
+        next_index = index + 1
+    else:
+        next_index = 0
+
+    if next_index >= len(stages):
         record.status = 'approved'
         record.approved_at = timezone.now()
         record.current_node = None
@@ -196,10 +306,7 @@ def _advance(record, operator):
         _log(record, operator, 'comment', '审批流程结束：通过')
         _notify(record, 'approved', operator)
         return
-    record.current_node = next_node
-    record.save(update_fields=['current_node', 'updated_at'])
-    _create_assignments(record, next_node)
-    _log(record, operator, 'assign', f'流转至节点：{next_node.name}')
+    _start_stage(record, stages[next_index], operator)
 
 
 @transaction.atomic
@@ -236,7 +343,11 @@ def request_approval(doc_type, obj, operator=None, ctx=None):
     record.rejected_at = None
     record.cancelled_at = None
     record.expired_at = None
+    record.last_reminded_at = None
     record.save()
+    record.node_states.all().delete()
+    record.votes.all().delete()
+    record.assignments.all().delete()
     _log(record, operator, 'assign', f'提交审批：{policy.name}')
     _advance(record, operator)
     return record
@@ -248,9 +359,21 @@ def approve_record(record, operator, comment=''):
     if record.status != 'pending':
         raise ValueError(f'审批单当前状态（{record.get_status_display()}）不能审批')
     _check_can_handle(record, operator)
-    _complete_assignments(record, record.current_node)
+    node = _node_for_user(record, operator)
+    if node is None:
+        raise ValueError('当前没有待处理节点')
+    if ApprovalVote.objects.filter(record=record, node=node, user=operator).exists():
+        raise ValueError('您已处理过当前节点，请等待其他审批人')
+    ApprovalVote.objects.create(
+        record=record, node=node, user=operator,
+        decision=ApprovalVote.Decision.APPROVE, comment=comment,
+    )
+    ApprovalAssignment.objects.filter(
+        record=record, node=node, assigned_to=operator, status='pending',
+    ).update(status='completed', completed_at=timezone.now())
     _log(record, operator, 'approve', comment)
-    _advance(record, operator)
+    if _maybe_complete_node(record, node):
+        _advance(record, operator)
     return record
 
 
@@ -260,13 +383,106 @@ def reject_record(record, operator, comment=''):
     if record.status != 'pending':
         raise ValueError(f'审批单当前状态（{record.get_status_display()}）不能驳回')
     _check_can_handle(record, operator)
-    _complete_assignments(record, record.current_node)
+    node = _node_for_user(record, operator)
+    if node is not None:
+        ApprovalVote.objects.update_or_create(
+            record=record, node=node, user=operator,
+            defaults={'decision': ApprovalVote.Decision.REJECT, 'comment': comment},
+        )
+        ApprovalNodeState.objects.filter(record=record, node=node).update(
+            status=ApprovalNodeState.Status.REJECTED, completed_at=timezone.now())
+    ApprovalNodeState.objects.filter(
+        record=record, status=ApprovalNodeState.Status.PENDING,
+    ).update(status=ApprovalNodeState.Status.SKIPPED, completed_at=timezone.now())
+    ApprovalAssignment.objects.filter(record=record, status='pending').update(
+        status='completed', completed_at=timezone.now())
     _log(record, operator, 'reject', comment)
     record.status = 'rejected'
     record.rejected_at = timezone.now()
     record.current_node = None
     record.save(update_fields=['status', 'rejected_at', 'current_node', 'updated_at'])
     _notify(record, 'rejected', operator)
+    return record
+
+
+def _get_pending_record(record):
+    record = ApprovalRecord.objects.select_for_update().get(pk=record.pk)
+    if record.status != 'pending':
+        raise ValueError(f'审批单当前状态（{record.get_status_display()}）不能处理')
+    return record
+
+
+@transaction.atomic
+def add_assignee(record, user, operator, node=None, comment=''):
+    """加签：在当前节点追加一名审批人（all/ratio 模式会相应提高通过票数）。"""
+    record = _get_pending_record(record)
+    node = node or record.current_node
+    if node is None:
+        raise ValueError('当前没有待处理节点')
+    state = ApprovalNodeState.objects.filter(record=record, node=node).first()
+    if state is None or state.status != ApprovalNodeState.Status.PENDING:
+        raise ValueError('当前节点已处理，不能加签')
+    if user is None:
+        raise ValueError('加签用户不存在')
+    if user.pk == operator.pk:
+        raise ValueError('不能给自己加签')
+    if ApprovalAssignment.objects.filter(
+        record=record, node=node, assigned_to=user,
+    ).exists():
+        raise ValueError('该用户已在当前节点审批人中')
+    ApprovalAssignment.objects.create(record=record, node=node, assigned_to=user)
+    _log(record, operator, 'add_sign',
+         f'加签 {user.username} 至节点「{node.name}」' + (f'：{comment}' if comment else ''))
+    return record
+
+
+@transaction.atomic
+def reassign(record, from_user, to_user, operator, node=None, comment=''):
+    """转办：把某待办从一名审批人转给另一人。"""
+    record = _get_pending_record(record)
+    node = node or record.current_node
+    if node is None:
+        raise ValueError('当前没有待处理节点')
+    if to_user is None:
+        raise ValueError('转办用户不存在')
+    assignment = ApprovalAssignment.objects.filter(
+        record=record, node=node, assigned_to=from_user, status='pending',
+    ).first()
+    if assignment is None:
+        raise ValueError('该审批人在当前节点没有待办')
+    if ApprovalAssignment.objects.filter(
+        record=record, node=node, assigned_to=to_user,
+    ).exists():
+        raise ValueError('目标用户已在当前节点审批人中')
+    assignment.assigned_to = to_user
+    assignment.save(update_fields=['assigned_to'])
+    _log(record, operator, 'reassign',
+         f'转办 {from_user.username} → {to_user.username}（节点「{node.name}」）'
+         + (f'：{comment}' if comment else ''))
+    return record
+
+
+@transaction.atomic
+def return_to_node(record, node, operator, comment=''):
+    """退回指定节点：清除该阶段及之后节点进度，重新进入指定阶段。"""
+    record = _get_pending_record(record)
+    _check_can_handle(record, operator)
+    stages = _stages(record.flow, record.context or {})
+    index = next(
+        (i for i, stage in enumerate(stages) if any(n.id == node.id for n in stage)),
+        None,
+    )
+    if index is None:
+        raise ValueError('目标节点不在当前可执行路径中')
+    stage_node_ids = [n.id for stage in stages[index:] for n in stage]
+    ApprovalNodeState.objects.filter(
+        record=record, node_id__in=stage_node_ids).delete()
+    ApprovalVote.objects.filter(record=record, node_id__in=stage_node_ids).delete()
+    ApprovalAssignment.objects.filter(
+        record=record, node_id__in=stage_node_ids).delete()
+    _log(record, operator, 'return',
+         f'退回节点「{node.name}」' + (f'：{comment}' if comment else ''))
+    _start_stage(record, stages[index], operator)
     return record
 
 
@@ -282,6 +498,11 @@ def cancel_pending_approvals(obj, operator=None):
         record.cancelled_at = timezone.now()
         record.current_node = None
         record.save(update_fields=['status', 'cancelled_at', 'current_node', 'updated_at'])
+        ApprovalNodeState.objects.filter(
+            record=record, status=ApprovalNodeState.Status.PENDING,
+        ).update(status=ApprovalNodeState.Status.SKIPPED, completed_at=timezone.now())
+        ApprovalAssignment.objects.filter(record=record, status='pending').update(
+            status='completed', completed_at=timezone.now())
         _log(record, operator, 'cancel', '单据取消，审批自动终止')
     return records.count()
 
@@ -304,3 +525,36 @@ def pending_approval_for(obj):
         .select_related('flow', 'current_node')
         .first()
     )
+
+
+def remind_timeouts(now=None):
+    """超时前催办（M4-4）：节点配置 remind_days，超期未处理则记一条催办日志。
+
+    同一处理轮次只催办一次（last_reminded_at 不早于 updated_at 时跳过）；
+    节点超时后由 scheduling.workflow_expire_timeouts 置为过期。
+    """
+    from datetime import timedelta
+
+    now = now or timezone.now()
+    reminded = 0
+    records = (
+        ApprovalRecord.objects
+        .filter(status='pending', current_node__isnull=False)
+        .select_related('current_node')
+    )
+    for record in records:
+        days = record.current_node.remind_days
+        if not days:
+            continue
+        if record.updated_at + timedelta(days=days) > now:
+            continue
+        if record.last_reminded_at and record.last_reminded_at >= record.updated_at:
+            continue
+        record.last_reminded_at = now
+        record.save(update_fields=['last_reminded_at', 'updated_at'])
+        _log(
+            record, None, 'remind',
+            f'节点「{record.current_node.name}」已超过 {days} 天未处理，系统催办',
+        )
+        reminded += 1
+    return reminded

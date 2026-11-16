@@ -32,6 +32,8 @@ jobs:
           marketing reviews authentication audit warehouse core finance
           console tenants partners purchase production listings accounting
           common_doc scheduling pricing procurement sales project
+          asset knowledge performance request auction crm hr print_engine
+          alerting impexp workflow.tests_m4_workflow
 
   # D29：PG 上跑同一套回归，暴露 SQLite 掩盖的方言/事务差异（spec §4.1）
   back-pg:
@@ -105,6 +107,8 @@ jobs:
           marketing reviews authentication audit warehouse core finance
           console tenants partners purchase production listings accounting
           common_doc scheduling pricing procurement sales project
+          asset knowledge performance request auction crm hr print_engine
+          alerting impexp workflow.tests_m4_workflow
 
   admin:
     runs-on: ubuntu-latest

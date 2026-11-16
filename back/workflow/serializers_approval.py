@@ -13,8 +13,10 @@ from .models import (
     ApprovalFlow,
     ApprovalLog,
     ApprovalNode,
+    ApprovalNodeState,
     ApprovalPolicy,
     ApprovalRecord,
+    ApprovalVote,
 )
 from .services import CONDITION_KEYS
 
@@ -83,6 +85,35 @@ class ApprovalAssignmentSerializer(serializers.ModelSerializer):
         return obj.assigned_to.username if obj.assigned_to else ''
 
 
+class ApprovalNodeStateSerializer(serializers.ModelSerializer):
+    node_name = serializers.CharField(source='node.name', read_only=True)
+    node_order = serializers.IntegerField(source='node.order', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = ApprovalNodeState
+        fields = [
+            'id', 'node', 'node_name', 'node_order', 'status', 'status_display',
+            'started_at', 'completed_at',
+        ]
+
+
+class ApprovalVoteSerializer(serializers.ModelSerializer):
+    node_name = serializers.CharField(source='node.name', read_only=True)
+    username = serializers.SerializerMethodField()
+    decision_display = serializers.CharField(source='get_decision_display', read_only=True)
+
+    class Meta:
+        model = ApprovalVote
+        fields = [
+            'id', 'node', 'node_name', 'user', 'username', 'decision',
+            'decision_display', 'comment', 'created_at',
+        ]
+
+    def get_username(self, obj):
+        return obj.user.username if obj.user else ''
+
+
 class ApprovalRecordSerializer(serializers.ModelSerializer):
     flow_name = serializers.CharField(source='flow.name', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
@@ -113,9 +144,18 @@ class ApprovalRecordSerializer(serializers.ModelSerializer):
 class ApprovalRecordDetailSerializer(ApprovalRecordSerializer):
     logs = ApprovalLogSerializer(many=True, read_only=True)
     assignments = ApprovalAssignmentSerializer(many=True, read_only=True)
+    node_states = ApprovalNodeStateSerializer(many=True, read_only=True)
+    votes = ApprovalVoteSerializer(many=True, read_only=True)
+    # 退回/转办的目标节点选择：随详情下发流程节点，避免前端二次请求
+    flow_nodes = serializers.SerializerMethodField()
 
     class Meta(ApprovalRecordSerializer.Meta):
-        fields = ApprovalRecordSerializer.Meta.fields + ['logs', 'assignments']
+        fields = ApprovalRecordSerializer.Meta.fields + [
+            'logs', 'assignments', 'node_states', 'votes', 'flow_nodes',
+        ]
+
+    def get_flow_nodes(self, obj):
+        return FlowNodeSerializer(obj.flow.nodes.all(), many=True).data
 
 
 class FlowNodeSerializer(serializers.ModelSerializer):
@@ -129,6 +169,7 @@ class FlowNodeSerializer(serializers.ModelSerializer):
             'id', 'name', 'order', 'node_type', 'node_type_display',
             'user_id', 'user_name', 'role_id', 'role_name',
             'condition_rules', 'timeout_days', 'comments_required',
+            'approval_mode', 'approval_ratio', 'remind_days',
         ]
 
     def get_user_name(self, obj):
@@ -169,6 +210,11 @@ class FlowNodeWriteSerializer(serializers.Serializer):
     condition_rules = serializers.JSONField(required=False, allow_null=True)
     timeout_days = serializers.IntegerField(required=False, min_value=0, default=7)
     comments_required = serializers.BooleanField(required=False, default=False)
+    approval_mode = serializers.ChoiceField(
+        choices=['single', 'any', 'all', 'ratio'], required=False, default='single')
+    approval_ratio = serializers.DecimalField(
+        max_digits=5, decimal_places=4, required=False, min_value=0, max_value=1)
+    remind_days = serializers.IntegerField(required=False, min_value=0, default=0)
 
     def validate(self, attrs):
         node_type = attrs['node_type']
@@ -184,6 +230,10 @@ class FlowNodeWriteSerializer(serializers.Serializer):
                 raise serializers.ValidationError('角色不存在')
         if node_type == 'conditional':
             attrs['condition_rules'] = validate_condition_dict(attrs.get('condition_rules'))
+        if attrs.get('approval_mode') == 'ratio':
+            ratio = attrs.get('approval_ratio')
+            if ratio is None or ratio <= 0:
+                raise serializers.ValidationError('按比例会签必须设置 approval_ratio（0~1）')
         return attrs
 
 

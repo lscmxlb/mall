@@ -91,6 +91,26 @@ INSTALLED_APPS = [
     'production',
     # M4-2 项目 + 工时费用
     'project',
+    # M4-3 资产 + 折旧
+    'asset',
+    # M4-5 打印引擎与归档
+    'print_engine',
+    # M4-6 CRM
+    'crm',
+    # M4-7 HR 人力薪资
+    'hr',
+    # M4-8 请求工单与 SLA
+    'request',
+    # M4-9 绩效与 SLA
+    'performance',
+    # M4-10 知识库
+    'knowledge',
+    # M4-11 竞价拍卖
+    'auction',
+    # M4-13 告警规则与通知（租户平面）
+    'alerting',
+    # M4-14 数据导入导出
+    'impexp',
     # 插件层（控制平面，D25）
     'service_plugins',
     # M0 基础设施（D26 统一单据框架 / D30 Celery 调度）

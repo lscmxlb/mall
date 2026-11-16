@@ -4,6 +4,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { CheckCircleOutlined, CloseCircleOutlined, EyeOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { approvalApi } from '../../services/api';
+import { useUsers } from '../../components/m3/common';
 import Permission from '../../components/auth/Permission';
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
@@ -14,7 +15,22 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
   expired: { label: '已过期', color: 'warning' },
 };
 
-const DOC_TYPES = [{ value: 'purchase_order', label: '采购单' }];
+const DOC_TYPES = [
+  { value: 'purchase_order', label: '采购单' },
+  { value: 'production_order', label: '生产单' },
+  { value: 'requisition', label: '采购申请' },
+  { value: 'quotation', label: '报价单' },
+  { value: 'sales_order', label: '销售订单' },
+  { value: 'asset_depreciation', label: '资产折旧' },
+];
+
+const NODE_STATUS_META: Record<string, { label: string; color: string }> = {
+  pending: { label: '待处理', color: 'processing' },
+  approved: { label: '已通过', color: 'success' },
+  rejected: { label: '已驳回', color: 'error' },
+  skipped: { label: '已跳过', color: 'default' },
+  expired: { label: '已超时', color: 'warning' },
+};
 
 const statusTag = (status: string, display?: string) => {
   const meta = STATUS_META[status] || { label: status, color: 'default' };
@@ -36,6 +52,12 @@ const ApprovalCenter: React.FC = () => {
   const [detail, setDetail] = useState<any>(null);
   const [comment, setComment] = useState('');
 
+  const users = useUsers();
+  const [actionType, setActionType] = useState<'add' | 'reassign' | 'return' | null>(null);
+  const [actionUser, setActionUser] = useState<number | undefined>();
+  const [actionNode, setActionNode] = useState<number | undefined>();
+  const [actionComment, setActionComment] = useState('');
+  const [actionLoading, setActionLoading] = useState(false);
   const fetchMine = async (p = 1) => {
     setLoading(true);
     try {
@@ -99,6 +121,52 @@ const ApprovalCenter: React.FC = () => {
       message.error(e?.message || '操作失败');
     }
   };
+
+  const openAction = (type: 'add' | 'reassign' | 'return') => {
+    setActionType(type);
+    setActionUser(undefined);
+    setActionNode(undefined);
+    setActionComment('');
+  };
+
+  const submitAction = async () => {
+    if (!detail || !actionType) return;
+    setActionLoading(true);
+    try {
+      if (actionType === 'add') {
+        if (!actionUser) throw new Error('请选择加签审批人');
+        const res = await approvalApi.addSign(detail.id, {
+          user_id: actionUser, node_id: detail.current_node || undefined, comment: actionComment,
+        });
+        setDetail(res.data);
+        message.success('已加签');
+      } else if (actionType === 'reassign') {
+        if (!actionUser) throw new Error('请选择转办接收人');
+        const res = await approvalApi.reassign(detail.id, {
+          to_user_id: actionUser, node_id: detail.current_node || undefined, comment: actionComment,
+        });
+        setDetail(res.data);
+        message.success('已转办');
+      } else {
+        if (!actionNode) throw new Error('请选择退回节点');
+        const res = await approvalApi.returnTo(detail.id, {
+          node_id: actionNode, comment: actionComment,
+        });
+        setDetail(res.data);
+        message.success('已退回');
+      }
+      setActionType(null);
+      refresh();
+    } catch (e: any) {
+      message.error(e?.message || '操作失败');
+    }
+    setActionLoading(false);
+  };
+
+  const currentOrder = (detail?.flow_nodes || []).find((n: any) => n.id === detail?.current_node)?.order;
+  const returnTargets = (detail?.flow_nodes || []).filter(
+    (n: any) => n.node_type !== 'auto' && (currentOrder === undefined || n.order < currentOrder),
+  );
 
   const columns: ColumnsType<any> = [
     { title: '单据类型', dataIndex: 'doc_type_display', key: 'doc_type_display', width: 100 },
@@ -209,6 +277,9 @@ const ApprovalCenter: React.FC = () => {
                 <Permission key="reject" required="workflow:approval:reject">
                   <Button danger onClick={() => handleAction('reject')}>驳回</Button>
                 </Permission>,
+                <Button key="return" disabled={!returnTargets.length} onClick={() => openAction('return')}>退回</Button>,
+                <Button key="reassign" onClick={() => openAction('reassign')}>转办</Button>,
+                <Button key="add" onClick={() => openAction('add')}>加签</Button>,
                 <Permission key="approve" required="workflow:approval:approve">
                   <Button type="primary" onClick={() => handleAction('approve')}>通过</Button>
                 </Permission>,
@@ -233,6 +304,43 @@ const ApprovalCenter: React.FC = () => {
                 <Descriptions.Item label="供应商 ID">{detail.context.partner_id}</Descriptions.Item>
               )}
             </Descriptions>
+
+            {(detail.node_states || []).length > 0 && (
+              <>
+                <div style={{ marginTop: 16, marginBottom: 8, fontWeight: 500 }}>节点进度</div>
+                <Space wrap size={[8, 8]}>
+                  {(detail.node_states || []).map((s: any) => {
+                    const meta = NODE_STATUS_META[s.status] || { label: s.status_display, color: 'default' };
+                    return (
+                      <Tag key={s.id} color={meta.color}>
+                        {s.node_order}. {s.node_name} · {meta.label}
+                      </Tag>
+                    );
+                  })}
+                </Space>
+              </>
+            )}
+
+            {(detail.votes || []).length > 0 && (
+              <>
+                <div style={{ marginTop: 16, marginBottom: 8, fontWeight: 500 }}>会签意见</div>
+                <Table
+                  size="small"
+                  rowKey="id"
+                  pagination={false}
+                  dataSource={detail.votes || []}
+                  columns={[
+                    { title: '节点', dataIndex: 'node_name', key: 'node_name' },
+                    { title: '审批人', dataIndex: 'username', key: 'username', width: 120 },
+                    {
+                      title: '结论', dataIndex: 'decision_display', key: 'decision_display', width: 90,
+                      render: (v: string, r: any) => <Tag color={r.decision === 'approve' ? 'green' : 'red'}>{v}</Tag>,
+                    },
+                    { title: '意见', dataIndex: 'comment', key: 'comment', render: (v: string) => v || '-' },
+                  ]}
+                />
+              </>
+            )}
 
             <div style={{ marginTop: 16, marginBottom: 8, fontWeight: 500 }}>审批日志</div>
             {(detail.logs || []).length ? (
@@ -266,6 +374,57 @@ const ApprovalCenter: React.FC = () => {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        title={actionType === 'add' ? '加签' : actionType === 'reassign' ? '转办' : '退回'}
+        open={actionType !== null}
+        onCancel={() => setActionType(null)}
+        onOk={submitAction}
+        confirmLoading={actionLoading}
+        okText="确定"
+      >
+        {actionType === 'return' ? (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ marginBottom: 8 }}>退回节点</div>
+            <Select
+              style={{ width: '100%' }}
+              placeholder="选择要退回的节点"
+              value={actionNode}
+              onChange={setActionNode}
+            >
+              {returnTargets.map((n: any) => (
+                <Select.Option key={n.id} value={n.id}>{n.order}. {n.name}</Select.Option>
+              ))}
+            </Select>
+            {!returnTargets.length && (
+              <div style={{ color: '#999', marginTop: 8 }}>当前节点之前没有可退回的人工节点</div>
+            )}
+          </div>
+        ) : (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ marginBottom: 8 }}>{actionType === 'add' ? '加签审批人' : '转办接收人'}</div>
+            <Select
+              showSearch
+              style={{ width: '100%' }}
+              optionFilterProp="children"
+              placeholder="选择用户"
+              value={actionUser}
+              onChange={setActionUser}
+            >
+              {users.map((u: any) => (
+                <Select.Option key={u.id} value={u.id}>{u.name || u.username}</Select.Option>
+              ))}
+            </Select>
+          </div>
+        )}
+        <div style={{ marginBottom: 8 }}>说明</div>
+        <Input.TextArea
+          rows={3}
+          placeholder="请输入说明（可选）"
+          value={actionComment}
+          onChange={(e) => setActionComment(e.target.value)}
+        />
       </Modal>
     </div>
   );

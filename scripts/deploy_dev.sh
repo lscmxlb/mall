@@ -15,10 +15,14 @@ NGINX_VHOST=/www/server/panel/vhost/nginx/dev-mall.top66.net.conf
 CERT_DIR=/www/server/panel/vhost/cert/dev-mall.top66.net
 DOMAIN=dev-mall.top66.net
 STAMP=$(date +%Y%m%d-%H%M%S)
-LOG="$BASE/logs/deploy-$STAMP.log"
+LOG="${MALL_DEPLOY_LOG:-$BASE/logs/deploy-$STAMP.log}"
 
 mkdir -p "$BASE/logs" "$BASE/backup"
-exec > >(tee -a "$LOG") 2>&1
+# exec 重跑（BUG-014）时 MALL_DEPLOY_LOG 已带过来，fd 1/2 也已经指向上一轮的 tee；
+# 这时再套一层 tee 会让同一行往日志里写两遍，所以只在首轮建管道。
+if [ -z "${MALL_DEPLOY_LOG:-}" ]; then
+  exec > >(tee -a "$LOG") 2>&1
+fi
 
 echo "===== mall dev 部署 $STAMP ====="
 
@@ -40,6 +44,26 @@ NEW_SHA=$(git rev-parse HEAD)
 echo "== 部署目标 $NEW_SHA =="
 if [ "$PREV_SHA" = "$NEW_SHA" ]; then
   echo "（代码无变化，仍按幂等流程重跑）"
+fi
+
+# ---------- 用「本次要部署的提交」里的脚本重跑一次 ----------
+# bash 是边读边执行，而且 git reset 换文件走的是 unlink+create：正在执行的 fd 仍指向
+# 旧 inode，所以本次跑完的其实是上一次部署留下的旧脚本。后果是「部署侧的修复永远晚一个
+# commit 生效」——BUG-007 的 sync_env_flag 就是这么被漏掉的（2aec421 已把代码推上线，
+# 但线上 DEBUG 仍为 True，因为那轮跑的是 c443638 版脚本，没同步服务器 .env）。
+# 这里把新脚本拷到 git 不会碰的路径再 exec 一次（MALL_DEPLOY_RESYNC 只做一次，不会递归），
+# 既消除 inode 错位，也让部署脚本的改动当场生效。
+if [ -z "${MALL_DEPLOY_RESYNC:-}" ] && [ -f "$REPO/scripts/deploy_dev.sh" ]; then
+  RUN_SCRIPT="$BASE/.deploy_dev.run.sh"
+  cp "$REPO/scripts/deploy_dev.sh" "$RUN_SCRIPT"
+  chmod +x "$RUN_SCRIPT"
+  export MALL_DEPLOY_RESYNC="$NEW_SHA"
+  export MALL_DEPLOY_LOG="$LOG"
+  echo "== 切换到 $NEW_SHA 版部署脚本重新执行：$RUN_SCRIPT =="
+  exec bash "$RUN_SCRIPT"
+fi
+if [ -n "${MALL_DEPLOY_RESYNC:-}" ]; then
+  echo "== 本轮执行的是 $MALL_DEPLOY_RESYNC 版部署脚本 =="
 fi
 
 COMPOSE="docker compose -f $COMPOSE_FILE --env-file $ENV_FILE"

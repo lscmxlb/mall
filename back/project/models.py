@@ -474,3 +474,105 @@ class TimeExpenseLine(models.Model):
 
     def __str__(self):
         return f'{self.expense_type.code} {self.hours}'
+
+
+# ---------------------------------------------------------------------------
+# 培训（M4-12，对标 Compiere S_Training / S_Training_Class）
+# ---------------------------------------------------------------------------
+
+class Training(models.Model):
+    """培训课程。"""
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='课程编码')
+    name = models.CharField(max_length=200, verbose_name='课程名称')
+    category = models.CharField(max_length=100, blank=True, default='', verbose_name='类别')
+    description = models.TextField(blank=True, default='', verbose_name='说明')
+    duration_hours = models.DecimalField(
+        max_digits=6, decimal_places=2, default=0, verbose_name='课时',
+    )
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '培训课程'
+        verbose_name_plural = '培训课程'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} {self.name}'
+
+
+class TrainingClass(models.Model):
+    """培训班次：课程 × 时间 × 场地。"""
+
+    class Status(models.TextChoices):
+        PLANNED = 'planned', '计划中'
+        OPEN = 'open', '报名中'
+        CLOSED = 'closed', '已结束'
+        CANCELLED = 'cancelled', '已取消'
+
+    training = models.ForeignKey(
+        Training, on_delete=models.CASCADE, related_name='classes', verbose_name='课程',
+    )
+    code = models.CharField(max_length=50, unique=True, verbose_name='班次编码')
+    name = models.CharField(max_length=200, verbose_name='班次名称')
+    start_date = models.DateField(null=True, blank=True, verbose_name='开始日期')
+    end_date = models.DateField(null=True, blank=True, verbose_name='结束日期')
+    location = models.CharField(max_length=200, blank=True, default='', verbose_name='地点')
+    instructor = models.CharField(max_length=100, blank=True, default='', verbose_name='讲师')
+    capacity = models.PositiveIntegerField(default=30, verbose_name='容量')
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PLANNED, verbose_name='状态',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '培训班次'
+        verbose_name_plural = '培训班次'
+        ordering = ['start_date', 'id']
+
+    def __str__(self):
+        return f'{self.code} {self.name}'
+
+    @property
+    def enrolled_count(self):
+        return self.enrollments.exclude(status=TrainingEnrollment.Status.CANCELLED).count()
+
+
+class TrainingEnrollment(models.Model):
+    """培训报名（员工 × 班次）。"""
+
+    class Status(models.TextChoices):
+        ENROLLED = 'enrolled', '已报名'
+        COMPLETED = 'completed', '已完成'
+        CANCELLED = 'cancelled', '已取消'
+
+    training_class = models.ForeignKey(
+        TrainingClass, on_delete=models.CASCADE, related_name='enrollments',
+        verbose_name='班次',
+    )
+    employee = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='training_enrollments', verbose_name='员工',
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ENROLLED, verbose_name='状态',
+    )
+    score = models.DecimalField(
+        max_digits=6, decimal_places=2, null=True, blank=True, verbose_name='考核成绩',
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    enrolled_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完成时间')
+
+    class Meta:
+        verbose_name = '培训报名'
+        verbose_name_plural = '培训报名'
+        ordering = ['-enrolled_at', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['training_class', 'employee'], name='uniq_training_employee'),
+        ]
+
+    def __str__(self):
+        return f'{self.training_class_id}:{self.employee_id}'

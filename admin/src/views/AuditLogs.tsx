@@ -59,8 +59,11 @@ const AuditLogs: React.FC = () => {
       }
       
       const response = await auditLogApi.list(params);
-      // apiClient resolves {data, status}; the payload is a paginated object or a bare list
-      setLogs(response.data?.results || (Array.isArray(response.data) ? response.data : []));
+      // auditLogApi 走的是 services/api.ts 里的 `api` 包装：api.get 内部已经
+      // `return res.data`，也就是拿到的直接是 payload（分页对象或裸列表）。
+      // BUG-010 收尾时误按 apiClient 的 {data, status} 约定改成 response.data?.results，
+      // 等于二次解包 → /api/audit/logs/ 有 20 条、页面整页 No data（本轮线上复测发现并回退）。
+      setLogs(response?.results || (Array.isArray(response) ? response : []));
     } catch (error) {
       console.error('获取操作日志失败:', error);
       message.error('获取操作日志失败，请检查网络连接或后端服务');

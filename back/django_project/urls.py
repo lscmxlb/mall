@@ -118,6 +118,25 @@ urlpatterns = [
     path('api/production/', include('production.urls')),
     # M4-2 项目 + 工时费用
     path('api/project/', include('project.urls')),
+    # M4-3 资产 + 折旧
+    path('api/asset/', include('asset.urls')),
+    # M4-5 打印引擎与归档
+    path('api/print/', include('print_engine.urls')),
+    path('api/crm/', include('crm.urls')),
+    # M4-7 HR 薪资
+    path('api/hr/', include('hr.urls')),
+    # M4-8 请求工单与 SLA
+    path('api/request/', include('request.urls')),
+    # M4-9 绩效与 SLA
+    path('api/performance/', include('performance.urls')),
+    # M4-10 知识库
+    path('api/knowledge/', include('knowledge.urls')),
+    # M4-11 竞价拍卖
+    path('api/auction/', include('auction.urls')),
+    # M4-13 告警规则与通知
+    path('api/alerts/', include('alerting.urls')),
+    # M4-14 数据导入导出
+    path('api/impexp/', include('impexp.urls')),
     # 插件层（D25）：外部回调等租户平面入口
     path('api/service-plugins/', include('service_plugins.urls')),
     # Platform console (control plane)

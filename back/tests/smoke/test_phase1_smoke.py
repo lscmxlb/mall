@@ -33,6 +33,8 @@ def test_stock_movement_biz_types():
         # M2 库存单据新增业务类型
         'supplier_return_out', 'other_in', 'other_out',
         'inventory_gain', 'inventory_loss', 'reverse',
+        # M4 项目领料新增业务类型
+        'project_issue',
     }
 
 

@@ -43,6 +43,12 @@ class ApprovalNode(models.Model):
         ('auto', '自动通过'),
         ('conditional', '条件判断'),
     ]
+    APPROVAL_MODES = [
+        ('single', '单人通过'),
+        ('any', '任一通过'),
+        ('all', '全部通过'),
+        ('ratio', '比例通过'),
+    ]
     
     flow = models.ForeignKey(
         ApprovalFlow, 
@@ -74,6 +80,19 @@ class ApprovalNode(models.Model):
     comments_required = models.BooleanField(
         default=False, 
         verbose_name='是否需要评论'
+    )
+    approval_mode = models.CharField(
+        max_length=10, choices=APPROVAL_MODES, default='single',
+        verbose_name='会签方式',
+        help_text='single=单人；any=任一；all=全部；ratio=按比例',
+    )
+    approval_ratio = models.DecimalField(
+        max_digits=5, decimal_places=4, default=1,
+        verbose_name='通过比例', help_text='ratio 模式下生效，0~1',
+    )
+    remind_days = models.PositiveIntegerField(
+        default=0, verbose_name='催办天数',
+        help_text='0=不催办；超过该天数未处理时记录催办日志',
     )
     
     class Meta:
@@ -157,6 +176,8 @@ class ApprovalRecord(models.Model):
     rejected_at = models.DateTimeField(null=True, blank=True, verbose_name='驳回时间')
     cancelled_at = models.DateTimeField(null=True, blank=True, verbose_name='取消时间')
     expired_at = models.DateTimeField(null=True, blank=True, verbose_name='过期时间')
+    last_reminded_at = models.DateTimeField(
+        null=True, blank=True, verbose_name='最近催办时间')
     
     class Meta:
         verbose_name = '审批记录'
@@ -176,6 +197,10 @@ class ApprovalLog(models.Model):
         ('reassign', '重新分配'),
         ('timeout', '超时'),
         ('cancel', '取消'),
+        ('add_sign', '加签'),
+        ('return', '退回'),
+        ('remind', '催办'),
+        ('skip', '跳过'),
     ]
     
     record = models.ForeignKey(
@@ -249,6 +274,83 @@ class ApprovalAssignment(models.Model):
     
     def __str__(self):
         return f'{self.record} - {self.assigned_to.username}'
+
+
+class ApprovalNodeState(models.Model):
+    """审批单节点进度（M4-4）：同一 order 的多个节点并行推进。"""
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', '待处理'
+        APPROVED = 'approved', '已通过'
+        REJECTED = 'rejected', '已驳回'
+        SKIPPED = 'skipped', '已跳过'
+        EXPIRED = 'expired', '已过期'
+
+    record = models.ForeignKey(
+        ApprovalRecord, on_delete=models.CASCADE,
+        related_name='node_states', verbose_name='审批记录',
+    )
+    node = models.ForeignKey(
+        ApprovalNode, on_delete=models.CASCADE,
+        related_name='record_states', verbose_name='节点',
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING,
+        verbose_name='状态',
+    )
+    started_at = models.DateTimeField(auto_now_add=True, verbose_name='开始时间')
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='完成时间')
+
+    class Meta:
+        verbose_name = '审批节点进度'
+        verbose_name_plural = '审批节点进度'
+        ordering = ['node__order', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['record', 'node'], name='uniq_approval_record_node'),
+        ]
+
+    def __str__(self):
+        return f'{self.record_id}:{self.node.name}({self.status})'
+
+
+class ApprovalVote(models.Model):
+    """审批意见（M4-4）：按记录+节点+审批人记录通过票，用于会签计数。"""
+
+    class Decision(models.TextChoices):
+        APPROVE = 'approve', '通过'
+        REJECT = 'reject', '驳回'
+
+    record = models.ForeignKey(
+        ApprovalRecord, on_delete=models.CASCADE,
+        related_name='votes', verbose_name='审批记录',
+    )
+    node = models.ForeignKey(
+        ApprovalNode, on_delete=models.CASCADE,
+        related_name='votes', verbose_name='节点',
+    )
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE,
+        related_name='approval_votes', verbose_name='审批人',
+    )
+    decision = models.CharField(
+        max_length=10, choices=Decision.choices, default=Decision.APPROVE,
+        verbose_name='决定',
+    )
+    comment = models.TextField(blank=True, verbose_name='意见')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='时间')
+
+    class Meta:
+        verbose_name = '审批意见'
+        verbose_name_plural = '审批意见'
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['record', 'node', 'user'], name='uniq_approval_vote'),
+        ]
+
+    def __str__(self):
+        return f'{self.record_id}:{self.node_id}:{self.user_id}={self.decision}'
 
 
 class ApprovalPolicy(models.Model):

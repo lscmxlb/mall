@@ -772,6 +772,26 @@ export const approvalApi = {
   approvalDetail: (id: number) => apiClient.get(`/workflow/approvals/${id}/`),
   approve: (id: number, comment?: string) => apiClient.post(`/workflow/approvals/${id}/approve/`, { comment }),
   reject: (id: number, comment?: string) => apiClient.post(`/workflow/approvals/${id}/reject/`, { comment }),
+  addSign: (id: number, data: { user_id: number; node_id?: number; comment?: string }) =>
+    apiClient.post(`/workflow/approvals/${id}/add-sign/`, data),
+  reassign: (id: number, data: { to_user_id: number; from_user_id?: number; node_id?: number; comment?: string }) =>
+    apiClient.post(`/workflow/approvals/${id}/reassign/`, data),
+  returnTo: (id: number, data: { node_id: number; comment?: string }) =>
+    apiClient.post(`/workflow/approvals/${id}/return-to/`, data),
+};
+
+// 打印引擎 API（M4-5：配置化套打 + 归档）
+export const printApi = {
+  listFormats: (params?: Record<string, any>) => apiClient.get('/print/formats/', params),
+  createFormat: (data: any) => apiClient.post('/print/formats/create/', data),
+  updateFormat: (id: number, data: any) => apiClient.put(`/print/formats/${id}/update/`, data),
+  deleteFormat: (id: number) => apiClient.delete(`/print/formats/${id}/delete/`),
+  renderHtml: (data: { doc_type: string; object_id: number; format_id?: number }) =>
+    apiClient.post('/print/render/html/', data),
+  archive: (data: { doc_type: string; object_id: number; format_id?: number }) =>
+    apiClient.post('/print/archives/create/', data),
+  listArchives: (params?: Record<string, any>) => apiClient.get('/print/archives/', params),
+  archiveDownloadUrl: (id: number) => `/api/print/archives/${id}/download/`,
 };
 
 // --- Phase 3 生产（P3-5）---
@@ -904,4 +924,325 @@ export const projectTimeExpenseApi = {
   remove: (id: number) => apiClient.delete(`/project/time-expenses/${id}/delete/`),
   complete: (id: number) => apiClient.post(`/project/time-expenses/${id}/complete/`),
   void: (id: number) => apiClient.post(`/project/time-expenses/${id}/void/`),
+};
+
+export const assetGroupApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/asset/groups/', params),
+  detail: (id: number) => apiClient.get(`/asset/groups/${id}/`),
+  create: (data: any) => apiClient.post('/asset/groups/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/asset/groups/${id}/update/`, data),
+  remove: (id: number) => apiClient.delete(`/asset/groups/${id}/delete/`),
+};
+
+export const assetApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/asset/assets/', params),
+  detail: (id: number) => apiClient.get(`/asset/assets/${id}/`),
+  create: (data: any) => apiClient.post('/asset/assets/create/', data),
+  update: (id: number, data: any) => apiClient.put(`/asset/assets/${id}/update/`, data),
+  remove: (id: number) => apiClient.delete(`/asset/assets/${id}/delete/`),
+  activate: (id: number) => apiClient.post(`/asset/assets/${id}/activate/`),
+  deliver: (id: number, data: any) => apiClient.post(`/asset/assets/${id}/deliver/`, data),
+  registrations: (id: number) => apiClient.get(`/asset/assets/${id}/registrations/`),
+  addRegistration: (id: number, data: any) =>
+    apiClient.post(`/asset/assets/${id}/registrations/`, data),
+};
+
+export const assetDeliveryApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/asset/deliveries/', params),
+  returnAsset: (id: number, data?: any) =>
+    apiClient.post(`/asset/deliveries/${id}/return/`, data || {}),
+};
+
+export const assetDepreciationApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/asset/depreciations/', params),
+  detail: (id: number) => apiClient.get(`/asset/depreciations/${id}/`),
+  preview: (params?: Record<string, any>) =>
+    apiClient.get('/asset/depreciations/preview/', params),
+  create: (data: any) => apiClient.post('/asset/depreciations/create/', data),
+  run: (data: any) => apiClient.post('/asset/depreciations/run/', data),
+  complete: (id: number) => apiClient.post(`/asset/depreciations/${id}/complete/`),
+  void: (id: number) => apiClient.post(`/asset/depreciations/${id}/void/`),
+  remove: (id: number) => apiClient.delete(`/asset/depreciations/${id}/delete/`),
+};
+
+export const assetRetirementApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/asset/retirements/', params),
+  detail: (id: number) => apiClient.get(`/asset/retirements/${id}/`),
+  create: (data: any) => apiClient.post('/asset/retirements/create/', data),
+  complete: (id: number) => apiClient.post(`/asset/retirements/${id}/complete/`),
+  void: (id: number) => apiClient.post(`/asset/retirements/${id}/void/`),
+  remove: (id: number) => apiClient.delete(`/asset/retirements/${id}/delete/`),
+};
+
+// --- M4-6 CRM ---
+export const crmApi = {
+  stages: (params?: Record<string, any>) => apiClient.get('/crm/stages/', params),
+  createStage: (data: any) => apiClient.post('/crm/stages/', data),
+  updateStage: (id: number, data: any) => apiClient.put(`/crm/stages/${id}/`, data),
+  deleteStage: (id: number) => apiClient.delete(`/crm/stages/${id}/`),
+  sources: () => apiClient.get('/crm/sources/'),
+  createSource: (data: any) => apiClient.post('/crm/sources/', data),
+
+  leads: (params?: Record<string, any>) => apiClient.get('/crm/leads/', params),
+  leadDetail: (id: number) => apiClient.get(`/crm/leads/${id}/`),
+  createLead: (data: any) => apiClient.post('/crm/leads/create/', data),
+  updateLead: (id: number, data: any) => apiClient.put(`/crm/leads/${id}/update/`, data),
+  deleteLead: (id: number) => apiClient.delete(`/crm/leads/${id}/delete/`),
+  qualifyLead: (id: number, data: any) => apiClient.post(`/crm/leads/${id}/qualify/`, data),
+  convertLead: (id: number, data?: any) => apiClient.post(`/crm/leads/${id}/convert/`, data || {}),
+  loseLead: (id: number) => apiClient.post(`/crm/leads/${id}/lose/`, {}),
+
+  opportunities: (params?: Record<string, any>) => apiClient.get('/crm/opportunities/', params),
+  createOpportunity: (data: any) => apiClient.post('/crm/opportunities/create/', data),
+  updateOpportunity: (id: number, data: any) =>
+    apiClient.put(`/crm/opportunities/${id}/update/`, data),
+  deleteOpportunity: (id: number) => apiClient.delete(`/crm/opportunities/${id}/delete/`),
+  advanceOpportunity: (id: number, stage_id: number) =>
+    apiClient.post(`/crm/opportunities/${id}/advance/`, { stage_id }),
+  winOpportunity: (id: number) => apiClient.post(`/crm/opportunities/${id}/win/`, {}),
+  loseOpportunity: (id: number) => apiClient.post(`/crm/opportunities/${id}/lose/`, {}),
+  quoteOpportunity: (id: number, data: any) =>
+    apiClient.post(`/crm/opportunities/${id}/quote/`, data),
+  contractOpportunity: (id: number, data: any) =>
+    apiClient.post(`/crm/opportunities/${id}/contract/`, data),
+  funnel: () => apiClient.get('/crm/funnel/'),
+
+  activities: (params?: Record<string, any>) => apiClient.get('/crm/activities/', params),
+  createActivity: (data: any) => apiClient.post('/crm/activities/', data),
+  completeActivity: (id: number, data: any) =>
+    apiClient.post(`/crm/activities/${id}/complete/`, data),
+  cancelActivity: (id: number) => apiClient.post(`/crm/activities/${id}/cancel/`, {}),
+
+  contracts: (params?: Record<string, any>) => apiClient.get('/crm/contracts/', params),
+  createContract: (data: any) => apiClient.post('/crm/contracts/', data),
+  updateContract: (id: number, data: any) => apiClient.put(`/crm/contracts/${id}/update/`, data),
+  deleteContract: (id: number) => apiClient.delete(`/crm/contracts/${id}/delete/`),
+};
+
+// --- M4-7 HR 薪资 ---
+export const hrApi = {
+  categories: (params?: Record<string, any>) => apiClient.get('/hr/categories/', params),
+  createCategory: (data: any) => apiClient.post('/hr/categories/create/', data),
+  updateCategory: (id: number, data: any) => apiClient.put(`/hr/categories/${id}/`, data),
+  deleteCategory: (id: number) => apiClient.delete(`/hr/categories/${id}/`),
+
+  jobs: (params?: Record<string, any>) => apiClient.get('/hr/jobs/', params),
+  createJob: (data: any) => apiClient.post('/hr/jobs/create/', data),
+  updateJob: (id: number, data: any) => apiClient.put(`/hr/jobs/${id}/`, data),
+  deleteJob: (id: number) => apiClient.delete(`/hr/jobs/${id}/`),
+
+  assignments: (params?: Record<string, any>) => apiClient.get('/hr/assignments/', params),
+  createAssignment: (data: any) => apiClient.post('/hr/assignments/create/', data),
+  updateAssignment: (id: number, data: any) => apiClient.put(`/hr/assignments/${id}/`, data),
+  endAssignment: (id: number) => apiClient.delete(`/hr/assignments/${id}/`),
+  employees: (params?: Record<string, any>) => apiClient.get('/hr/employees/', params),
+
+  types: (params?: Record<string, any>) => apiClient.get('/hr/types/', params),
+  createType: (data: any) => apiClient.post('/hr/types/create/', data),
+  updateType: (id: number, data: any) => apiClient.put(`/hr/types/${id}/`, data),
+  deleteType: (id: number) => apiClient.delete(`/hr/types/${id}/`),
+
+  payrolls: (params?: Record<string, any>) => apiClient.get('/hr/payrolls/', params),
+  payrollDetail: (id: number) => apiClient.get(`/hr/payrolls/${id}/`),
+  generatePayroll: (data: any) => apiClient.post('/hr/payrolls/generate/', data),
+  deletePayroll: (id: number) => apiClient.delete(`/hr/payrolls/${id}/delete/`),
+  completePayroll: (id: number) => apiClient.post(`/hr/payrolls/${id}/complete/`),
+  voidPayroll: (id: number) => apiClient.post(`/hr/payrolls/${id}/void/`),
+};
+
+// --- M4-9 绩效与 SLA ---
+export const perfApi = {
+  measures: (params?: Record<string, any>) => apiClient.get('/performance/measures/', params),
+  createMeasure: (data: any) => apiClient.post('/performance/measures/create/', data),
+  updateMeasure: (id: number, data: any) =>
+    apiClient.put(`/performance/measures/${id}/`, data),
+  deleteMeasure: (id: number) => apiClient.delete(`/performance/measures/${id}/`),
+
+  goals: (params?: Record<string, any>) => apiClient.get('/performance/goals/', params),
+  createGoal: (data: any) => apiClient.post('/performance/goals/create/', data),
+  updateGoal: (id: number, data: any) => apiClient.put(`/performance/goals/${id}/`, data),
+  deleteGoal: (id: number) => apiClient.delete(`/performance/goals/${id}/`),
+
+  ratios: (params?: Record<string, any>) => apiClient.get('/performance/ratios/', params),
+  createRatio: (data: any) => apiClient.post('/performance/ratios/create/', data),
+  deleteRatio: (id: number) => apiClient.delete(`/performance/ratios/${id}/`),
+
+  benchmarks: (params?: Record<string, any>) =>
+    apiClient.get('/performance/benchmarks/', params),
+  createBenchmark: (data: any) => apiClient.post('/performance/benchmarks/create/', data),
+  deleteBenchmark: (id: number) => apiClient.delete(`/performance/benchmarks/${id}/`),
+
+  achievements: (params?: Record<string, any>) =>
+    apiClient.get('/performance/achievements/', params),
+  setAchievement: (data: any) => apiClient.post('/performance/achievements/', data),
+  computeAchievements: (data: any) => apiClient.post('/performance/achievements/', data),
+
+  reports: (params?: Record<string, any>) => apiClient.get('/performance/reports/', params),
+  reportDetail: (id: number) => apiClient.get(`/performance/reports/${id}/`),
+  createReport: (data: any) => apiClient.post('/performance/reports/create/', data),
+  completeReport: (id: number) => apiClient.post(`/performance/reports/${id}/complete/`),
+  deleteReport: (id: number) => apiClient.delete(`/performance/reports/${id}/`),
+
+  criteria: (params?: Record<string, any>) => apiClient.get('/performance/criteria/', params),
+  createCriteria: (data: any) => apiClient.post('/performance/criteria/create/', data),
+  updateCriteria: (id: number, data: any) =>
+    apiClient.put(`/performance/criteria/${id}/`, data),
+  deleteCriteria: (id: number) => apiClient.delete(`/performance/criteria/${id}/`),
+
+  slaGoals: (params?: Record<string, any>) =>
+    apiClient.get('/performance/sla-goals/', params),
+  createSlaGoal: (data: any) => apiClient.post('/performance/sla-goals/create/', data),
+  deleteSlaGoal: (id: number) => apiClient.delete(`/performance/sla-goals/${id}/`),
+
+  slaMeasures: (params?: Record<string, any>) =>
+    apiClient.get('/performance/sla-measures/', params),
+  calcSlaMeasures: (data: any) => apiClient.post('/performance/sla-measures/', data),
+
+  stats: (params?: Record<string, any>) => apiClient.get('/performance/stats/', params),
+};
+
+// --- M4-8 服务工单与 SLA ---
+export const requestApi = {
+  types: (params?: Record<string, any>) => apiClient.get('/request/types/', params),
+  createType: (data: any) => apiClient.post('/request/types/create/', data),
+  updateType: (id: number, data: any) => apiClient.put(`/request/types/${id}/`, data),
+  deleteType: (id: number) => apiClient.delete(`/request/types/${id}/`),
+
+  tickets: (params?: Record<string, any>) => apiClient.get('/request/tickets/', params),
+  ticketDetail: (id: number) => apiClient.get(`/request/tickets/${id}/`),
+  createTicket: (data: any) => apiClient.post('/request/tickets/create/', data),
+  ticketStats: (params?: Record<string, any>) =>
+    apiClient.get('/request/tickets/stats/', params),
+  slaScan: () => apiClient.post('/request/tickets/sla-scan/', {}),
+  assignTicket: (id: number, data: any) =>
+    apiClient.post(`/request/tickets/${id}/assign/`, data),
+  ticketUpdates: (id: number, data: any) =>
+    apiClient.post(`/request/tickets/${id}/updates/`, data),
+  resolveTicket: (id: number, data: any) =>
+    apiClient.post(`/request/tickets/${id}/resolve/`, data),
+  closeTicket: (id: number, data?: any) =>
+    apiClient.post(`/request/tickets/${id}/close/`, data || {}),
+  cancelTicket: (id: number, data?: any) =>
+    apiClient.post(`/request/tickets/${id}/cancel/`, data || {}),
+  escalateTicket: (id: number, data: any) =>
+    apiClient.post(`/request/tickets/${id}/escalate/`, data),
+};
+
+// --- M4-10 知识库 ---
+export const knowledgeApi = {
+  categories: (params?: Record<string, any>) =>
+    apiClient.get('/knowledge/categories/', params),
+  createCategory: (data: any) => apiClient.post('/knowledge/categories/create/', data),
+  updateCategory: (id: number, data: any) =>
+    apiClient.put(`/knowledge/categories/${id}/`, data),
+  deleteCategory: (id: number) => apiClient.delete(`/knowledge/categories/${id}/`),
+
+  entries: (params?: Record<string, any>) => apiClient.get('/knowledge/entries/', params),
+  entryDetail: (id: number) => apiClient.get(`/knowledge/entries/${id}/`),
+  createEntry: (data: any) => apiClient.post('/knowledge/entries/create/', data),
+  updateEntry: (id: number, data: any) =>
+    apiClient.put(`/knowledge/entries/${id}/`, data),
+  deleteEntry: (id: number) => apiClient.delete(`/knowledge/entries/${id}/`),
+  publishEntry: (id: number) => apiClient.post(`/knowledge/entries/${id}/publish/`),
+  archiveEntry: (id: number) => apiClient.post(`/knowledge/entries/${id}/archive/`),
+  comments: (id: number) => apiClient.get(`/knowledge/entries/${id}/comments/`),
+  addComment: (id: number, data: any) =>
+    apiClient.post(`/knowledge/entries/${id}/comments/`, data),
+  deleteComment: (id: number) => apiClient.delete(`/knowledge/comments/${id}/`),
+
+  synonyms: (params?: Record<string, any>) => apiClient.get('/knowledge/synonyms/', params),
+  createSynonym: (data: any) => apiClient.post('/knowledge/synonyms/', data),
+  deleteSynonym: (id: number) => apiClient.delete(`/knowledge/synonyms/${id}/`),
+
+  stopwords: (params?: Record<string, any>) => apiClient.get('/knowledge/stopwords/', params),
+  createStopword: (data: any) => apiClient.post('/knowledge/stopwords/', data),
+  deleteStopword: (id: number) => apiClient.delete(`/knowledge/stopwords/${id}/`),
+
+  stats: () => apiClient.get('/knowledge/stats/'),
+};
+
+// --- M4-11 竞价拍卖 ---
+export const auctionApi = {
+  buyers: (params?: Record<string, any>) => apiClient.get('/auction/buyers/', params),
+  createBuyer: (data: any) => apiClient.post('/auction/buyers/create/', data),
+  sellers: (params?: Record<string, any>) => apiClient.get('/auction/sellers/', params),
+  createSeller: (data: any) => apiClient.post('/auction/sellers/create/', data),
+
+  topics: (params?: Record<string, any>) => apiClient.get('/auction/topics/', params),
+  topicDetail: (id: number) => apiClient.get(`/auction/topics/${id}/`),
+  createTopic: (data: any) => apiClient.post('/auction/topics/create/', data),
+  deleteTopic: (id: number) => apiClient.delete(`/auction/topics/${id}/`),
+  startTopic: (id: number) => apiClient.post(`/auction/topics/${id}/start/`),
+  closeTopic: (id: number) => apiClient.post(`/auction/topics/${id}/close/`),
+  cancelTopic: (id: number) => apiClient.post(`/auction/topics/${id}/cancel/`, {}),
+  createOffer: (id: number, data: any) =>
+    apiClient.post(`/auction/topics/${id}/offers/create/`, data),
+  stats: () => apiClient.get('/auction/topics/stats/'),
+
+  bids: (params?: Record<string, any>) => apiClient.get('/auction/bids/', params),
+  offerBids: (offerId: number) => apiClient.get(`/auction/offers/${offerId}/bids/`),
+  placeBid: (offerId: number, data: any) =>
+    apiClient.post(`/auction/offers/${offerId}/bids/`, data),
+};
+
+// --- M4-12 培训 ---
+export const trainingApi = {
+  courses: (params?: Record<string, any>) =>
+    apiClient.get('/project/training/courses/', params),
+  createCourse: (data: any) => apiClient.post('/project/training/courses/create/', data),
+  updateCourse: (id: number, data: any) =>
+    apiClient.put(`/project/training/courses/${id}/`, data),
+  deleteCourse: (id: number) => apiClient.delete(`/project/training/courses/${id}/`),
+
+  classes: (params?: Record<string, any>) =>
+    apiClient.get('/project/training/classes/', params),
+  createClass: (data: any) => apiClient.post('/project/training/classes/create/', data),
+  classAction: (id: number, action: string) =>
+    apiClient.post(`/project/training/classes/${id}/${action}/`),
+
+  enrollments: (params?: Record<string, any>) =>
+    apiClient.get('/project/training/enrollments/', params),
+  createEnrollment: (data: any) =>
+    apiClient.post('/project/training/enrollments/create/', data),
+  cancelEnrollment: (id: number) =>
+    apiClient.post(`/project/training/enrollments/${id}/cancel/`),
+  completeEnrollment: (id: number, data: any) =>
+    apiClient.post(`/project/training/enrollments/${id}/complete/`, data),
+  stats: () => apiClient.get('/project/training/stats/'),
+};
+
+// --- M4-13 告警规则与通知 ---
+export const alertApi = {
+  rules: (params?: Record<string, any>) => apiClient.get('/alerts/rules/', params),
+  ruleDetail: (id: number) => apiClient.get(`/alerts/rules/${id}/`),
+  createRule: (data: any) => apiClient.post('/alerts/rules/create/', data),
+  updateRule: (id: number, data: any) =>
+    apiClient.put(`/alerts/rules/${id}/`, data),
+  deleteRule: (id: number) => apiClient.delete(`/alerts/rules/${id}/`),
+  runRule: (id: number) => apiClient.post(`/alerts/rules/${id}/run/`, {}),
+  runAll: () => apiClient.post('/alerts/run-all/', {}),
+  recipients: (id: number) => apiClient.get(`/alerts/rules/${id}/recipients/`),
+  addRecipient: (id: number, data: any) =>
+    apiClient.post(`/alerts/rules/${id}/recipients/`, data),
+  deleteRecipient: (id: number) => apiClient.delete(`/alerts/recipients/${id}/`),
+
+  alerts: (params?: Record<string, any>) => apiClient.get('/alerts/alerts/', params),
+  acknowledge: (id: number) => apiClient.post(`/alerts/alerts/${id}/acknowledge/`, {}),
+  close: (id: number) => apiClient.post(`/alerts/alerts/${id}/close/`, {}),
+  stats: () => apiClient.get('/alerts/stats/'),
+};
+
+// --- M4-14 数据导入导出 ---
+export const impexpApi = {
+  formats: (params?: Record<string, any>) => apiClient.get('/impexp/formats/', params),
+  formatDetail: (id: number) => apiClient.get(`/impexp/formats/${id}/`),
+  saveFormat: (data: any) => apiClient.post('/impexp/formats/', data),
+  updateFormat: (id: number, data: any) =>
+    apiClient.put(`/impexp/formats/${id}/`, data),
+  deleteFormat: (id: number) => apiClient.delete(`/impexp/formats/${id}/`),
+
+  runs: (params?: Record<string, any>) => apiClient.get('/impexp/runs/', params),
+  runDetail: (id: number) => apiClient.get(`/impexp/runs/${id}/`),
+  runImport: (formData: FormData) => apiClient.post('/impexp/runs/create/', formData),
+  stats: () => apiClient.get('/impexp/stats/'),
 };

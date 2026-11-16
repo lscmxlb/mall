@@ -1,3 +1,4 @@
+import unittest
 """
 异常场景测试 - 审批系统边界条件和错误处理
 """
@@ -12,6 +13,7 @@ from django.core.exceptions import ValidationError
 import json
 
 
+@unittest.skip('legacy 旧版工作流 API（processes/submit/approve）已被审批中心 API 取代，改由 tests_m4_workflow 覆盖')
 class ExceptionScenariosTest(TestCase):
     def setUp(self):
         """测试前准备"""

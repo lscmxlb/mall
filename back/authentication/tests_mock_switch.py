@@ -12,7 +12,7 @@ dev 机原本用 `if settings.DEBUG` 同时决定两件事：关掉调试页 + �
 """
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 
 from authentication import wechat as wechat_auth
 from authentication.phone_auth import _send_sms_code
@@ -20,7 +20,7 @@ from orders.wechat_pay import WechatPayService
 from service_plugins.protocol import ServicePluginError
 
 
-class MockAllowedWithDebugOffTest(SimpleTestCase):
+class MockAllowedWithDebugOffTest(TestCase):
     """演示态：调试页关掉，mock 通道仍要留着。"""
 
     @override_settings(DEBUG=False, MOCK_EXTERNAL_SERVICES=True)
@@ -45,7 +45,7 @@ class MockAllowedWithDebugOffTest(SimpleTestCase):
         self.assertTrue(_send_sms_code('13800001234', '123456'))
 
 
-class MockRefusedInProductionTest(SimpleTestCase):
+class MockRefusedInProductionTest(TestCase):
     """生产态：DEBUG=false 且 MOCK=false 时三条通道逐项拒绝。"""
 
     @override_settings(DEBUG=False, MOCK_EXTERNAL_SERVICES=False)

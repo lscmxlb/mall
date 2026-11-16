@@ -124,7 +124,7 @@ def dispatch_tenant_task(task_name, **kwargs):
 
 
 def _expire_workflow_timeouts():
-    from workflow.models import ApprovalLog, ApprovalRecord
+    from workflow.models import ApprovalLog, ApprovalNodeState, ApprovalRecord
 
     now = timezone.now()
     expired = 0
@@ -142,12 +142,31 @@ def _expire_workflow_timeouts():
         record.status = 'expired'
         record.expired_at = now
         record.save(update_fields=['status', 'expired_at', 'updated_at'])
+        ApprovalNodeState.objects.filter(
+            record=record, status=ApprovalNodeState.Status.PENDING,
+        ).update(
+            status=ApprovalNodeState.Status.EXPIRED, completed_at=now,
+        )
         ApprovalLog.objects.create(
             record=record, user=None, action='timeout',
             comment=f'节点「{record.current_node.name}」超时（{days} 天）自动过期',
         )
         expired += 1
     return expired
+
+
+@shared_task(bind=True, base=TenantTask)
+def workflow_remind_timeouts(self, tenant_code='', period=''):
+    """审批催办（M4-4）：节点配置 remind_days，超期未处理记催办日志。"""
+    from workflow.services import remind_timeouts
+
+    period = period or timezone.localtime().strftime('%Y%m%d%H')
+    with task_run(self.name, tenant_code=tenant_code, biz_type='workflow_remind', period=period) as run:
+        if run is None:
+            return {'skipped': True}
+        count = remind_timeouts()
+        run.output = f'催办审批 {count} 条'
+        return {'reminded': count}
 
 
 @shared_task(bind=True, base=TenantTask)
@@ -240,4 +259,50 @@ def run_replenish(self, tenant_code='', period='', warehouse_id=None):
         return {
             'count': len(suggestions),
             'suggestion_ids': [row.id for row in suggestions],
+        }
+
+
+@shared_task(bind=True, base=TenantTask)
+def run_alerts(self, tenant_code='', period=''):
+    """M4-13 告警巡检：执行全部启用规则，命中即生成/累加告警。
+
+    period 取当前 10 分钟槽位，保证同一槽位重复投递只跑一次。
+    """
+    from alerting import services as alert_services
+
+    now = timezone.localtime()
+    period = period or now.strftime('%Y%m%d%H') + f'{now.minute // 10}'
+    with task_run(
+        self.name, tenant_code=tenant_code, biz_type='alert', period=period,
+    ) as run:
+        if run is None:
+            return {'skipped': True}
+        count = alert_services.run_all_rules()
+        run.output = f'命中告警 {count} 条'
+        return {'triggered': count}
+
+
+@shared_task(bind=True, base=TenantTask)
+def run_asset_depreciation(self, tenant_code='', period='', units_by_asset=None):
+    """M4-3 月度资产折旧：生成并完成计提单（幂等：同期间已完成直接返回）。
+
+    period 缺省取当前自然月（YYYYMM）；同一租户同一期间只成功执行一次。
+    """
+    from asset.services import run_monthly_depreciation
+
+    period = period or timezone.localdate().strftime('%Y%m')
+    with task_run(
+        self.name, tenant_code=tenant_code, biz_type='asset_depreciation', period=period,
+    ) as run:
+        if run is None:
+            return {'skipped': True}
+        depreciation = run_monthly_depreciation(
+            period, units_by_asset=units_by_asset or {},
+        )
+        run.output = f'计提单 {depreciation.code}：{depreciation.line_count} 项资产'
+        return {
+            'run_id': depreciation.id,
+            'code': depreciation.code,
+            'lines': depreciation.line_count,
+            'total': str(depreciation.total_amount),
         }

@@ -537,3 +537,23 @@ def create_cash(*, cash_book, lines, doc_date=None, operator=None, description='
     if auto_complete:
         cash = apply_action(cash, DocAction.COMPLETE, operator=operator)
     return cash
+
+
+def ensure_employee_partner(user):
+    """员工作为应付往来单位（复用 EMPLOYEE 类型，按用户唯一）。
+
+    项目工时费用与 HR 薪资共用同一员工往来单位，避免同一员工多条应付对象。
+    """
+    from partners.models import BusinessPartner
+
+    marker = f'员工往来（{user.username}）'
+    legacy_marker = f'项目工时费用往来（{user.username}）'
+    partner = BusinessPartner.objects.filter(
+        type=BusinessPartner.Type.EMPLOYEE, note__in=[marker, legacy_marker],
+    ).first()
+    if partner is not None:
+        return partner
+    name = user.get_full_name() or user.username
+    return BusinessPartner.objects.create(
+        type=BusinessPartner.Type.EMPLOYEE, name=name, credit_days=0, note=marker,
+    )

@@ -12,6 +12,8 @@ const { Text } = Typography;
 
 const DOC_TYPES = [
   { value: 'purchase_order', label: '采购单' },
+  { value: 'production_order', label: '生产单' },
+  { value: 'requisition', label: '采购申请' },
   { value: 'quotation', label: '报价单' },
   { value: 'sales_order', label: '销售订单' },
 ];
@@ -21,6 +23,13 @@ const NODE_TYPES = [
   { value: 'role', label: '角色' },
   { value: 'auto', label: '自动通过' },
   { value: 'conditional', label: '条件判断' },
+];
+
+const APPROVAL_MODES = [
+  { value: 'single', label: '单人处理' },
+  { value: 'any', label: '或签（任一）' },
+  { value: 'all', label: '会签（全部）' },
+  { value: 'ratio', label: '按比例通过' },
 ];
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -55,6 +64,7 @@ interface NodeRowProps {
 
 const NodeRowFields: React.FC<NodeRowProps> = ({ name, restField, form, users, roles }) => {
   const nodeType = Form.useWatch(['nodes', name, 'node_type'], form);
+  const approvalMode = Form.useWatch(['nodes', name, 'approval_mode'], form);
   return (
     <>
       <Form.Item {...restField} name={[name, 'name']} rules={[{ required: true, message: '节点名称' }]} style={{ width: 180 }}>
@@ -91,6 +101,30 @@ const NodeRowFields: React.FC<NodeRowProps> = ({ name, restField, form, users, r
       )}
       <Form.Item {...restField} name={[name, 'timeout_days']} initialValue={7} style={{ width: 100 }}>
         <InputNumber placeholder="超时天" min={0} style={{ width: '100%' }} />
+      </Form.Item>
+      {(nodeType === 'user' || nodeType === 'role') && (
+        <Form.Item {...restField} name={[name, 'approval_mode']} initialValue="single" style={{ width: 140 }}>
+          <Select placeholder="审批方式">
+            {APPROVAL_MODES.map((m) => <Option key={m.value} value={m.value}>{m.label}</Option>)}
+          </Select>
+        </Form.Item>
+      )}
+      {approvalMode === 'ratio' && (
+        <Form.Item
+          {...restField}
+          name={[name, 'approval_ratio']}
+          initialValue={0.6}
+          rules={[{ required: true, message: '通过比例' }]}
+          style={{ width: 110 }}
+        >
+          <InputNumber placeholder="比例" min={0.01} max={1} step={0.1} style={{ width: '100%' }} />
+        </Form.Item>
+      )}
+      <Form.Item {...restField} name={[name, 'remind_days']} style={{ width: 110 }}>
+        <InputNumber placeholder="催办天" min={0} style={{ width: '100%' }} />
+      </Form.Item>
+      <Form.Item {...restField} name={[name, 'comments_required']} valuePropName="checked" style={{ width: 120 }}>
+        <Switch checkedChildren="必填意见" unCheckedChildren="意见选填" size="small" />
       </Form.Item>
     </>
   );
@@ -275,6 +309,10 @@ const PolicyManagement: React.FC = () => {
         cond_amount_gte: n.condition_rules?.amount_gte,
         cond_partner_id: n.condition_rules?.partner_id,
         timeout_days: n.timeout_days,
+        approval_mode: n.approval_mode || 'single',
+        approval_ratio: n.approval_ratio !== undefined ? Number(n.approval_ratio) : undefined,
+        remind_days: n.remind_days ?? 0,
+        comments_required: n.comments_required ?? false,
       })),
     });
     setFlowModal(true);
@@ -286,6 +324,12 @@ const PolicyManagement: React.FC = () => {
       const node: Record<string, any> = { name: n.name, node_type: n.node_type, timeout_days: n.timeout_days ?? 7 };
       if (n.node_type === 'user') node.user_id = n.user_id;
       if (n.node_type === 'role') node.role_id = n.role_id;
+      if (n.node_type === 'user' || n.node_type === 'role') {
+        node.approval_mode = n.approval_mode || 'single';
+        if (node.approval_mode === 'ratio') node.approval_ratio = n.approval_ratio ?? 0.6;
+      }
+      node.remind_days = n.remind_days ?? 0;
+      node.comments_required = !!n.comments_required;
       if (n.node_type === 'conditional') {
         node.condition_rules = buildCondition(n.cond_amount_gte, undefined, n.cond_partner_id);
       }

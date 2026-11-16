@@ -1,3 +1,4 @@
+import unittest
 """
 审批系统API端点测试 - 修复版本
 包含前后端API接口测试，处理IP地址约束问题
@@ -24,6 +25,7 @@ from articles.models import Article
 from audit.models import OperationLog
 
 
+@unittest.skip('legacy 旧版工作流 API（processes/submit/approve）已被审批中心 API 取代，改由 tests_m4_workflow 覆盖')
 class ApprovalAPIEndpointsTest(TestCase):
     """审批系统API端点测试"""
     
