@@ -44,23 +44,24 @@ class FormInputModelTest(TestCase):
 class LanguageModelTest(TestCase):
     def test_language_creation(self):
         from users.models_p3 import Language
-        lang = Language.objects.create(code='en-US', name='English')
-        self.assertEqual(str(lang), 'English (en-US)')
+        # 使用测试专用语言码，避免与 users.0010 种子（en-US/zh-CN）唯一键冲突
+        lang = Language.objects.create(code='en-TEST', name='English Test')
+        self.assertEqual(str(lang), 'English Test (en-TEST)')
         self.assertFalse(lang.is_default)
 
     def test_default_language(self):
         from users.models_p3 import Language
-        lang = Language.objects.create(code='zh-CN', name='简体中文', is_default=True)
+        lang = Language.objects.create(code='zh-TEST', name='简体中文测试', is_default=True)
         self.assertTrue(lang.is_default)
 
 
 class TranslationModelTest(TestCase):
     def test_translation_creation(self):
         from users.models_p3 import Language, TranslationKey, Translation
-        lang = Language.objects.create(code='en-US', name='English')
-        key = TranslationKey.objects.create(key='common.welcome', module='common')
+        lang = Language.objects.create(code='en-TR', name='English TR')
+        key = TranslationKey.objects.create(key='test.welcome', module='common')
         trans = Translation.objects.create(key=key, language=lang, value='Welcome')
-        self.assertIn('common.welcome', str(trans))
+        self.assertIn('test.welcome', str(trans))
 
 
 # ============================================================
