@@ -30,17 +30,41 @@ jobs:
             > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: 执行部署脚本
+      - name: 执行部署脚本（SSH 握手失败自动重试）
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
+        # BUG-015：这台共享生产机长期被公网爆破（同机 /var/log/secure 每分钟 50+ 条失败
+        # 认证），sshd 的未认证连接槽被打满时新连接会在 kex_exchange_identification
+        # 阶段被 reset。1903287 / cbfe7c7 两次部署就是这么「没跑起来」的：步骤 exit 255、
+        # 远端命令一次都没执行，仓库停在旧 commit、nginx 继续喂旧产物，
+        # 而外网探活始终是 200 —— 完全无声。
+        # 只重试 255（连不上），脚本自身非零退出不重试；run 里 30 分钟超时兜底。
         run: |
-          ssh -i ~/.ssh/id_deploy \
-              -o IdentitiesOnly=yes \
-              -o ServerAliveInterval=30 \
-              -o ServerAliveCountMax=20 \
-              "$SSH_USER@$SSH_HOST" \
-              'bash /www/wwwroot/dev-mall/repo/scripts/deploy_dev.sh'
+          set -uo pipefail
+          try=0
+          while :; do
+            ssh -i ~/.ssh/id_deploy \
+                -o IdentitiesOnly=yes \
+                -o ConnectTimeout=30 \
+                -o ServerAliveInterval=30 \
+                -o ServerAliveCountMax=20 \
+                "$SSH_USER@$SSH_HOST" \
+                'bash /www/wwwroot/dev-mall/repo/scripts/deploy_dev.sh'
+            code=$?
+            [ "$code" = "0" ] && break
+            if [ "$code" != "255" ]; then
+              echo "!! 部署脚本自身失败（exit=$code），不是 SSH 握手问题，不重试"
+              exit "$code"
+            fi
+            try=$((try + 1))
+            if [ "$try" -ge 4 ]; then
+              echo "!! 连续 $try 次 SSH 握手被 reset，放弃。查：爆破是否打满 sshd、runner IP 是否被拦截"
+              exit 255
+            fi
+            echo "!! SSH 握手失败（exit=255），第 $try 次重试，等待 $((try * 120))s ..."
+            sleep $((try * 120))
+          done
 
       - name: 清理私钥
         if: always()

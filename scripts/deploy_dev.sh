@@ -101,6 +101,33 @@ fi
 echo "== 构建后端镜像 =="
 IMAGE_TAG=latest $COMPOSE build backend
 
+# ---------- 后端运行态先行（BUG-015 的连带掩盖防线）----------
+# 起容器 + 迁移 + collectstatic 原本排在三次前端构建之后。前端一旦出问题（磁盘、
+# 内存、npm 源），set -euo pipefail 会当场终止整轮部署，后端镜像和迁移也跟着不更新，
+# 于是「站点 200、内容全是旧的」同时成立且无人察觉。先落运行态，前端构建失败时
+# 后端至少是新版，问题也只会以「前端未更新」这一种形态暴露。
+deploy_backend_runtime() {
+  echo "== 起 postgres/redis/backend/worker/beat =="
+  IMAGE_TAG=latest $COMPOSE up -d
+
+  # static/media 是 bind mount，容器内以 uid 1000 运行；宿主目录若由 docker 自动创建会是 root 所有
+  mkdir -p "$BASE/static" "$BASE/media"
+  chown -R 1000:1000 "$BASE/static" "$BASE/media"
+
+  echo "== 迁移：租户平面 + 控制平面 + 全租户 =="
+  # exec 的 -T 会转发 stdin；脚本经 ssh 调用时 stdin 是会话通道，必须堵住
+  $COMPOSE exec -T backend python manage.py migrate --noinput </dev/null
+  $COMPOSE exec -T backend python manage.py migrate --database=control --noinput </dev/null
+  $COMPOSE exec -T backend python manage.py migrate_all_tenants </dev/null
+
+  echo "== collectstatic =="
+  $COMPOSE exec -T backend python manage.py collectstatic --noinput </dev/null
+
+  echo "== 重启 worker/beat 以加载新代码 =="
+  $COMPOSE restart worker beat
+}
+deploy_backend_runtime
+
 # ---------- 前端产物（串行 + 限内存 + node_modules 缓存）----------
 # 用 Debian 版 node 而非 alpine：本机 libseccomp 2.3.1 会让 musl 的新 syscall 吃到 EPERM
 build_frontend() {
@@ -136,28 +163,6 @@ build_frontend uniapp /uni/ dist/build/h5 uni "npm run build:h5:base"
 # 只留最近 3 次前端留档，避免吃满磁盘
 ls -1dt "$BASE"/backup/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
-# ---------- 起容器 ----------
-echo "== 起 postgres/redis/backend/worker/beat =="
-IMAGE_TAG=latest $COMPOSE up -d
-
-# ---------- 迁移与静态 ----------
-# ---------- 迁移与静态 ----------
-# static/media 是 bind mount，容器内以 uid 1000 运行；宿主目录若由 docker 自动创建会是 root 所有
-mkdir -p "$BASE/static" "$BASE/media"
-chown -R 1000:1000 "$BASE/static" "$BASE/media"
-
-echo "== 迁移：租户平面 + 控制平面 + 全租户 =="
-# exec 的 -T 会转发 stdin；脚本经 ssh 调用时 stdin 是会话通道，必须堵住
-$COMPOSE exec -T backend python manage.py migrate --noinput </dev/null
-$COMPOSE exec -T backend python manage.py migrate --database=control --noinput </dev/null
-$COMPOSE exec -T backend python manage.py migrate_all_tenants </dev/null
-
-echo "== collectstatic =="
-$COMPOSE exec -T backend python manage.py collectstatic --noinput </dev/null
-
-echo "== 重启 worker/beat 以加载新代码 =="
-$COMPOSE restart worker beat
-
 # ---------- nginx ----------
 echo "== 安装 nginx vhost =="
 if [ -f "$CERT_DIR/fullchain.pem" ] && [ -f "$CERT_DIR/privkey.pem" ]; then
@@ -192,6 +197,31 @@ for path in / /admin/ /uni/; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -H "Host: $DOMAIN" "http://127.0.0.1$path" || true)
   echo "nginx $path → $code"
 done
+
+# ---------- 产物一致性断言（BUG-015 的「静默旧版」防线）----------
+# 只看 HTTP 200 判断不出「站点活着但喂的是上一版 dist」：nginx 直出的就是 $BASE/admin
+# 里遗留的旧文件，探活永远是绿的。这里把本次刚落位的 index.html 里写的入口 JS
+# 和线上真正返回的那份做等值比较，不一致就当场红，而不是等测试同学去 grep 包体。
+echo "== 断言线上 admin 产物 == 本次产物 =="
+want=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$BASE/admin/index.html" | head -1)
+if [ -z "$want" ]; then
+  echo "!! 无法从 $BASE/admin/index.html 取到入口 JS，跳过断言（请人工确认产物结构）"
+else
+  got=""
+  for i in 1 2 3; do
+    # 必须带 -L：80 上是 301 → https，不跟随跳转只会拿到空响应体，取不到入口 JS
+    got=$(curl -sL --max-time 15 -H "Host: $DOMAIN" "http://127.0.0.1/admin/" \
+      | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)
+    [ "$got" = "$want" ] && break
+    sleep 4
+  done
+  if [ "$got" != "$want" ]; then
+    echo "!! 线上 admin 入口 JS 是 $got，本次构建产物是 $want —— 部署没把新包送上线"
+    echo "!! 请检查 build_frontend 是否真的成功、nginx root 是否指向 $BASE/admin"
+    exit 1
+  fi
+  echo "线上 admin 入口 JS → $got（与本次产物一致）"
+fi
 
 echo "== 容器状态 =="
 docker ps --filter 'name=mall-dev-' --format '{{.Names}}\t{{.Status}}\t{{.Ports}}'

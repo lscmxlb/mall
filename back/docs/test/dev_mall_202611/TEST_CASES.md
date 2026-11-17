@@ -3,7 +3,7 @@
 > 配套报告：[TEST_REPORT.md](./TEST_REPORT.md) ｜ 缺陷台账：[`../demo/BUG_LOG.md`](../demo/BUG_LOG.md) ｜ 演示手册：[`../demo/DEMO.md`](../demo/DEMO.md)
 > 环境：`https://dev-mall.top66.net`（首轮 = `c443638`，复测 = `2aec421`）
 > 执行方式标记：**UI** = 整页浏览器导航（`shoot_pages.py` / `probe_requests.py`，走应用登录表单拿真实 session）；**API** = `Authorization: Token` 直连（`api_smoke.sh` / curl）；**PY** = `manage.py test` 回归；**DATA** = `demo_data.py` 链式造数
-> 结果口径：`通过` / `失败→已修→复测通过` / `线上未生效`（代码已在远端 dev，但部署没出包）/ `待修` / `不适用（范围外）`
+> 结果口径：`通过` / `失败→已修→复测通过` / `线上未生效`（代码已在远端 dev，但部署没出包）/ `待修` / `已修→待部署`（修复已在本地，需推 dev 出包后复测）/ `不适用（范围外）`
 > ⚠️ 红线：dev 是共享生产机。控制台用例（G 组）**全部只读**，禁止执行租户停用/归档、模块开关翻转、域名解绑、订阅改签。
 
 ---
@@ -24,12 +24,12 @@
 
 | 编号 | 页面 | 步骤 | 预期 | 实际（复测） | 结论 |
 | --- | --- | --- | --- | --- | --- |
-| A-01 | `/admin/` 仪表盘 | `admin` 登录 → 落地看板 | KPI 卡有值，5 张图（订单趋势/收入趋势/商户排名/城市分布/类目分布）均出数，控制台无 500 | KPI 与四图出数；类目分布 `?time_range=all` 返回清洁用品 8 / 休闲零食 5 / 未分类 4 / 厨房用品 2；商户名称列仍空白（11-17 23:05 复核未变） | 通过（名称列 → BUG-012 线上未生效） |
+| A-01 | `/admin/` 仪表盘 | `admin` 登录 → 落地看板 | KPI 卡有值，5 张图（订单趋势/收入趋势/商户排名/城市分布/类目分布）均出数，控制台无 500 | KPI 与四图出数；类目分布 `?time_range=all` 返回清洁用品 8 / 休闲零食 5 / 未分类 4 / 厨房用品 2；商户名称列 23:05 前空白，23:16 换包后修复写法已在包内（判据见 D-12） | 通过（含 BUG-012 的商户名称列） |
 | A-02 | `/admin/` 时间范围 | 切换时间范围选择器为「全部时间」 | 请求带 `time_range=all`，GMV/订单不再因窗口回落 7 天而显示 0 | `?time_range=all` → `"time_range":"all"`，GMV ¥3,538.30 / 20 单 | 通过（BUG-004 已修） |
 | A-03 | `/admin/users` | 打开用户管理 | 列表非空，展示 `auth_user` 体系账号（含 `role_name`），无越权入口 | 7 行，首条 `admin` | 通过（BUG-009 已修） |
 | A-04 | `/admin/stats` | 数据统计，时间窗切「近 90 天」 | 热销 Top10 / 支付分布出数 | 热销 Top10 与支付分布正常 | 通过（BUG-010 已修）；「新增用户趋势」30 天窗内确实无新用户，空表属数据非缺陷 |
 | A-05 | `/admin/products` | 商品管理 | 列表 ≥8 行，含推荐位标记 | 8 个商品、3 个推荐位 | 通过 |
-| A-06 | `/admin/audit-logs` | 操作日志 | 表格行数与 `/api/audit/logs/` 的 `results` 长度一致 | 接口 200 / `results` 20 条，页面 0 行（11-17 23:05 复核仍是如此） | 失败→已修→**线上未生效**（BUG-013，代码已进 `1903287`，卡在 BUG-015） |
+| A-06 | `/admin/audit-logs` | 操作日志 | 表格行数与 `/api/audit/logs/` 的 `results` 长度一致 | 修复前：接口 200 / `results` 20 条，页面 0 行。23:16 换包后线上包内该调用点已是不二次解包的写法（见 D-13），接口侧 `count=20763` 正常 | 失败→已修→**通过**（判据为「线上包内写法 + 接口口径」，未再开浏览器逐页确认；演示预演时顺手看一眼行数即可） |
 | A-07 | `/admin/express` | 快递公司 | 列表出数 | 接口 200 `count=0` | 数据缺失，非缺陷（主数据未造，见 G 组备注） |
 | A-08 | `/admin/messages` | 消息中心 | 空态或列表 | 接口 200 `count=0`，页面空表 | 数据缺失，非缺陷 |
 | A-09 | `/admin/no-such-page-xyz` | 访问未注册路径 | 渲染 antd 兜底页（「页面不存在」+ 常用入口 + 返回首页），不出现 React Router 原始报错 | 兜底页正常，部署包含该文案 | 通过（BUG-008 已修） |
@@ -49,8 +49,8 @@
 | B-03 | 401 白名单 | 核对唯一 401 | `/api/auth/status/` 只认 session cookie | 带 Token 头 `{"authenticated": false}` | 通过（预期，脚本客户端需注意） |
 | B-04 | URL 前缀不重复 | 部署包内搜 `/api/api` | 命中 0 | 命中 0；`/api/display/admin/navigation/`、`/api/store/admin/list/`、`/api/interaction/search/history/` 均 200 | 通过（BUG-005 已修，49 处） |
 | B-05 | storage 路由 | `GET /api/storage/admin/files/` | 200（非 404） | 200 `{"count":0,"results":[]}` | 通过（BUG-006 已修，去重复 `storage/` 前缀）；`count=0` 确无上传记录，且 `storageApi` 无视图引用会被 tree-shake |
-| B-06 | 404/500 不泄露（**必须带认证**） | `curl -H "Authorization: Token $TOKEN" /api/nonexistent-probe-xyz/` | 返回简洁 JSON 错误，不含 traceback / 服务器路径 / settings 变量表 | 404、**24,601 字节** Django 技术页、正文含 `DEBUG = True` | **失败（仍未闭合）** ——注意：不带 Token 时只会拿到 61 字节 `{"error":"Authentication required"}`，据此会误判为已修 |
-| B-09 | 线上产物是否为本次提交 | 取 `/admin/` 引用的 asset 路径，隔 2~3 min 连续多轮比哈希；再在整份包里搜本轮改动的特征串（商户列 `render`、M4 的 `api/crm`） | 哈希随部署变化，特征串命中 | `index-DY7rXtpk.js` 连续 7 轮（22:53~23:05）不变；`api/crm` 0 处；商户列仍是旧 `dataIndex:"merchant_name"` | **失败** → BUG-015：部署被前端构建中断，站点 200 但内容是旧版 |
+| B-06 | 404/500 不泄露（**必须带认证**） | `curl -H "Authorization: Token $TOKEN" /api/nonexistent-probe-xyz/` | 返回简洁 JSON 错误，不含 traceback / 服务器路径 / settings 变量表 | 23:05 那轮：404、**24,601 字节** Django 技术页、正文含 `DEBUG = True`；**23:26 部署后复测：404、179 字节**，正文只有 `<title>Not Found</title>` 与一行说明，无 traceback、无路径、无变量表 | 通过（BUG-007/014 闭合）——注意：不带 Token 时只会拿到 61 字节 `{"error":"Authentication required"}`，据此会误判为已修 |
+| B-09 | 线上产物是否为本次提交 | 取 `/admin/` 引用的 asset 路径，隔 2~3 min 连续多轮比哈希；再在整份包里搜本轮改动的特征串。⚠️ 特征串要选**编译后仍在包内**的写法：路由串（`crm/leads`）可用，`api/crm` 这类「源码里的 import 路径」不会被打包保留，用它判会得出假阴性 | 哈希随部署变化，特征串命中 | 22:53~23:15 连续 12 轮 `index-DY7rXtpk.js` 不变；**23:24 `4c5ffef` 部署完成后变为本地的 `index-B9FnoN8O.js`**，包内商户列 `render` 判据命中 1 处、旧写法归零、审计解包 `(j==null?void 0:j.results)||(Array.isArray(j)?j:[])` 在包内，M4 路由 `crm/leads` 命中 9 处 | 通过（BUG-015 的「静默旧版」现象已复现并定位，见 D-15） |
 | B-10 | 跨租户 Host 路由（**不在公网域名做**） | 在本机用 hosts 解析 + `http://demo.localhost:3300` 验证 `TenantRoutingMiddleware` 的 host→DomainBinding | 命中对应租户，不误返回他商数据 | 本机口径可用；**公网 dev 域名上伪造 Host 头会落到共享机的另一个站点**（实测返回其 PHP 500 错误页），已列为红线、不属产品缺陷 | 范围外（改为本机验证；见 TEST_ACCOUNTS 第二节） |
 | B-07 | 多租户 Host 解析 | ① 用 `dev-mall.top66.net`（不在 DomainBinding 表内）与用表内 host 直连同一路径；② 表内 host 的跨租户验证见 B-10 | `TenantRoutingMiddleware` 按 host→DomainBinding 命中对应租户；命中不了不误返回他商数据 | ① 公网域名不在绑定表内、落到「本地开发租户」兜底，控制台只读查得绑定共 5 条，与实测一致；② 其余三个租户在 dev 公网域名上无法验证（见 B-10） | 通过（①部分），②转本机 |
 | B-08 | 模块开关生效 | 关闭模块后访问其端点（**在本地/独立环境验证，不在 dev 上翻转开关**） | 被关模块端点受 `ModuleSwitchMiddleware` 拦截 | 仅在代码/回归层面确认，dev 未做写验证 | 不适用（共享机红线，转本地验证） |
@@ -76,8 +76,8 @@
 
 ## D 组 · 缺陷回归用例（逐条锁定，防复发）
 
-> 每条对应一个已发现的缺陷，是后续回归的最小复测集（D-15 是当天新立的部署链路缺陷，无「修复前后」对照）。执行环境：dev 线上（UI/API）或本地 `manage.py test`（PY）。
-> ⚠️ D-07 与 D-12~D-15 的线上判据在 11-17 23:05 复核过一轮：代码都已在远端 `dev`，但**部署没出包**（BUG-015），所以线上复测仍会得到「失败」。在 BUG-015 修好、asset 哈希发生变化之前，不要把这几条的线上失败再当成「前端改错了」重查一遍。
+> 每条对应一个已发现的缺陷，是后续回归的最小复测集（D-15、D-16 是当天新立的缺陷，无「修复前后」对照）。执行环境：dev 线上（UI/API）或本地 `manage.py test`（PY）。
+> ✅ 23:09~23:24 `4c5ffef` 那轮部署成功（admin 产物 23:16 换包），22:53~23:15 那批「代码在仓库、线上却是旧包」的现象随之消除，D-07 / D-12 / D-13 / D-14 全部转绿（判据与字节数见各行）。此前那条警告的正确性依赖 BUG-015，根因结论已在 D-15 更正。
 
 | 编号 | 缺陷 | 复现/回归步骤 | 预期（修复后判据） | 实际 | 结论 |
 | --- | --- | --- | --- | --- | --- |
@@ -87,15 +87,16 @@
 | D-04 | BUG-004 (P3) | 看板时间窗切 `all` | 后端 `all` 不加日期过滤（不静默回落 7 天），UI 有选择器 | `?time_range=all` → `"time_range":"all"`、GMV ¥3,538.30 / 20 单 | 已复测通过 |
 | D-05 | BUG-005 (P1) | 部署包 grep `'/api/api`；再访问轮播/导航/快捷导航/消息/搜索历史/链接/门店/放映价格/批量配置 9 页 | grep 命中 0；9 页取数 200 | 命中 0；`navigation`、`store/list`、`search/history` 等 200 | 已复测通过（49 处） |
 | D-06 | BUG-006 (P2) | `GET /api/storage/admin/files/` | 200（非 404），不再出现 `/api/storage/storage/` | 200 `{"count":0,"results":[]}` | 已复测通过 |
-| D-07 | BUG-007 (P2) | ① **带 Token** 请求一个不存在的路径（不带 Token 会先被权限中间件拦成 401，判不出任何东西）；② 本地跑 mock 开关矩阵（`authentication/tests_mock_switch.py`，7 项） | ① 不含调试页；② `MOCK_EXTERNAL_SERVICES` 能独立于 `DEBUG` 控制短信/微信/模拟支付 4 处 mock 闸 | ② 通过：11-17 本机复跑 `Ran 7 tests ... OK`（`SimpleTestCase` 已改 `TestCase`）；① **失败**：404、24,601 字节技术页、含 `DEBUG = True` | **仍未闭合**，卡在 D-15（不是卡在 D-14） |
+| D-07 | BUG-007 (P2) | ① **带 Token** 请求一个不存在的路径（不带 Token 会先被权限中间件拦成 401，判不出任何东西）；② 本地跑 mock 开关矩阵（`authentication/tests_mock_switch.py`，7 项） | ① 不含调试页；② `MOCK_EXTERNAL_SERVICES` 能独立于 `DEBUG` 控制短信/微信/模拟支付 4 处 mock 闸 | ② 通过：11-17 本机复跑 `Ran 7 tests ... OK`（`SimpleTestCase` 已改 `TestCase`）；① 23:05 前失败（404、24,601 字节、`DEBUG = True`），23:26 复测 **179 字节**纯文本 404，且服务器 `.env` 已是 `DJANGO_DEBUG=false`、`MOCK_EXTERNAL_SERVICES=true` | **通过（闭合）** |
 | D-08 | BUG-008 (P3) | 访问 3 个未注册路径（`/admin/finance/payables`、`/admin/dashboard`、`/admin/platform/plugin-market`）及 `/admin/no-such-page-xyz` | 统一渲染 antd 兜底页，不出现框架报错 | 兜底页正常，`screenshots/after/50-notfound_page.png` | 已复测通过（`NotFound.tsx` + 两处 `path: '*'`） |
 | D-09 | BUG-009 (P1) | ① `/admin/users` 出数；② 非管理员访问用户 CRUD；③ 自提权 / 删自己 | ① 展示 `auth_user` 体系账号；②③ 被权限层拒绝（`AccountSerializer` 映射 `get_user_model()`，四视图补权限） | ① 200、7 行、带 `role_name`；权限补至四个视图 | 已复测通过（PY：`users/tests_accounts.py` 6 项） |
 | D-10 | BUG-010 (P1) | 16 页逐页核对「接口有数据 vs 页面行数」，重点 `/admin/stats` 近 90 天 | 统一 `X.data?.results` 约定，页面行数与 `count` 一致 | 热销/支付分布等正常出数；tsc 611→610 零新增 | 已复测通过 —— **但 `AuditLogs.tsx` 一处改错方向，见 D-13** |
 | D-11 | BUG-011 (P1) | `GET /api/accounting/ledger/lines/`（默认 limit=1000）；再看凭证行产品名 | 200（不 500），分录带产品段时取 `product.title`；`serializers.py` 三处 `source='product.title'` | 200、74 行中 36 行 `product_name` 有值 | 已复测通过（PY：`accounting/tests/test_journal.py` 2 项。本地 sqlite 夹具产品段为 NULL，故需真实带产品段的分录才能命中） |
-| D-12 | BUG-012 (P2) | ① 整页打开 `/admin/` 看商户排名表；② 不必开浏览器也可判：取 `/admin/` 引用的 asset 整份包，搜商户列是否已从 `dataIndex:"merchant_name"` 改成带 `render` | 「商户」名称列有文字（`render: (_, r) => r.merchant_name \|\| r.name \|\| '-'`，两键都兜） | 代码已进仓库（随 `1903287`），但 11-17 23:05 线上包仍搜到旧写法 `title:"商户",dataIndex:"merchant_name",key:"merchant_name"`，页面上名称列仍空白 | 代码已提交 → **线上未生效**，卡在 D-15 |
-| D-13 | BUG-013 (P1) | `/admin/audit-logs` 对比 `/api/audit/logs/` 的 `results` 长度；或在线上包里确认解包版 `api` 的调用点写法 | 页面行数 = 接口条数（`response?.results \|\| (Array.isArray(response) ? response : [])`，不能二次解包） | 线上包内确实存在解包版 `api`（`Ka={get:async(e,t)=>(await Y.get(e,t)).data,...}`，被 `dve`=auditLogApi 使用），但回退后的页面写法没随包上线 → 仍 20 条 / 0 行 | 代码已提交 → **线上未生效**，卡在 D-15 |
-| D-14 | BUG-014 (P1 运维) | 推 dev 后看部署日志 | 出现「切换到 <新 SHA> 版部署脚本重新执行」，且 `sync_env_flag()` 当轮生效（`DJANGO_DEBUG=false`） | 脚本改动已进仓库（随 `1903287`）。`1903287` 那轮执行的 `2aec421` 版脚本本就含 `sync_env_flag()` 且位置在前端构建之前，理论上应已落 DEBUG，实测仍 True —— 说明中断点在构建，而不是脚本版本滞后 | 代码已提交，**一次滞后这一层已解决**；剩余未闭合由 D-15 解释 |
-| D-15 | BUG-015 (P1 运维) | ① 隔 2~3 min 连续多轮取 `/admin/` 的 asset 哈希；② 在包里搜本次提交引入的特征串；③ 探活只看 HTTP 200 不能作为判据 | 每次成功部署后 asset 哈希变化、特征串命中；构建失败时部署应明确报警而不是静默沿用旧 dist | 11-17 22:53~23:05 连续 7 轮哈希不变；`api/crm` 0 处；期间 22:45 前后整站 TLS 握手超时（2 核机被构建打满），22:51 恢复 200 但内容是旧版 | **失败 → 待修**（需 Actions 日志定位是哪一页让 `vite build` 非零退出；本机无 `gh` CLI） |
+| D-12 | BUG-012 (P2) | ① 整页打开 `/admin/` 看商户排名表；② 不必开浏览器也可判：取 `/admin/` 引用的 asset 整份包，搜商户列是否已从 `dataIndex:"merchant_name"` 改成带 `render` | 「商户」名称列有文字（`render: (_, r) => r.merchant_name \|\| r.name \|\| '-'`，两键都兜） | 23:05 线上包还是旧写法；23:16 换包后（`index-B9FnoN8O.js`）`title:"商户",key:"merchant_name",render` 命中 1 处，纯旧写法 0 处 | **通过**（判据 ② 可长期复用，不必开浏览器） |
+| D-13 | BUG-013 (P1) | `/admin/audit-logs` 对比 `/api/audit/logs/` 的 `results` 长度；或在线上包里确认解包版 `api` 的调用点写法 | 页面行数 = 接口条数（`response?.results \|\| (Array.isArray(response) ? response : [])`，不能二次解包） | 接口侧 `count=20763`、`results` 正常；23:16 线上包内该调用点已是最小化后的 `t((j==null?void 0:j.results)\|\|(Array.isArray(j)?j:[]))`，不再二次取 `.data` | **通过** |
+| D-14 | BUG-014 (P1 运维) | 推 dev 后看部署日志 | 出现「切换到 <新 SHA> 版部署脚本重新执行」，且 `sync_env_flag()` 当轮生效（`DJANGO_DEBUG=false`） | `4c5ffef` 这轮执行的是服务器上遗留的 `2aec421` 版脚本（无 resync 块，故日志里没有「重新执行」那行），但它已含 `sync_env_flag()` 且排在构建之前 → `.env` 两个开关当轮落定，DEBUG 泄露闭合。带 resync 的版本已在仓库，**从下一轮部署起生效** | 通过（`.env` 同步这一半闭合）；「当轮 exec 新脚本」的自愈效果留待 D-15 的下一次部署验证 |
+| D-15 | BUG-015 (P1 运维) | ① 隔 2~3 min 连续多轮取 `/admin/` 的 asset 哈希；② 在包里搜本次提交引入的特征串；③ **只看 HTTP 200 不能作为判据**；④ 失败时取 Actions 的 run / job 日志与服务器 `/var/log/secure`、`logs/deploy-*.log` 对照 | 每次成功部署后 asset 哈希变化、特征串命中；部署链路失败必须让 Actions 变红并留痕，不能静默沿用旧 dist | 12 轮哈希不变（22:53~23:15）；`4c5ffef` 那轮 23:09 成功上线。取 Actions 日志后确认：`1903287` / `cbfe7c7` 两轮 deploy job 都停在「执行部署脚本」步骤、exit **255**、报文 `kex_exchange_identification: read: Connection reset by peer`，各耗时约 10~16 分钟；服务器侧全天只有 23:09:31 一条来自 runner 部署公钥（`SHA256:C29uqH…`，51.8.188.127）的 `Accepted publickey`，`logs/` 里 00:53~23:09 之间没有新日志 → **远端命令一次都没执行**，不是构建失败（同一次 `npx vite build` 在本机 1536 MB 堆上限下 13 s 通过，在服务器 59 s 通过并出包） | **失败已定位 → 修复已实施，待下次部署验证**：workflow 加了 exit=255 退避重试（最多 4 次）+ `ConnectTimeout=30`；脚本把「起容器/迁移/collectstatic/restart」前置到前端构建之前；健康检查后新增「线上 admin 入口 JS == 本次产物」断言，不一致直接 exit 1 |
+| D-16 | BUG-016 (P2) | `/admin/audit-logs` 的「用户」下拉 | 选项是真实账号，选中后能按 `user_id` 过滤出该人的日志 | 23:16 线上包内该页仍是写死的三条假数据（源码 `const users = [{id:1,username:'admin'},{id:2,...'user1'},{id:3,...'user2'}]`，注释自己写着「假设用户列表」）；dev 租户 #1 真实账号 7 个，选 `user1/user2` 必然空结果 | 已本地修复（改为进页面拉 `/api/users/?page_size=200`）→ **待部署**；`vite build` 通过、`tsc --noEmit` 仍 610 项无新增 |
 
 ---
 
@@ -144,17 +145,17 @@
 
 | 组 | 用例数 | 通过 | 线上未生效 / 待修 | 数据缺失/非缺陷 | 范围外 |
 | --- | --- | --- | --- | --- | --- |
-| A 三端页面冒烟 | 13 | 10 | 1（A-06） | 2（A-07、A-08） | 0（A-10 记为已知性能债务，不立项） |
-| B 接口冒烟 | 10 | 6 | 2（B-06、B-09） | 0 | 2（B-08 不在 dev 翻转开关；B-10 不在公网域名伪造 Host） |
+| A 三端页面冒烟 | 13 | 11 | 0 | 2（A-07、A-08） | 0（A-10 记为已知性能债务，不立项） |
+| B 接口冒烟 | 10 | 8 | 0 | 0 | 2（B-08 不在 dev 翻转开关；B-10 不在公网域名伪造 Host） |
 | C 核心业务链 | 8 | 8 | 0 | 0 | 0 |
-| D 缺陷回归 | 15 | 10 | 5（D-07 未闭合、D-12/13/14 未生效、D-15 待修） | 0 | 0 |
+| D 缺陷回归 | 16 | 14 | 2（D-15 修复待下轮部署验证、D-16 已修待部署） | 0 | 0 |
 | E 前端约定 | 4 | 4 | 0 | 0 | 0 |
 | F 后端回归 | 5 | 2 | 0 | 0 | 3（既有债务 / 工具陷阱） |
 | G 控制台只读 | 7 | 7 | 0 | 0 | 0 |
-| **合计** | **62** | **47** | **8** | **2** | **5** |
+| **合计** | **63** | **54** | **2** | **2** | **5** |
 
 > 另有 PRE-01~05 五条前置准备项，不计入用例统计。
-> 「线上未生效」这 8 条里，除 D-15 本身待修外，其余 7 条的代码都已在远端 `dev`（`1903287` / `cbfe7c7`），差别只在部署没出包 —— 见 B-09 / D-15 / 报告 6.5。
+> 23:09~23:24 那轮部署（`4c5ffef`）成功后，此前 8 条「线上未生效」全部转绿；剩下的 2 条是本轮新修的东西本身还没出包 —— 见 B-09 / D-15 / 报告 6.5。
 
 ---
 

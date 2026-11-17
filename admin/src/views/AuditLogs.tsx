@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Modal, message, Input, Select, DatePicker, Alert, Popconfirm, Tag } from 'antd';
 import { SearchOutlined, DownloadOutlined, DeleteOutlined, EyeOutlined, CalendarOutlined } from '@ant-design/icons';
 import { auditLogApi } from '../services/auditLogApi';
+import { userApi } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import { formatJson, getActionTypeLabel, getCategoryLabel, getLevelLabel } from '../utils/jsonFormatter';
 import moment from 'moment';
@@ -21,12 +22,27 @@ const AuditLogs: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const navigate = useNavigate();
 
-  // 假设用户列表
-  const users = [
-    { id: 1, username: 'admin' },
-    { id: 2, username: 'user1' },
-    { id: 3, username: 'user2' },
-  ];
+  // BUG-016：这里原本是一段写死的「假设用户列表」（admin / user1 / user2），
+  // 选 user1、user2 会带着 user_id=2/3 去查真实日志，几乎必然空结果，
+  // 而真实操作者（platform_admin、rbac_probe 等）反倒没法按人筛选。
+  // 改为进页面时从 /api/users/ 取真实用户。注意 userApi 走 apiClient，
+  // 返回的是 {data, status}，和本页 auditLogApi（直接返回 payload）不是同一套约定。
+  const [users, setUsers] = useState<{ id: number; username: string }[]>([]);
+
+  useEffect(() => {
+    const fetchUsers = async () => {
+      try {
+        const res = await userApi.list({ page_size: 200 });
+        const list = res.data?.results || (Array.isArray(res.data) ? res.data : []);
+        setUsers(list.map((u: any) => ({ id: u.id, username: u.username })));
+      } catch (error) {
+        // 取不到用户时下拉只剩「全部用户」，不阻塞日志列表本身
+        console.error('获取用户列表失败:', error);
+        setUsers([]);
+      }
+    };
+    fetchUsers();
+  }, []);
 
   useEffect(() => {
     fetchLogs();
