@@ -67,21 +67,22 @@ python -m pytest            # 冒烟
 
 `manage.py test --parallel` 在 Python 3.14 上会撞 `TypeError: cannot pickle 'traceback' object`，请串行跑或按标签分批。
 
-线上侧的测试资产在 [back/docs/test/](back/docs/test/)：本轮 dev 全量走查的缺陷台账、演示链路、接口快照、页面截图和重放脚本集中在 [back/docs/test/demo/](back/docs/test/demo/)，测试报告与测试用例见 [back/docs/test/dev_mall_202611/](back/docs/test/dev_mall_202611/)。
+线上侧的测试资产在 [back/docs/test/](back/docs/test/)：本轮 dev 全量走查的缺陷台账、演示链路、接口快照、页面截图和重放脚本集中在 [back/docs/test/demo/](back/docs/test/demo/)，测试报告、62 条测试用例与测试账号速查（不含口令）见 [back/docs/test/dev_mall_202611/](back/docs/test/dev_mall_202611/)。
 
 ## 五、部署（dev 测试服务器）
 
 长期约定：**push 到 `dev` 分支 = 自动部署到 47.89.177.195 的 <https://dev-mall.top66.net>**。链路是 `.github/workflows/deploy-dev.yml` SSH 到服务器执行 `scripts/deploy_dev.sh`（拉代码 → 同步 `.env` 关键开关 → 构建后端镜像 → 串行构建三端前端并限内存 → `compose up -d` → 双平面迁移 + collectstatic → 装 nginx vhost → 健康检查失败给回滚命令）。
 
 > ⚠️ `deploy_dev.sh` 内部会 `git reset --hard`，而 bash 是边读边执行、git 换文件走 unlink+create，所以**当次跑的仍是上一次部署留下的旧脚本**，部署侧改动会晚一个 commit 生效。脚本里已加「按本次提交重新 exec 一次」的自愈逻辑来消除这个滞后。
+> ⚠️ 更大的坑：**HTTP 200 只说明站点活着，不说明跑的是本次提交**。脚本外层是 `set -euo pipefail`，而 `docker compose up -d` 与迁移都排在三次前端构建之后；任何一次 `vite build` 非零退出都会让整轮部署当场结束，nginx 继续喂上一版 dist、后端镜像和迁移都不更新，探活全绿而内容是旧的（实测：2026-11-17 的 `1903287` 那一轮，asset 哈希连续 7 轮 12 分钟不变）。另外前端构建会把这台 2 核共享机打满，期间整站 TLS 握手超时。详见 [BUG_LOG 的 BUG-015](back/docs/test/demo/BUG_LOG.md)。
 
-该机器是**共享生产机**，红线：只动 `mall-dev-*` 容器与自己的 nginx vhost，端口全绑 127.0.0.1；不碰其他站点、不重启整机；演示与走查期间**不做租户生命周期操作（停用/归档）、不切模块开关**，平台控制台只做只读展示。
+该机器是**共享生产机**，红线：只动 `mall-dev-*` 容器与自己的 nginx vhost，端口全绑 127.0.0.1；不碰其他站点、不重启整机；演示与走查期间**不做租户生命周期操作（停用/归档）、不切模块开关**，平台控制台只做只读展示；**不要用 `curl -H "Host: xxx.localhost"` 这类伪造 Host 头去打 `dev-mall.top66.net` 切租户**——那些 host 不在本机的 nginx vhost 里，请求会落到同一台机器上的别人的站点（实测拿到对方应用的 500 错误页）。
 
 ## 六、文档索引
 
 架构与口径：[SAAS_ARCHITECTURE_BASELINE.md](back/docs/SAAS_ARCHITECTURE_BASELINE.md)（决策 D1–D31）、[COMPIERE_PARITY_SPEC.md](back/docs/COMPIERE_PARITY_SPEC.md)（Compiere 复刻清单）、[progress.md](back/docs/progress.md)（多人协作进度，含目录规范）。
 
-测试与演示：[TEST_REPORT.md](back/docs/test/dev_mall_202611/TEST_REPORT.md)（本轮整站测试报告）、[TEST_CASES.md](back/docs/test/dev_mall_202611/TEST_CASES.md)（59 条用例，含逐缺陷回归集）、[BUG_LOG.md](back/docs/test/demo/BUG_LOG.md)（缺陷台账）、[DEMO.md](back/docs/test/demo/DEMO.md)（八条演示链路 + 重放命令）、[接口快照](back/docs/test/demo/api/)、[页面截图](back/docs/test/demo/screenshots/)。
+测试与演示：[TEST_REPORT.md](back/docs/test/dev_mall_202611/TEST_REPORT.md)（本轮整站测试报告）、[TEST_CASES.md](back/docs/test/dev_mall_202611/TEST_CASES.md)（62 条用例，含逐缺陷回归集）、[TEST_ACCOUNTS.md](back/docs/test/dev_mall_202611/TEST_ACCOUNTS.md)（账号速查，不含口令）、[BUG_LOG.md](back/docs/test/demo/BUG_LOG.md)（缺陷台账）、[DEMO.md](back/docs/test/demo/DEMO.md)（八条演示链路 + 重放命令）、[接口快照](back/docs/test/demo/api/)、[页面截图](back/docs/test/demo/screenshots/)。
 
 ## 七、协作约定
 
