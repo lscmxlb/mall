@@ -1,5 +1,5 @@
-"""M3-7 订阅：类型、起租、周期计费开票、暂停/恢复/取消、批量补计费、API。"""
-from datetime import date, timedelta
+"""M3-7 订阅：SLA、类型、起租、周期/交付计费开票、赔付抵扣、暂停/恢复/取消、API。"""
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.utils import timezone
@@ -8,8 +8,18 @@ from rest_framework.test import APIClient
 from finance.models import Receivable
 
 from . import subscription_services as services
-from .models import Subscription, SubscriptionBilling, SubscriptionType
+from .models import (
+    ServiceLevelPlan,
+    Subscription,
+    SubscriptionBilling,
+    SubscriptionDelivery,
+    SubscriptionType,
+)
 from .tests import SalesBase
+
+
+def _aware(day):
+    return timezone.make_aware(datetime.combine(day, time.min))
 
 
 class SubscriptionBase(SalesBase):
@@ -318,3 +328,367 @@ class SubscriptionApiTest(SubscriptionBase):
         }, format='json')
         self.assertEqual(response.status_code, 400)
         self.assertIn('不是客户', response.json()['error'])
+
+class ServiceLevelPlanTest(SubscriptionBase):
+    def make_sla(self, **kwargs):
+        defaults = {
+            'name': '金牌 SLA', 'response_hours': 4, 'resolve_hours': 8,
+            'uptime_percent': Decimal('99.9'), 'credit_percent': 10,
+            'operator': self.admin,
+        }
+        defaults.update(kwargs)
+        return services.create_service_level_plan(**defaults)
+
+    def test_create_plan_and_code(self):
+        plan = self.make_sla()
+        self.assertTrue(plan.code.startswith('SLA'))
+        self.assertEqual(plan.allowed_downtime_hours(30), Decimal('0.72'))
+        self.assertEqual(plan.allowed_downtime_hours(0), Decimal('0.00'))
+        plan.uptime_percent = 0
+        self.assertIsNone(plan.allowed_downtime_hours(30))
+
+    def test_plan_validation(self):
+        with self.assertRaisesMessage(ValueError, '名称不能为空'):
+            self.make_sla(name=' ')
+        with self.assertRaisesMessage(ValueError, '可用率'):
+            self.make_sla(uptime_percent=101)
+        with self.assertRaisesMessage(ValueError, '违约赔付比例'):
+            self.make_sla(credit_percent=-1)
+        with self.assertRaisesMessage(ValueError, '响应时限'):
+            self.make_sla(response_hours=-1)
+        with self.assertRaisesMessage(ValueError, '服务时段'):
+            self.make_sla(coverage='nope')
+
+    def test_duplicate_name_and_update(self):
+        plan = self.make_sla()
+        with self.assertRaisesMessage(ValueError, '名称已存在'):
+            self.make_sla()
+        plan = services.update_service_level_plan(
+            plan, name='金牌 SLA v2', credit_percent=Decimal('20'),
+        )
+        self.assertEqual(plan.name, '金牌 SLA v2')
+        self.assertEqual(plan.credit_percent, Decimal('20.00'))
+
+    def test_delete_guard_when_referenced(self):
+        plan = self.make_sla()
+        services.create_type(
+            name='引用 SLA 的类型', product=self.product, price=10, sla=plan,
+            operator=self.admin,
+        )
+        with self.assertRaisesMessage(ValueError, '已被订阅类型或订阅引用'):
+            services.delete_service_level_plan(plan)
+
+    def test_type_billing_basis_and_subscription_override(self):
+        plan = self.make_sla()
+        stype = services.create_type(
+            name='按交付类型', product=self.product, price=10,
+            billing_basis=SubscriptionType.BillingBasis.DELIVERY, sla=plan,
+            operator=self.admin,
+        )
+        self.assertEqual(stype.billing_basis, SubscriptionType.BillingBasis.DELIVERY)
+        subscription = self.make_subscription(subscription_type=stype)
+        self.assertEqual(subscription.effective_sla, plan)
+        other = self.make_sla(name='银牌 SLA', credit_percent=5)
+        subscription = services.update_subscription(subscription, sla=other)
+        self.assertEqual(subscription.effective_sla, other)
+        subscription = services.update_subscription(subscription, sla=None)
+        self.assertEqual(subscription.effective_sla, plan)
+
+
+class DeliveryBase(SubscriptionBase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.sla = services.create_service_level_plan(
+            name='金牌 SLA', response_hours=4, resolve_hours=8,
+            uptime_percent=Decimal('99.9'), credit_percent=10,
+            operator=cls.admin,
+        )
+        cls.stype.sla = cls.sla
+        cls.stype.save(update_fields=['sla'])
+
+    def make_delivery(self, subscription, **kwargs):
+        defaults = {
+            'period_start': date(2035, 1, 1),
+            'period_end': date(2035, 1, 31),
+            'quantity': Decimal('1'),
+            'operator': self.admin,
+        }
+        defaults.update(kwargs)
+        return services.create_delivery(subscription=subscription, **defaults)
+
+
+class SubscriptionDeliveryTest(DeliveryBase):
+    def test_create_delivery_defaults_and_seq(self):
+        subscription = self.make_subscription()
+        first = self.make_delivery(subscription, quantity=Decimal('2'))
+        second = self.make_delivery(subscription)
+        self.assertEqual(first.seq, 1)
+        self.assertEqual(second.seq, 2)
+        self.assertEqual(first.sla, self.sla)
+        self.assertEqual(first.sla_state, SubscriptionDelivery.SlaState.PENDING)
+        self.assertEqual(first.status, SubscriptionDelivery.Status.PENDING)
+        self.assertEqual(first.quantity, Decimal('2.0000'))
+
+    def test_create_delivery_rejects_paused_and_invalid_period(self):
+        subscription = self.make_subscription()
+        services.pause_subscription(subscription)
+        with self.assertRaisesMessage(ValueError, '不能登记交付'):
+            self.make_delivery(subscription)
+        services.resume_subscription(subscription)
+        with self.assertRaisesMessage(ValueError, '不能早于开始'):
+            self.make_delivery(
+                subscription, period_start=date(2035, 1, 31), period_end=date(2035, 1, 1),
+            )
+        with self.assertRaisesMessage(ValueError, '数量必须大于 0'):
+            self.make_delivery(subscription, quantity=0)
+
+    def test_delivery_flow_and_review_breach(self):
+        subscription = self.make_subscription()
+        delivery = self.make_delivery(subscription)
+        start = _aware(date(2035, 1, 1))
+        delivery = services.respond_delivery(delivery, response_at=start + timedelta(hours=5))
+        delivery = services.resolve_delivery(delivery, resolved_at=start + timedelta(hours=20))
+        delivery = services.mark_delivery_delivered(delivery)
+        self.assertEqual(delivery.status, SubscriptionDelivery.Status.DELIVERED)
+        self.assertIsNotNone(delivery.delivered_at)
+
+        delivery.downtime_hours = Decimal('1.00')
+        delivery.save(update_fields=['downtime_hours'])
+        delivery = services.review_delivery_sla(
+            delivery, now=start + timedelta(days=31),
+        )
+        self.assertEqual(delivery.sla_state, SubscriptionDelivery.SlaState.BREACHED)
+        self.assertIn('响应超时', delivery.breach_reason)
+        self.assertIn('解决超时', delivery.breach_reason)
+        self.assertIn('中断', delivery.breach_reason)
+        self.assertEqual(delivery.credit_amount, Decimal('10.00'))
+        self.assertEqual(delivery.credit_outstanding, Decimal('10.00'))
+
+    def test_review_compliant_and_without_sla(self):
+        subscription = self.make_subscription()
+        delivery = self.make_delivery(subscription)
+        start = _aware(date(2035, 1, 1))
+        services.respond_delivery(delivery, response_at=start + timedelta(hours=2))
+        services.resolve_delivery(delivery, resolved_at=start + timedelta(hours=5))
+        services.mark_delivery_delivered(delivery)
+        delivery = services.review_delivery_sla(
+            delivery, now=start + timedelta(days=31),
+        )
+        self.assertEqual(delivery.sla_state, SubscriptionDelivery.SlaState.OK)
+        self.assertEqual(delivery.breach_reason, '')
+        self.assertEqual(delivery.credit_amount, Decimal('0.00'))
+
+        plain_type = services.create_type(
+            name='无 SLA 类型', product=self.product, price=10,
+            operator=self.admin,
+        )
+        plain_sub = self.make_subscription(subscription_type=plain_type)
+        plain_delivery = self.make_delivery(plain_sub)
+        self.assertIsNone(plain_delivery.sla)
+        plain_delivery = services.review_delivery_sla(plain_delivery)
+        self.assertEqual(plain_delivery.sla_state, SubscriptionDelivery.SlaState.NONE)
+
+    def test_cancel_and_delete_guards(self):
+        subscription = self.make_subscription()
+        delivery = self.make_delivery(subscription)
+        services.cancel_delivery(delivery)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, SubscriptionDelivery.Status.CANCELLED)
+        with self.assertRaisesMessage(ValueError, '不能取消'):
+            services.cancel_delivery(delivery)
+        services.delete_delivery(delivery)
+        self.assertFalse(SubscriptionDelivery.objects.filter(pk=delivery.pk).exists())
+
+
+class SubscriptionDeliveryBillingTest(DeliveryBase):
+    def test_breach_credit_applied_on_next_billing(self):
+        subscription = self.make_subscription()
+        jan = services.bill_subscription(subscription, doc_date=date(2035, 1, 1))
+        self.assertEqual(jan.credit_amount, Decimal('0.00'))
+        self.assertEqual(jan.amount, Decimal('100.00'))
+
+        delivery = self.make_delivery(subscription)
+        start = _aware(date(2035, 1, 1))
+        services.respond_delivery(delivery, response_at=start + timedelta(hours=5))
+        services.resolve_delivery(delivery, resolved_at=start + timedelta(hours=20))
+        services.mark_delivery_delivered(delivery)
+        delivery = services.review_delivery_sla(delivery, now=start + timedelta(days=31))
+        self.assertEqual(delivery.credit_amount, Decimal('10.00'))
+
+        subscription.refresh_from_db()
+        feb = services.bill_subscription(subscription, doc_date=date(2035, 2, 1))
+        self.assertEqual(feb.gross_amount, Decimal('100.00'))
+        self.assertEqual(feb.credit_amount, Decimal('10.00'))
+        self.assertEqual(feb.amount, Decimal('90.00'))
+        self.assertEqual(feb.tax_amount, Decimal('11.70'))
+        self.assertEqual(feb.total_amount, Decimal('101.70'))
+        self.assertIsNotNone(feb.invoice_id)
+        self.assertEqual(feb.invoice.net_amount, Decimal('90.00'))
+
+        delivery.refresh_from_db()
+        self.assertIsNotNone(delivery.credit_applied_at)
+        self.assertEqual(delivery.billing_id, feb.id)
+        self.assertEqual(delivery.credit_outstanding, Decimal('0'))
+
+        subscription.refresh_from_db()
+        mar = services.bill_subscription(subscription, doc_date=date(2035, 3, 1))
+        self.assertEqual(mar.credit_amount, Decimal('0.00'))
+        self.assertEqual(mar.amount, Decimal('100.00'))
+
+    def test_full_credit_skips_zero_value_invoice(self):
+        plan = services.create_service_level_plan(
+            name='全额赔付', response_hours=1, credit_percent=100,
+            operator=self.admin,
+        )
+        stype = services.create_type(
+            name='全额赔付类型', product=self.product, price=100,
+            tax_rate=Decimal('0.13'), sla=plan, operator=self.admin,
+        )
+        subscription = self.make_subscription(subscription_type=stype)
+        services.bill_subscription(subscription, doc_date=date(2035, 1, 1))
+        delivery = self.make_delivery(subscription)
+        start = _aware(date(2035, 1, 1))
+        services.mark_delivery_delivered(delivery)
+        delivery = services.review_delivery_sla(delivery, now=start + timedelta(days=31))
+        self.assertEqual(delivery.credit_amount, Decimal('100.00'))
+
+        subscription.refresh_from_db()
+        feb = services.bill_subscription(subscription, doc_date=date(2035, 2, 1))
+        self.assertEqual(feb.gross_amount, Decimal('100.00'))
+        self.assertEqual(feb.credit_amount, Decimal('100.00'))
+        self.assertEqual(feb.amount, Decimal('0.00'))
+        self.assertEqual(feb.tax_amount, Decimal('0.00'))
+        self.assertEqual(feb.total_amount, Decimal('0.00'))
+        self.assertIsNone(feb.invoice_id)
+        self.assertEqual(feb.status, SubscriptionBilling.Status.INVOICED)
+
+    def test_delivery_basis_requires_and_invoices_deliveries(self):
+        stype = services.create_type(
+            name='按交付计费类型', product=self.product,
+            billing_basis=SubscriptionType.BillingBasis.DELIVERY,
+            price=50, tax_rate=Decimal('0.13'), operator=self.admin,
+        )
+        subscription = self.make_subscription(subscription_type=stype)
+        with self.assertRaisesMessage(ValueError, '没有已交付记录'):
+            services.bill_subscription(subscription, doc_date=date(2035, 1, 1))
+
+        delivery = self.make_delivery(subscription, quantity=Decimal('2'))
+        with self.assertRaisesMessage(ValueError, '没有已交付记录'):
+            services.bill_subscription(subscription, doc_date=date(2035, 1, 1))
+        services.mark_delivery_delivered(delivery)
+
+        billing = services.bill_subscription(subscription, doc_date=date(2035, 1, 1))
+        self.assertEqual(billing.gross_amount, Decimal('100.00'))
+        self.assertEqual(billing.amount, Decimal('100.00'))
+        self.assertEqual(billing.invoice.lines.get().quantity, Decimal('2.0000'))
+        self.assertEqual(billing.invoice.lines.get().unit_price, Decimal('50.000000'))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, SubscriptionDelivery.Status.INVOICED)
+        self.assertEqual(delivery.invoice_id, billing.invoice_id)
+        self.assertEqual(delivery.billing_id, billing.id)
+
+
+class SubscriptionSlaApiTest(DeliveryBase):
+    def setUp(self):
+        self.api = APIClient()
+
+    def auth(self, user='admin'):
+        token = self.admin_token if user == 'admin' else self.plain_token
+        self.api.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+
+    def test_sla_crud_api_and_permission(self):
+        response = self.api.get('/api/sales/service-level-plans/')
+        self.assertEqual(response.status_code, 401)
+        self.auth('plain')
+        response = self.api.get('/api/sales/service-level-plans/')
+        self.assertEqual(response.status_code, 403)
+
+        self.auth()
+        response = self.api.post('/api/sales/service-level-plans/create/', {
+            'name': 'API SLA', 'coverage': 'full_24x7', 'response_hours': '2.00',
+            'resolve_hours': '4.00', 'uptime_percent': '99.95',
+            'credit_percent': '15.00',
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.content)
+        sla_id = response.json()['id']
+        self.assertEqual(response.json()['coverage_display'], '7×24')
+
+        response = self.api.get('/api/sales/service-level-plans/?is_active=true')
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(response.json()['count'], 2)
+
+        response = self.api.put(
+            f'/api/sales/service-level-plans/{sla_id}/update/',
+            {'credit_percent': '20.00', 'is_active': False}, format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['credit_percent'], '20.00')
+
+        response = self.api.delete(f'/api/sales/service-level-plans/{sla_id}/delete/')
+        self.assertEqual(response.status_code, 204)
+
+    def test_delivery_api_flow(self):
+        subscription = self.make_subscription()
+        self.auth()
+        response = self.api.post(
+            f'/api/sales/subscriptions/{subscription.id}/deliveries/create/',
+            {
+                'period_start': '2035-01-01', 'period_end': '2035-01-31',
+                'quantity': '2', 'description': '1 月巡检',
+            }, format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        delivery_id = response.json()['id']
+        self.assertEqual(response.json()['sla'], self.sla.id)
+
+        response = self.api.get(f'/api/sales/subscriptions/{subscription.id}/deliveries/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 1)
+
+        for action in ('deliver', 'respond', 'resolve'):
+            response = self.api.post(f'/api/sales/deliveries/{delivery_id}/{action}/')
+            self.assertEqual(response.status_code, 200, response.content)
+        response = self.api.post(f'/api/sales/deliveries/{delivery_id}/review/')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn(response.json()['status'], ('delivered', 'invoiced'))
+        self.assertIn(response.json()['sla_state'], ('ok', 'breached'))
+
+        second = self.api.post(
+            f'/api/sales/subscriptions/{subscription.id}/deliveries/create/',
+            {'period_start': '2035-02-01', 'period_end': '2035-02-28'},
+            format='json',
+        )
+        self.assertEqual(second.status_code, 201)
+        response = self.api.post(
+            f"/api/sales/deliveries/{second.json()['id']}/cancel/",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'cancelled')
+
+    def test_subscription_type_and_override_api(self):
+        self.auth()
+        response = self.api.post('/api/sales/subscription-types/create/', {
+            'name': 'API 交付类型', 'product_id': self.product.id,
+            'billing_basis': 'delivery', 'sla_id': self.sla.id,
+            'price': '30.00',
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.content)
+        type_id = response.json()['id']
+        self.assertEqual(response.json()['billing_basis'], 'delivery')
+        self.assertEqual(response.json()['sla_name'], '金牌 SLA')
+
+        response = self.api.post('/api/sales/subscriptions/create/', {
+            'partner_id': self.customer.id,
+            'subscription_type_id': type_id,
+            'start_date': '2035-01-01',
+            'sla_id': self.sla.id,
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['effective_sla'], self.sla.id)
+
+        response = self.api.post(
+            f"/api/sales/subscriptions/{response.json()['id']}/bill/",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('没有已交付记录', response.json()['error'])

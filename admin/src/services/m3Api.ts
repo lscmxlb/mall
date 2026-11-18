@@ -181,6 +181,20 @@ export const posApi = {
   orders: (params?: Record<string, any>) => apiClient.get('/sales/pos/orders/', params),
   orderDetail: (id: number) => apiClient.get(`/sales/pos/orders/${id}/`),
   checkout: (data: any) => apiClient.post('/sales/pos/orders/checkout/', data),
+  orderSync: (id: number) => apiClient.post(`/sales/pos/orders/${id}/sync/`),
+  terminalKeys: (id: number) => apiClient.get(`/sales/pos/terminals/${id}/keys/`),
+  keyLayouts: (params?: Record<string, any>) =>
+    apiClient.get('/sales/pos/key-layouts/', params),
+  keyLayoutDetail: (id: number) => apiClient.get(`/sales/pos/key-layouts/${id}/`),
+  createKeyLayout: (data: any) => apiClient.post('/sales/pos/key-layouts/create/', data),
+  updateKeyLayout: (id: number, data: any) =>
+    apiClient.put(`/sales/pos/key-layouts/${id}/update/`, data),
+  deleteKeyLayout: (id: number) =>
+    apiClient.delete(`/sales/pos/key-layouts/${id}/delete/`),
+  gateways: () => apiClient.get('/sales/pos/gateways/'),
+  queryPayment: (id: number) => apiClient.post(`/sales/pos/payments/${id}/query/`),
+  cancelPayment: (id: number, data?: any) =>
+    apiClient.post(`/sales/pos/payments/${id}/cancel/`, data || {}),
 };
 
 // ---------------------------------------------------------------------------
@@ -206,8 +220,17 @@ export const commissionRunApi = {
 };
 
 // ---------------------------------------------------------------------------
-// 订阅（M3-7）
+// 订阅（M3-7 / M4 SLA + 交付）
 // ---------------------------------------------------------------------------
+export const slaApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/sales/service-level-plans/', params),
+  detail: (id: number) => apiClient.get(`/sales/service-level-plans/${id}/`),
+  create: (data: any) => apiClient.post('/sales/service-level-plans/create/', data),
+  update: (id: number, data: any) =>
+    apiClient.put(`/sales/service-level-plans/${id}/update/`, data),
+  delete: (id: number) => apiClient.delete(`/sales/service-level-plans/${id}/delete/`),
+};
+
 export const subscriptionTypeApi = {
   list: (params?: Record<string, any>) => apiClient.get('/sales/subscription-types/', params),
   detail: (id: number) => apiClient.get(`/sales/subscription-types/${id}/`),
@@ -228,6 +251,19 @@ export const subscriptionApi = {
   cancel: (id: number) => apiClient.post(`/sales/subscriptions/${id}/cancel/`),
   bill: (id: number, data?: any) => apiClient.post(`/sales/subscriptions/${id}/bill/`, data || {}),
   billings: (id: number) => apiClient.get(`/sales/subscriptions/${id}/billings/`),
+  deliveries: (id: number, params?: Record<string, any>) =>
+    apiClient.get(`/sales/subscriptions/${id}/deliveries/`, params),
+  createDelivery: (id: number, data: any) =>
+    apiClient.post(`/sales/subscriptions/${id}/deliveries/create/`, data),
+  deliveryDetail: (id: number) => apiClient.get(`/sales/deliveries/${id}/`),
+  updateDelivery: (id: number, data: any) =>
+    apiClient.put(`/sales/deliveries/${id}/update/`, data),
+  deleteDelivery: (id: number) => apiClient.delete(`/sales/deliveries/${id}/delete/`),
+  deliver: (id: number) => apiClient.post(`/sales/deliveries/${id}/deliver/`),
+  respond: (id: number) => apiClient.post(`/sales/deliveries/${id}/respond/`),
+  resolve: (id: number) => apiClient.post(`/sales/deliveries/${id}/resolve/`),
+  review: (id: number) => apiClient.post(`/sales/deliveries/${id}/review/`),
+  cancelDelivery: (id: number) => apiClient.post(`/sales/deliveries/${id}/cancel/`),
 };
 
 // ---------------------------------------------------------------------------

@@ -1101,7 +1101,10 @@ class CommissionLine(models.Model):
 # ---------------------------------------------------------------------------
 
 def _unique_sla_code(name):
-    base = ''.join(ch for ch in (name or '').strip().upper() if ch.isalnum())[:12] or 'SLA'
+    base = ''.join(
+        ch for ch in (name or '').strip().upper()
+        if ch.isascii() and ch.isalnum()
+    )[:12] or 'SLA'
     code = base
     index = 1
     while ServiceLevelPlan.objects.filter(code=code).exists():

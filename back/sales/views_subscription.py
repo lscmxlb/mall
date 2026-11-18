@@ -1,4 +1,4 @@
-"""M3-7 订阅 API：订阅类型维护与订阅起租/暂停/恢复/取消/计费。"""
+"""M3-7 订阅 API：SLA、订阅类型、订阅起租/暂停/恢复/取消/计费、交付记录。"""
 from django.db.models import Q
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
@@ -11,9 +11,19 @@ from products.models import Product
 from roles.permissions import require_permission
 
 from . import subscription_services as services
-from .models import Subscription, SubscriptionType
+from .models import (
+    ServiceLevelPlan,
+    Subscription,
+    SubscriptionDelivery,
+    SubscriptionType,
+)
 from .serializers_subscription import (
+    ServiceLevelPlanSerializer,
+    ServiceLevelPlanWriteSerializer,
     SubscriptionBillingSerializer,
+    SubscriptionDeliverySerializer,
+    SubscriptionDeliveryUpdateSerializer,
+    SubscriptionDeliveryWriteSerializer,
     SubscriptionListSerializer,
     SubscriptionSerializer,
     SubscriptionTypeSerializer,
@@ -23,12 +33,30 @@ from .serializers_subscription import (
 )
 
 
+def _get_sla(pk):
+    return ServiceLevelPlan.objects.filter(pk=pk).first()
+
+
 def _get_type(pk):
     return SubscriptionType.objects.filter(pk=pk).first()
 
 
 def _get_subscription(pk, user):
-    return Subscription.objects.for_user(user).filter(pk=pk).first()
+    return (
+        Subscription.objects.for_user(user)
+        .select_related('partner', 'subscription_type', 'subscription_type__sla', 'sla')
+        .filter(pk=pk)
+        .first()
+    )
+
+
+def _get_delivery(pk, user):
+    return (
+        SubscriptionDelivery.objects.for_user(user)
+        .select_related('subscription', 'sla', 'invoice', 'billing')
+        .filter(pk=pk)
+        .first()
+    )
 
 
 def _resolve_product(pk):
@@ -59,6 +87,96 @@ def _resolve_currency(pk):
     return currency, None
 
 
+def _resolve_sla(pk):
+    sla = ServiceLevelPlan.objects.filter(pk=pk).first()
+    if sla is None:
+        return None, Response({'error': '服务级别不存在'}, status=status.HTTP_400_BAD_REQUEST)
+    return sla, None
+
+
+# ---------------------------------------------------------------------------
+# 服务级别协议（SLA）
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:sla:view')
+def sla_list(request):
+    qs = ServiceLevelPlan.objects.all()
+    active = request.GET.get('is_active')
+    if active in ('true', 'false'):
+        qs = qs.filter(is_active=active == 'true')
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q))
+
+    page = int(request.GET.get('page', 1))
+    page_size = int(request.GET.get('page_size', 20))
+    start = (page - 1) * page_size
+    serialized = ServiceLevelPlanSerializer(qs[start:start + page_size], many=True)
+    return Response({
+        'count': qs.count(), 'page': page, 'page_size': page_size,
+        'results': serialized.data,
+    })
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:sla:create')
+def sla_create(request):
+    serializer = ServiceLevelPlanWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        plan = services.create_service_level_plan(
+            **serializer.validated_data, operator=request.user,
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ServiceLevelPlanSerializer(plan).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:sla:view')
+def sla_detail(request, pk):
+    plan = _get_sla(pk)
+    if plan is None:
+        return Response({'error': '服务级别不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(ServiceLevelPlanSerializer(plan).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:sla:update')
+def sla_update(request, pk):
+    plan = _get_sla(pk)
+    if plan is None:
+        return Response({'error': '服务级别不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = ServiceLevelPlanWriteSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        plan = services.update_service_level_plan(plan, **serializer.validated_data)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(ServiceLevelPlanSerializer(plan).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:sla:delete')
+def sla_delete(request, pk):
+    plan = _get_sla(pk)
+    if plan is None:
+        return Response({'error': '服务级别不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        services.delete_service_level_plan(plan)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 # ---------------------------------------------------------------------------
 # 订阅类型
 # ---------------------------------------------------------------------------
@@ -67,7 +185,7 @@ def _resolve_currency(pk):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('sales:subscription_type:view')
 def type_list(request):
-    qs = SubscriptionType.objects.select_related('product')
+    qs = SubscriptionType.objects.select_related('product', 'sla')
     active = request.GET.get('is_active')
     if active in ('true', 'false'):
         qs = qs.filter(is_active=active == 'true')
@@ -96,13 +214,18 @@ def type_create(request):
     product, error = _resolve_product(data['product_id'])
     if error:
         return error
+    sla = None
+    if data.get('sla_id'):
+        sla, error = _resolve_sla(data['sla_id'])
+        if error:
+            return error
     try:
         subscription_type = services.create_type(
             name=data['name'], product=product, period_unit=data['period_unit'],
             period_count=data['period_count'], price=data['price'],
             tax_rate=data['tax_rate'], auto_renew=data['auto_renew'],
             is_active=data['is_active'], note=data.get('note', ''),
-            operator=request.user,
+            operator=request.user, billing_basis=data['billing_basis'], sla=sla,
         )
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -138,9 +261,17 @@ def type_update(request, pk):
         if error:
             return error
         kwargs['product'] = product
+    if 'sla_id' in data:
+        if data['sla_id'] is None:
+            kwargs['sla'] = None
+        else:
+            sla, error = _resolve_sla(data['sla_id'])
+            if error:
+                return error
+            kwargs['sla'] = sla
     for field in (
         'name', 'period_unit', 'period_count', 'price', 'tax_rate',
-        'auto_renew', 'is_active', 'note',
+        'auto_renew', 'is_active', 'note', 'billing_basis',
     ):
         if field in data:
             kwargs[field] = data[field]
@@ -175,7 +306,7 @@ def type_delete(request, pk):
 def subscription_list(request):
     qs = (
         Subscription.objects.for_user(request.user)
-        .select_related('partner', 'subscription_type', 'currency')
+        .select_related('partner', 'subscription_type', 'subscription_type__sla', 'sla', 'currency')
     )
     sub_status = request.GET.get('status')
     if sub_status:
@@ -225,12 +356,18 @@ def subscription_create(request):
         currency, error = _resolve_currency(data['currency_id'])
         if error:
             return error
+    sla = None
+    if data.get('sla_id'):
+        sla, error = _resolve_sla(data['sla_id'])
+        if error:
+            return error
     try:
         subscription = services.create_subscription(
             partner=partner, subscription_type=subscription_type,
             start_date=data['start_date'], quantity=data['quantity'],
             end_date=data.get('end_date'), auto_renew=data.get('auto_renew'),
             currency=currency, note=data.get('note', ''), operator=request.user,
+            sla=sla,
         )
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -259,10 +396,18 @@ def subscription_update(request, pk):
     serializer = SubscriptionUpdateSerializer(data=request.data, partial=True)
     if not serializer.is_valid():
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    fields = dict(serializer.validated_data)
+    if 'sla_id' in fields:
+        sla_id = fields.pop('sla_id')
+        if sla_id is None:
+            fields['sla'] = None
+        else:
+            sla, error = _resolve_sla(sla_id)
+            if error:
+                return error
+            fields['sla'] = sla
     try:
-        subscription = services.update_subscription(
-            subscription, **serializer.validated_data,
-        )
+        subscription = services.update_subscription(subscription, **fields)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     return Response(SubscriptionSerializer(subscription).data)
@@ -344,3 +489,162 @@ def subscription_billings(request, pk):
         'count': billings.count(),
         'results': SubscriptionBillingSerializer(billings, many=True).data,
     })
+
+
+# ---------------------------------------------------------------------------
+# 交付记录（SubscriptionDelivery）
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:view')
+def subscription_deliveries(request, pk):
+    subscription = _get_subscription(pk, request.user)
+    if subscription is None:
+        return Response({'error': '订阅不存在'}, status=status.HTTP_404_NOT_FOUND)
+    qs = subscription.deliveries.select_related('sla', 'invoice', 'billing')
+    delivery_status = request.GET.get('status')
+    if delivery_status:
+        qs = qs.filter(status=delivery_status)
+    sla_state = request.GET.get('sla_state')
+    if sla_state:
+        qs = qs.filter(sla_state=sla_state)
+    qs = qs.order_by('-period_start', '-id')
+    return Response({
+        'count': qs.count(),
+        'results': SubscriptionDeliverySerializer(qs, many=True).data,
+    })
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def subscription_delivery_create(request, pk):
+    subscription = _get_subscription(pk, request.user)
+    if subscription is None:
+        return Response({'error': '订阅不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = SubscriptionDeliveryWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    sla = None
+    if data.get('sla_id'):
+        sla, error = _resolve_sla(data['sla_id'])
+        if error:
+            return error
+    try:
+        delivery = services.create_delivery(
+            subscription=subscription,
+            period_start=data['period_start'],
+            period_end=data['period_end'],
+            description=data.get('description', ''),
+            quantity=data['quantity'],
+            downtime_hours=data['downtime_hours'],
+            sla=sla,
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        SubscriptionDeliverySerializer(delivery).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:view')
+def delivery_detail(request, pk):
+    delivery = _get_delivery(pk, request.user)
+    if delivery is None:
+        return Response({'error': '交付记录不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(SubscriptionDeliverySerializer(delivery).data)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_update(request, pk):
+    delivery = _get_delivery(pk, request.user)
+    if delivery is None:
+        return Response({'error': '交付记录不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = SubscriptionDeliveryUpdateSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    fields = dict(serializer.validated_data)
+    if 'sla_id' in fields:
+        sla_id = fields.pop('sla_id')
+        if sla_id is None:
+            fields['sla'] = None
+        else:
+            sla, error = _resolve_sla(sla_id)
+            if error:
+                return error
+            fields['sla'] = sla
+    try:
+        delivery = services.update_delivery(delivery, **fields)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(SubscriptionDeliverySerializer(delivery).data)
+
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_delete(request, pk):
+    delivery = _get_delivery(pk, request.user)
+    if delivery is None:
+        return Response({'error': '交付记录不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        services.delete_delivery(delivery)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _delivery_action_response(pk, user, action):
+    delivery = _get_delivery(pk, user)
+    if delivery is None:
+        return Response({'error': '交付记录不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        delivery = action(delivery)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    delivery.refresh_from_db()
+    return Response(SubscriptionDeliverySerializer(delivery).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_mark_delivered(request, pk):
+    return _delivery_action_response(pk, request.user, services.mark_delivery_delivered)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_respond(request, pk):
+    return _delivery_action_response(pk, request.user, services.respond_delivery)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_resolve(request, pk):
+    return _delivery_action_response(pk, request.user, services.resolve_delivery)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_review(request, pk):
+    return _delivery_action_response(
+        pk, request.user, lambda row: services.review_delivery_sla(row, operator=request.user),
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:delivery:manage')
+def delivery_cancel(request, pk):
+    return _delivery_action_response(pk, request.user, services.cancel_delivery)

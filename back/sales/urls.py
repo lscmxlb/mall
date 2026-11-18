@@ -70,6 +70,28 @@ urlpatterns = [
         'pos/terminals/<int:pk>/delete/', views_pos.terminal_delete,
         name='sales_pos_terminal_delete',
     ),
+    path(
+        'pos/terminals/<int:pk>/keys/', views_pos.terminal_keys,
+        name='sales_pos_terminal_keys',
+    ),
+    # POS 键位布局
+    path('pos/key-layouts/', views_pos.key_layout_list, name='sales_pos_key_layout_list'),
+    path(
+        'pos/key-layouts/create/', views_pos.key_layout_create,
+        name='sales_pos_key_layout_create',
+    ),
+    path(
+        'pos/key-layouts/<int:pk>/', views_pos.key_layout_detail,
+        name='sales_pos_key_layout_detail',
+    ),
+    path(
+        'pos/key-layouts/<int:pk>/update/', views_pos.key_layout_update,
+        name='sales_pos_key_layout_update',
+    ),
+    path(
+        'pos/key-layouts/<int:pk>/delete/', views_pos.key_layout_delete,
+        name='sales_pos_key_layout_delete',
+    ),
     # POS 班次
     path('pos/shifts/', views_pos.shift_list, name='sales_pos_shift_list'),
     path('pos/shifts/open/', views_pos.shift_open, name='sales_pos_shift_open'),
@@ -81,6 +103,17 @@ urlpatterns = [
     path('pos/orders/checkout/', views_pos.pos_checkout, name='sales_pos_checkout'),
     path('pos/orders/<int:pk>/', views_pos.pos_order_detail, name='sales_pos_order_detail'),
     path('pos/orders/<int:pk>/receipt/', views_pos.pos_receipt, name='sales_pos_receipt'),
+    path('pos/orders/<int:pk>/sync/', views_pos.pos_order_sync, name='sales_pos_order_sync'),
+    # POS 在线收款通道
+    path('pos/gateways/', views_pos.pos_gateways, name='sales_pos_gateways'),
+    path(
+        'pos/payments/<int:pk>/query/', views_pos.pos_payment_query,
+        name='sales_pos_payment_query',
+    ),
+    path(
+        'pos/payments/<int:pk>/cancel/', views_pos.pos_payment_cancel,
+        name='sales_pos_payment_cancel',
+    ),
     # 佣金规则
     path('commission-rules/', views_commission.rule_list, name='sales_commission_rule_list'),
     path(
@@ -124,6 +157,27 @@ urlpatterns = [
     path(
         'commission-runs/<int:pk>/delete/', views_commission.run_delete,
         name='sales_commission_run_delete',
+    ),
+    # 服务级别协议（SLA）
+    path(
+        'service-level-plans/', views_subscription.sla_list,
+        name='sales_service_level_plan_list',
+    ),
+    path(
+        'service-level-plans/create/', views_subscription.sla_create,
+        name='sales_service_level_plan_create',
+    ),
+    path(
+        'service-level-plans/<int:pk>/', views_subscription.sla_detail,
+        name='sales_service_level_plan_detail',
+    ),
+    path(
+        'service-level-plans/<int:pk>/update/', views_subscription.sla_update,
+        name='sales_service_level_plan_update',
+    ),
+    path(
+        'service-level-plans/<int:pk>/delete/', views_subscription.sla_delete,
+        name='sales_service_level_plan_delete',
     ),
     # 订阅类型
     path(
@@ -186,6 +240,48 @@ urlpatterns = [
     path(
         'subscriptions/<int:pk>/billings/', views_subscription.subscription_billings,
         name='sales_subscription_billings',
+    ),
+    # 订阅交付记录
+    path(
+        'subscriptions/<int:pk>/deliveries/', views_subscription.subscription_deliveries,
+        name='sales_subscription_delivery_list',
+    ),
+    path(
+        'subscriptions/<int:pk>/deliveries/create/',
+        views_subscription.subscription_delivery_create,
+        name='sales_subscription_delivery_create',
+    ),
+    path(
+        'deliveries/<int:pk>/', views_subscription.delivery_detail,
+        name='sales_delivery_detail',
+    ),
+    path(
+        'deliveries/<int:pk>/update/', views_subscription.delivery_update,
+        name='sales_delivery_update',
+    ),
+    path(
+        'deliveries/<int:pk>/delete/', views_subscription.delivery_delete,
+        name='sales_delivery_delete',
+    ),
+    path(
+        'deliveries/<int:pk>/deliver/', views_subscription.delivery_mark_delivered,
+        name='sales_delivery_mark_delivered',
+    ),
+    path(
+        'deliveries/<int:pk>/respond/', views_subscription.delivery_respond,
+        name='sales_delivery_respond',
+    ),
+    path(
+        'deliveries/<int:pk>/resolve/', views_subscription.delivery_resolve,
+        name='sales_delivery_resolve',
+    ),
+    path(
+        'deliveries/<int:pk>/review/', views_subscription.delivery_review,
+        name='sales_delivery_review',
+    ),
+    path(
+        'deliveries/<int:pk>/cancel/', views_subscription.delivery_cancel,
+        name='sales_delivery_cancel',
     ),
     # 营销渠道
     path('channels/', views_marketing.channel_list, name='sales_channel_list'),

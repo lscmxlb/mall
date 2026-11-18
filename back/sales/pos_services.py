@@ -212,10 +212,10 @@ def _normalize_payments(payments, *, total):
         if tendered < amount:
             raise ValueError('实收/付款额不能小于应收金额')
         row_change = _money(tendered - amount)
-        if method != PosPayment.Method.CASH and row_change > 0:
-            raise ValueError('仅现金支付支持找零')
         if gateway and row_change > 0:
             raise ValueError('在线收款不能找零')
+        if method != PosPayment.Method.CASH and row_change > 0:
+            raise ValueError('仅现金支付支持找零')
         prepared.append({
             'method': method,
             'gateway': gateway,
@@ -407,7 +407,7 @@ def close_shift(shift, *, counted_cash, operator=None, note=''):
 @transaction.atomic
 def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=None,
              doc_date=None, conversion_rate=Decimal('1'), note='',
-             tenant=None, notify_url='', client_ip=''):
+             tenant=None, notify_base='', client_ip=''):
     """完成一笔 POS 销售：出库 → 开票 → 按支付方式收款核销。
 
     在线收款行（带 `gateway`）只登记为待确认并向下调通道下单，返回的唤起参数落在
@@ -444,6 +444,8 @@ def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=N
     prepared_payments, promised_total, change_amount, settled_total = _normalize_payments(
         payments, total=totals['total_amount'],
     )
+    if tenant is None and any(row['gateway'] for row in prepared_payments):
+        raise ValueError('在线收款需要租户上下文（请通过租户域名访问收银台）')
 
     order = PosOrder.objects.create(
         shift=shift,
@@ -518,7 +520,27 @@ def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=N
     if receivable is None:
         raise ValueError('POS 开票后未生成应收账款')
 
-    for row in prepared_payments:
+    for index, row in enumerate(prepared_payments, start=1):
+        if row['gateway']:
+            pos_payment = PosPayment.objects.create(
+                order=order, method=row['method'], amount=row['amount'],
+                tendered=row['tendered'], change=Decimal('0'),
+                status=PosPayment.Status.PENDING, gateway=row['gateway'],
+                out_trade_no=f'{order.code}-{index:02d}'[:64],
+                reference=row['reference'],
+            )
+            notify_url = (
+                f'{notify_base.rstrip("/")}/api/service-plugins/callback/'
+                f'{row["gateway"]}/'
+                if notify_base else ''
+            )
+            result = pos_gateway.begin_payment(
+                pos_payment, tenant=tenant, notify_url=notify_url, client_ip=client_ip,
+            )
+            pos_payment.pay_params = result.get('pay_params') or {}
+            pos_payment.transaction_id = result.get('transaction_id') or ''
+            pos_payment.save(update_fields=['pay_params', 'transaction_id'])
+            continue
         payment = create_payment(
             direction=Payment.Direction.RECEIVE,
             partner=customer,
@@ -544,6 +566,359 @@ def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=N
     order.invoice = invoice
     order.save(update_fields=['inout', 'invoice', 'updated_at'])
     return order
+
+
+# ---------------------------------------------------------------------------
+# 在线收款（带通道的待确认行 → 查单 → 落财务收款）
+# ---------------------------------------------------------------------------
+
+def _order_receivable(order):
+    invoice = order.invoice
+    if invoice is None:
+        raise ValueError('POS 销售单未关联发票，无法落账')
+    receivable = getattr(invoice, 'receivable', None)
+    if receivable is None:
+        raise ValueError('POS 销售单未生成应收，无法落账')
+    return receivable
+
+
+@transaction.atomic
+def settle_online_payment(pos_payment, *, tenant=None, operator=None):
+    """查单并在已支付时落财务收款/核销应收；未支付只回状态不落账。
+
+    幂等：已确认的收款行直接返回（`already=True`），重复轮询不会重复建收款单。
+    通道金额与登记金额不一致时拒绝落账（`pos_gateway.query_payment` 已校验）。
+    """
+    row = (
+        PosPayment.objects.select_for_update()
+        .select_related('order__invoice', 'order__customer')
+        .get(pk=pos_payment.pk)
+    )
+    if not row.gateway:
+        raise ValueError('该收款行不是在线收款，无需查单')
+    if row.status == PosPayment.Status.PAID:
+        return row, {'paid': True, 'already': True, 'trade_state': 'SUCCESS'}
+    if row.status != PosPayment.Status.PENDING:
+        raise ValueError(f'当前收款状态（{row.get_status_display()}）不能查单')
+
+    result = pos_gateway.query_payment(row, tenant=tenant)
+    if not result['paid']:
+        if result.get('transaction_id'):
+            row.transaction_id = result['transaction_id']
+            row.save(update_fields=['transaction_id'])
+        return row, {
+            'paid': False, 'already': False,
+            'trade_state': result.get('trade_state', ''),
+        }
+
+    order = PosOrder.objects.select_for_update().get(pk=row.order_id)
+    receivable = _order_receivable(order)
+    payment = create_payment(
+        direction=Payment.Direction.RECEIVE,
+        partner=order.customer,
+        amount=row.amount,
+        method=_FINANCE_METHOD[row.method],
+        doc_date=order.doc_date,
+        operator=operator,
+        schema=default_schema(),
+        currency=order.currency,
+        conversion_rate=order.conversion_rate,
+        reference=row.reference or result.get('transaction_id') or row.out_trade_no,
+        note=f'POS {order.code} 在线收款 {row.get_method_display()}',
+        allocations=[{'receivable': receivable, 'amount': row.amount}],
+        auto_complete=True,
+    )
+    row.finance_payment = payment
+    row.status = PosPayment.Status.PAID
+    row.transaction_id = result.get('transaction_id') or row.transaction_id
+    row.settled_at = timezone.now()
+    row.save(update_fields=[
+        'finance_payment', 'status', 'transaction_id', 'settled_at',
+    ])
+    order.paid_amount = _money((order.paid_amount or 0) + row.amount)
+    order.save(update_fields=['paid_amount', 'updated_at'])
+    return row, {
+        'paid': True, 'already': False,
+        'trade_state': result.get('trade_state', 'SUCCESS'),
+    }
+
+
+@transaction.atomic
+def cancel_online_payment(pos_payment, *, operator=None, reason=''):
+    """撤销待确认的在线收款行；应收保持未收（客户欠款），不影响已出库/开票。"""
+    row = PosPayment.objects.select_for_update().get(pk=pos_payment.pk)
+    if not row.gateway:
+        raise ValueError('该收款行不是在线收款，无需撤销')
+    if row.status == PosPayment.Status.CANCELLED:
+        return row
+    if row.status != PosPayment.Status.PENDING:
+        raise ValueError(f'当前收款状态（{row.get_status_display()}）不能撤销')
+    row.status = PosPayment.Status.CANCELLED
+    row.reference = (f'{row.reference} 撤销：{reason}' if reason else row.reference)[:100]
+    row.save(update_fields=['status', 'reference'])
+    return row
+
+
+def sync_order_online_payments(order, *, tenant=None, operator=None):
+    """批量查单该 POS 单的待确认收款行（前端轮询用），单行失败不影响其他行。"""
+    results = []
+    pending = order.payments.filter(
+        status=PosPayment.Status.PENDING,
+    ).exclude(gateway='').order_by('id')
+    for row in pending:
+        try:
+            row, result = settle_online_payment(row, tenant=tenant, operator=operator)
+        except ValueError as exc:
+            results.append({
+                'payment': row.id, 'paid': False, 'error': str(exc),
+            })
+            continue
+        results.append({
+            'payment': row.id, 'paid': result['paid'],
+            'already': result['already'], 'trade_state': result.get('trade_state', ''),
+            'status': row.status,
+        })
+    order.refresh_from_db(fields=['paid_amount'])
+    return {
+        'results': results,
+        'pending_count': order.payments.filter(status=PosPayment.Status.PENDING).count(),
+        'paid_amount': _money(order.paid_amount),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 键位布局（对标 C_POSKeyLayout / C_POSKey）
+# ---------------------------------------------------------------------------
+
+def _key_sku(row):
+    from products.models import Sku as _Sku
+
+    sku = row.get('sku')
+    if sku is not None:
+        return sku
+    sku_id = row.get('sku_id')
+    if sku_id:
+        sku = _Sku.objects.filter(pk=sku_id).first()
+        if sku is None:
+            raise ValueError(f'SKU 不存在：{sku_id}')
+        return sku
+    return None
+
+
+def _key_layout_target(row):
+    layout = row.get('target_layout')
+    if layout is not None:
+        return layout
+    layout_id = row.get('target_layout_id')
+    if layout_id:
+        layout = PosKeyLayout.objects.filter(pk=layout_id).first()
+        if layout is None:
+            raise ValueError(f'跳转布局不存在：{layout_id}')
+        return layout
+    return None
+
+
+def _key_default_name(row):
+    action = row.get('action') or PosKey.Action.PRODUCT
+    if action == PosKey.Action.PRODUCT:
+        sku = _key_sku(row)
+        if sku is not None and sku.product is not None:
+            return sku.product.title or sku.code
+        return '商品'
+    if action == PosKey.Action.PAYMENT:
+        method = row.get('payment_method') or ''
+        labels = dict(PosPayment.Method.choices)
+        return labels.get(method, '支付')
+    labels = dict(PosKey.Action.choices)
+    return labels.get(action, action)
+
+
+def _validate_key(row, *, columns, index):
+    action = row.get('action') or PosKey.Action.PRODUCT
+    if action not in PosKey.Action.values:
+        raise ValueError(f'不支持的按键动作：{action}')
+    sku = _key_sku(row)
+    payment_method = (row.get('payment_method') or '').strip()
+    value = str(row.get('value') or '').strip()
+    target = _key_layout_target(row)
+    if action == PosKey.Action.PRODUCT and sku is None:
+        raise ValueError('商品键必须选择 SKU')
+    if action == PosKey.Action.PAYMENT:
+        if payment_method not in PosPayment.Method.values:
+            raise ValueError('支付键必须选择有效支付方式')
+    if action == PosKey.Action.DISCOUNT:
+        try:
+            percent = Decimal(value)
+        except Exception as exc:
+            raise ValueError('折扣键的按钮值必须是折后百分比（如 90）') from exc
+        if not (0 < percent <= 100):
+            raise ValueError('折扣键百分比应在 (0, 100] 之间')
+    if action == PosKey.Action.QUANTITY:
+        try:
+            step = Decimal(value)
+        except Exception as exc:
+            raise ValueError('数量键的按钮值必须是数字步长') from exc
+        if step == 0:
+            raise ValueError('数量键步长不能为 0')
+    if action == PosKey.Action.NAVIGATE and target is None:
+        raise ValueError('切换布局键必须指定目标布局')
+    span = int(row.get('span') or 1)
+    if span < 1 or span > columns:
+        raise ValueError(f'占列数应在 1~{columns} 之间')
+    quantity = row.get('quantity', 1)
+    if quantity is None:
+        quantity = 1
+    seq = row.get('seq') or index
+    return {
+        'seq': int(seq),
+        'name': (row.get('name') or _key_default_name({**row, 'action': action}))[:100],
+        'action': action,
+        'sku': sku,
+        'payment_method': payment_method if action == PosKey.Action.PAYMENT else '',
+        'quantity': quantity,
+        'value': value,
+        'target_layout': target,
+        'span': span,
+        'shortcut': (row.get('shortcut') or '')[:20],
+        'is_active': bool(row.get('is_active', True)),
+        'note': (row.get('note') or '')[:300],
+    }
+
+
+def _replace_keys(layout, keys):
+    """整体重建布局按键：按数组顺序落 seq，校验通过后先删后建（编辑器提交口径）。"""
+    prepared = [
+        _validate_key(row, columns=layout.columns, index=index)
+        for index, row in enumerate(keys or [], start=1)
+    ]
+    seqs = [row['seq'] for row in prepared]
+    if len(seqs) != len(set(seqs)):
+        raise ValueError('按键位置（seq）不能重复')
+    layout.keys.all().delete()
+    for row in prepared:
+        PosKey.objects.create(layout=layout, **row)
+
+
+@transaction.atomic
+def create_key_layout(*, name, columns=5, is_default=False, is_active=True,
+                      note='', keys=None, operator=None):
+    if not (name or '').strip():
+        raise ValueError('布局名称不能为空')
+    columns = int(columns or 5)
+    if columns < 1 or columns > 12:
+        raise ValueError('网格列数应在 1~12 之间')
+    if is_default:
+        PosKeyLayout.objects.filter(is_default=True).update(is_default=False)
+    layout = PosKeyLayout.objects.create(
+        name=name.strip(), columns=columns, is_default=bool(is_default),
+        is_active=is_active, note=note or '', created_by=operator,
+    )
+    if keys is not None:
+        _replace_keys(layout, keys)
+    return layout
+
+
+@transaction.atomic
+def update_key_layout(layout, *, name=None, columns=None, is_default=None,
+                      is_active=None, note=None, keys=None):
+    layout = PosKeyLayout.objects.select_for_update().get(pk=layout.pk)
+    if name is not None:
+        if not name.strip():
+            raise ValueError('布局名称不能为空')
+        layout.name = name.strip()
+    if columns is not None:
+        columns = int(columns)
+        if columns < 1 or columns > 12:
+            raise ValueError('网格列数应在 1~12 之间')
+        layout.columns = columns
+    if is_default is not None:
+        if is_default:
+            PosKeyLayout.objects.filter(is_default=True).exclude(pk=layout.pk).update(
+                is_default=False,
+            )
+        layout.is_default = bool(is_default)
+    if is_active is not None:
+        layout.is_active = is_active
+    if note is not None:
+        layout.note = note[:300]
+    layout.save()
+    if keys is not None:
+        _replace_keys(layout, keys)
+    return layout
+
+
+@transaction.atomic
+def delete_key_layout(layout):
+    layout = PosKeyLayout.objects.select_for_update().get(pk=layout.pk)
+    if layout.terminals.exists():
+        raise ValueError('该布局已被收银终端使用，不能删除')
+    if layout.incoming_keys.exists():
+        raise ValueError('该布局被其他布局的切换键引用，不能删除')
+    layout.delete()
+
+
+def _key_payload(key):
+    sku = key.sku
+    return {
+        'id': key.id,
+        'seq': key.seq,
+        'name': key.name,
+        'action': key.action,
+        'action_display': key.get_action_display(),
+        'sku': sku.id if sku else None,
+        'sku_code': sku.code if sku else '',
+        'product_title': sku.product.title if sku and sku.product else '',
+        'sku_price': str(sku.price) if sku else '',
+        'payment_method': key.payment_method,
+        'quantity': str(key.quantity),
+        'value': key.value,
+        'target_layout': key.target_layout_id,
+        'target_layout_code': (
+            key.target_layout.code if key.target_layout else ''
+        ),
+        'span': key.span,
+        'shortcut': key.shortcut,
+        'is_active': key.is_active,
+        'note': key.note,
+    }
+
+
+def layout_payload(layout, *, with_keys=True):
+    return {
+        'id': layout.id,
+        'code': layout.code,
+        'name': layout.name,
+        'columns': layout.columns,
+        'is_default': layout.is_default,
+        'is_active': layout.is_active,
+        'note': layout.note,
+        'keys': (
+            [_key_payload(key) for key in layout.keys.select_related(
+                'sku__product', 'target_layout',
+            ).filter(is_active=True).order_by('seq', 'id')]
+            if with_keys else []
+        ),
+    }
+
+
+def terminal_key_layout(terminal):
+    """终端当前生效的按键网格：绑定的布局优先，否则全局默认；停用/无布局回空。"""
+    layout = (
+        terminal.key_layout
+        or PosKeyLayout.objects.filter(is_default=True, is_active=True).first()
+    )
+    if layout is None or not layout.is_active:
+        return {
+            'layout': None, 'columns': 5, 'keys': [],
+            'fallback': False,
+        }
+    return {
+        'layout': layout_payload(layout, with_keys=False),
+        'columns': layout.columns,
+        'keys': layout_payload(layout)['keys'],
+        'fallback': terminal.key_layout_id is None,
+    }
+
 
 
 def _next_sales_invoice_no():
@@ -577,11 +952,18 @@ def receipt_text(order):
     out.append(f'税额：{order.tax_amount}')
     out.append(f'合计：{order.total_amount}')
     out.append('-' * 40)
+    pending_total = Decimal('0')
     for payment in order.payments.all():
+        if payment.status == PosPayment.Status.PENDING:
+            pending_total += payment.amount
+            out.append(f'{payment.get_method_display()}：{payment.amount}（待确认）')
+            continue
         out.append(f'{payment.get_method_display()}：{payment.amount}')
         if payment.change:
             out.append(f'  实收 {payment.tendered}  找零 {payment.change}')
     out.append(f'实收合计：{order.paid_amount}')
+    if pending_total:
+        out.append(f'在线待确认：{_money(pending_total)}')
     out.append(f'找零：{order.change_amount}')
     out.append('-' * 40)
     out.append('谢谢惠顾，欢迎再次光临！')

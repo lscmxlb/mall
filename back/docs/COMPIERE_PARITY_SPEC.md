@@ -616,9 +616,9 @@ accounting.post(doc):
 | M_PriceList(+Version)/M_ProductPrice | `PriceList` / `PriceListVersion` / `ProductPrice` | 价目表：采购/销售/版本/有效期 |
 | M_DiscountSchema(+Break/Line) | `DiscountSchema` | 折扣表：阶梯/按品类/按伙伴 |
 | C_Invoice(AR)(+Line/Tax/PaySchedule/Schedule) | `accounting.Invoice`(sales) / `InvoiceLine` | 销售发票：复用统一发票；行/税/付款计划；`is_return` 红字 |
-| C_POS(+Key/KeyLayout) | `POS` / `POSKey` / `POSKeyLayout` | POS 收银[增强：3.02 结账空壳需自研] |
+| C_POS(+Key/KeyLayout) | `PosTerminal` / `PosShift` / `PosOrder` / `PosKey` / `PosKeyLayout` | POS 收银[增强：3.02 结账空壳需自研]；键位布局与在线收款已补强 |
 | C_Commission(+Amt/Detail/Line/Run) | `Commission` / `CommissionRun` | 销售员佣金：规则→计算→佣金单 |
-| C_Subscription(+Type/Delivery) | `Subscription` / `SubscriptionType` | 订阅/服务级别 |
+| C_Subscription(+Type/Delivery) | `Subscription` / `SubscriptionType` / `ServiceLevelPlan` / `SubscriptionDelivery` | 订阅/服务级别：交付记录与 SLA 赔付抵扣 |
 | C_Campaign / C_Channel | `Campaign` / `Channel` | 营销战役/渠道 |
 | M_InOut(客户退货) | `InOut(customer_return)` + 红字 `Invoice` | 销售退货：回库 + 红字发票 + 应收冲减 |
 
@@ -626,8 +626,11 @@ accounting.post(doc):
 - **与商城 orders 的关系**：`orders`（B2C）保留；`SalesOrder`（B2B）新增。两者共用 `InOut/SalesInvoice/Receivable`。商城已收款订单交付后生成应收并自动核销。
 - **价格表**：物料挂销售/采购价目表，订单/发票取价按 `PriceListVersion` 有效期+伙伴折扣；`DiscountSchema` 阶梯折扣。
 - **POS[增强]**：Compiere 3.02 `SubCheckout` 是空壳，需自研完整收银：班次开班/收银/支付方式(现金/卡/微信)/现金抽屉/班结/小票打印。复用 `orders` 支付网关。
+- **POS 键位布局**（M4 补强，M3 遗留第 1 项）：`PosKeyLayout`（列数、全局默认部分唯一、启停用）+ `PosKey`（布局内 seq 唯一；商品/支付方式/折扣/数量/切换布局/结账/清屏七类动作，SKU、按下数量、按钮值、跳转布局、占列数、快捷键）；终端可绑定布局，未绑定时回退全局默认；收银台按布局渲染键位网格并支持快捷键与切布局。
+- **POS 在线收款**（M4 补强，M3 遗留第 7 项）：`PosPayment` 增通道/商户交易号/唤起参数/收款状态；`sales/pos_gateway.py` 将微信映射 `wechat_pay`、支付宝/银行卡映射 `yspay`，统一 H5 下单/查单与金额校验；结账时在线行只落 `pending` 并取唤起参数，查单成功后才建财务收款并核销应收（幂等），撤单保留应收，班结前须确认或撤销全部待确认在线收款。
 - **销售员佣金**：`Commission` 按销售员/品类/回款比例计算，`CommissionRun` 周期生成佣金单→应付。与 `settlement` 平台抽佣独立。
 - **订阅**：周期性服务/订阅计费，`Subscription` 到期 Celery 提醒/续费。
+- **订阅交付/SLA**（M4 补强，M3 遗留第 8 项）：`ServiceLevelPlan` 约定响应/解决时限、可用率与违约赔付比例，订阅类型可设默认、订阅可覆盖；`SubscriptionDelivery` 记录服务期、交付量、首次响应/解决时间与中断时长，`review` 判定达标/违约并计算赔付；计费依据支持「按周期」与「按交付数量」，未抵扣赔付在下期计费统一抵扣，净额为 0 时不生成发票但仍记台账。
 - **销售退货**（M3 补强）：对已完成销售发票按行部分/全部退货，生成 `InOut(customer_return)` 回库与红字销售发票；红字分录借收入/销项税、贷应收，税额取负；应收按未收金额冲减，已收清差额转客户退款应付（AP）；冲销红字回补应收并删除未付款退款应付；原发票存在完成退货时禁止冲销。
 - **报价/订单审批**（M3 补强）：`quotation`/`sales_order` 接入 `ApprovalPolicy`，条件支持金额/数量/折扣率/往来单位；命中时发出/确认返回 202 并保持草稿，审批通过后自动发出/确认，驳回留痕。
 - **分期开票计划**（M4 补强，M3 遗留第 4 项）：`sales.InvoiceSchedule` 按销售订单约定多期开票——`percent`（按明细数量比例分摊）与 `milestone`（按行给定里程碑数量）两种依据，`planned/invoiced/blocked/skipped` 四态；到期由 Celery beat `sales-invoice-schedule-due` 或页面「到期批量开票」出票，交付数量不足只转「待交付」不判失败，补够后自动复活；已开票/已取消行作为历史保留，重建计划从剩余最大期次接续。
@@ -640,16 +643,20 @@ accounting.post(doc):
 - [x] 价目表取价+阶梯折扣计算正确（含有效期/版本）。
 - [x] 销售员佣金计算与平台抽佣互不干扰。
 - [x] POS 开班→收银→班结 现金抽屉平衡，小票打印。
+- [x] POS 键位布局：布局/按键 CRUD、终端默认与绑定布局回退、收银台键位网格动作正确；在线收款只在下单成功后可查单，查单成功才落财务收款并核销应收，重复轮询幂等、撤单保留应收、班结拦截待确认行。
 - [x] 销售退货：红字销售发票 + 客户退货入库 + 应收冲减/已收清转退款应付，可退数量与冲销守卫正确。
 - [x] 报价单/销售订单命中审批策略时挂起待审（202），通过后自动发出/确认。
 - [x] 分期开票计划：按比例/按里程碑多期开票，到期出票、交付不足转待交付、补交付后复活，重复开票与超量计划被拒。
 - [x] 商城已收款订单交付后生成应收并自动核销，且不重复过账（凭证仍只有一张、不生成销售发票）。
+- [x] 订阅交付/SLA：交付记录状态机、响应/解决/中断判定、违约赔付在下期计费抵扣、净额 0 不生成发票、按交付数量计费与开票后回写交付状态。
 
 > 已验收（2026-11-16，M3-9）：`back/docs/test/m3_b2b_e2e.sh` 20 组 199 断言双跑幂等全绿——PR/RFQ 两条入口各转 PO、收货 20、挂单发票 20×6.00+13% 税（GRIR 100 / 进项税 15.60 / 价差 20 / 应付 135.60）与三单匹配价差、应付净额 120 付款核销；报价取价 100→95 折扣转单、出库 6 开票 570、收款核销；POS 终端取价与九折含税 203.40、找零 46.60、小票三要素、班结短款 −3.40；佣金 5% 回款 28.50 生成员工应付且平台抽佣台账 3/2/5 不变；订阅 300+6% 计费 318/暂停拒计费/恢复。
 >
 > 补强验收（2026-11-16，M3 遗留第 3/5 项）：`back/docs/test/m3_sales_return_e2e.sh` 12 组 79 断言双跑幂等全绿——报价 950 命中审批 202→通过自动 sent、转单 950 折扣命中 202→通过 confirmed；出库 2 开票 190→应收→收款；退货 1 红字 95 + 回库 + 退款应付 95，再退 1 合计 190、库存回 10；超退/红字再退/原票冲销（`invoice_has_returns`）均 400；既有 `m3_b2b_e2e.sh` 199 断言回归全绿。
 >
 > 补强验收（2026-11-18，M3 遗留第 4/6 项）：`back/docs/test/m4_schedule_ar_e2e.sh` 16 组 120 断言双跑幂等全绿——三期 30/30/40 建计划、比例合计 120% 与里程碑超量均 400；2038-01-20 批量到期只出首期 600（应收 600），基准日推进到 2038-02-20 第二期转待交付并在备注写明缺口（带「待交付：」前缀，出票成功后自动清除且不误删用户自填备注），补出库后复活开票 600、重复开票 400、取消期不可开；replace 重建保留 2 张已开票历史行、新行 seq 接续为 4；里程碑单按行 3 件开票 300、6 件转待交付；台账与订单概览的里程碑行按 `schedule_line_display` 批量取商品名回显「商品名 ×数量」（不再退化成「行 3 ×3」）；商城 B2C 下单支付 176 后交付生成应收 176 并自动收清（归集单位「商城买家」、回写商城单号），交付前后 `mall_order` 凭证均 1 张、收款借方仅一次、无额外销售发票，整单退款后应收删除。
+>
+> 补强验收（2026-11-18，M3 遗留第 1/7/8 项）：`sales` 单测 **181 项全绿**（POS 43、订阅 39）覆盖键位布局 CRUD/默认回退/动作校验、在线下单/查单幂等/金额不符拒付/撤单/班结拦截、SLA 判定与赔付抵扣/零额不出票/按交付计费；API 走真实 URL 与三段式权限；全量 42 标签 **1149 项 OK**、pytest 69 passed，`check` 0 issues、`makemigrations --check` 干净、四租户与控制库迁移及 admin 构建通过。
 
 ---
 

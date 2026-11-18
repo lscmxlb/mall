@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Button, Descriptions, Drawer, Empty, Form, Input, InputNumber, Modal,
-  Select, Space, Statistic, Table, Tabs, Tag, message,
+  Popconfirm, Select, Space, Statistic, Switch, Table, Tabs, Tag, message,
 } from 'antd';
 import {
-  DollarOutlined, FileTextOutlined, PlusOutlined, PrinterOutlined, ReloadOutlined,
-  ShoppingCartOutlined, StopOutlined,
+  AppstoreOutlined, DollarOutlined, FileTextOutlined, PlusOutlined, PrinterOutlined,
+  ReloadOutlined, ShoppingCartOutlined, StopOutlined, SyncOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
@@ -40,7 +40,15 @@ interface PayLine {
   amount: number;
   tendered?: number;
   reference?: string;
+  gateway?: string;
 }
+
+const PAY_STATUS_META: Record<string, { color: string; label: string }> = {
+  paid: { color: 'green', label: '已收款' },
+  pending: { color: 'orange', label: '待确认' },
+  failed: { color: 'red', label: '支付失败' },
+  cancelled: { color: 'default', label: '已撤销' },
+};
 
 const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
@@ -59,6 +67,13 @@ const PosCheckout: React.FC = () => {
   const [customerId, setCustomerId] = useState<number | undefined>();
   const [note, setNote] = useState('');
   const [checkingOut, setCheckingOut] = useState(false);
+
+  // 键位布局 / 在线收款通道
+  const [keys, setKeys] = useState<any[]>([]);
+  const [keyColumns, setKeyColumns] = useState(5);
+  const [layoutName, setLayoutName] = useState('');
+  const [gateways, setGateways] = useState<any[]>([]);
+  const [autoPoll, setAutoPoll] = useState(false);
 
   const [openShiftOpen, setOpenShiftOpen] = useState(false);
   const [openShiftForm] = Form.useForm();
@@ -131,6 +146,137 @@ const PosCheckout: React.FC = () => {
     }
   };
 
+  const loadGateways = async () => {
+    try {
+      const res = await posApi.gateways();
+      setGateways(res.data?.gateways || []);
+    } catch {
+      setGateways([]);
+    }
+  };
+
+  const applyLayoutData = (data: any) => {
+    setKeys((data?.keys || []).filter((k: any) => k.is_active !== false));
+    setKeyColumns(data?.columns || 5);
+    setLayoutName(data?.layout?.name || '');
+  };
+
+  const loadKeys = async (tid = terminalId) => {
+    if (!tid) {
+      setKeys([]);
+      return;
+    }
+    try {
+      const res = await posApi.terminalKeys(tid);
+      applyLayoutData(res.data);
+    } catch {
+      setKeys([]);
+    }
+  };
+
+  const addSkuWithQty = (
+    skuId: number, title: string, code: string, price: number, qty: number,
+  ) => {
+    setCart((prev) => {
+      const existing = prev.find((l) => l.sku_id === skuId);
+      if (existing) {
+        return prev.map((l) => (l.sku_id === skuId
+          ? { ...l, quantity: Number(l.quantity || 0) + qty }
+          : l));
+      }
+      return [
+        ...prev,
+        {
+          key: `${skuId}-${Date.now()}`,
+          sku_id: skuId,
+          sku_code: code,
+          title,
+          quantity: qty,
+          unit_price: price,
+          discount_percent: 0,
+          tax_rate: 0,
+        },
+      ];
+    });
+  };
+
+  const applyKey = async (k: any) => {
+    switch (k.action) {
+      case 'product': {
+        if (!k.sku) return;
+        const qty = Math.max(1, Math.round(Number(k.quantity || 1)));
+        addSkuWithQty(
+          k.sku, k.product_title || k.sku_code, k.sku_code || '',
+          Number(k.sku_price || 0), qty,
+        );
+        break;
+      }
+      case 'payment': {
+        const existing = payments.find((p) => p.method === k.payment_method);
+        if (existing) {
+          message.info(`已有「${k.name || existing.method}」支付行，可直接改金额`);
+          break;
+        }
+        const remaining = round2(Math.max(0, totals.total - paidTotal));
+        setPayments((prev) => [...prev, {
+          key: `p${Date.now()}`,
+          method: k.payment_method,
+          amount: remaining,
+        }]);
+        break;
+      }
+      case 'discount': {
+        if (!cart.length) {
+          message.warning('购物车为空，无法打折');
+          break;
+        }
+        const percent = Number(k.value);
+        if (!(percent > 0 && percent <= 100)) {
+          message.warning('折扣键配置无效');
+          break;
+        }
+        setCart((prev) => prev.map((l) => ({
+          ...l, discount_percent: round2(100 - percent),
+        })));
+        break;
+      }
+      case 'quantity': {
+        if (!cart.length) {
+          message.warning('购物车为空');
+          break;
+        }
+        const step = Number(k.value || 0);
+        const last = cart[cart.length - 1];
+        const nextQty = Math.max(1, Math.floor(Number(last.quantity || 0) + step));
+        updateCart(last.key, { quantity: nextQty });
+        break;
+      }
+      case 'navigate': {
+        if (!k.target_layout) break;
+        try {
+          const res = await posApi.keyLayoutDetail(k.target_layout);
+          applyLayoutData({
+            layout: res.data,
+            columns: res.data?.columns,
+            keys: res.data?.keys || [],
+          });
+        } catch (e: any) {
+          message.error(e?.message || '切换布局失败');
+        }
+        break;
+      }
+      case 'finish':
+        doCheckout();
+        break;
+      case 'cancel':
+        setCart([]);
+        setPayments([{ key: 'p1', method: 'cash', amount: 0 }]);
+        break;
+      default:
+        break;
+    }
+  };
+
   const loadOrders = async (p = 1) => {
     setOrdersLoading(true);
     try {
@@ -150,15 +296,31 @@ const PosCheckout: React.FC = () => {
 
   useEffect(() => {
     loadTerminals();
+    loadGateways();
   }, []);
 
   useEffect(() => {
     if (terminalId) {
       loadShift(terminalId);
       loadOrders(1);
+      loadKeys(terminalId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalId]);
+
+  const pendingPayments = useMemo(
+    () => (detail?.payments || []).filter((p: any) => p.status === 'pending'),
+    [detail],
+  );
+
+  useEffect(() => {
+    if (!autoPoll || !detailOpen || !detail?.id || !pendingPayments.length) {
+      return undefined;
+    }
+    const timer = setInterval(() => { syncOrder(detail.id, true); }, 6000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPoll, detailOpen, detail?.id, pendingPayments.length]);
 
   useEffect(() => {
     if (shift?.id) loadOrders(1);
@@ -266,7 +428,10 @@ const PosCheckout: React.FC = () => {
         payments: payments.map((p) => ({
           method: p.method,
           amount: p.amount,
-          tendered: p.tendered === undefined || p.tendered === null ? p.amount : p.tendered,
+          tendered: p.gateway
+            ? p.amount
+            : (p.tendered === undefined || p.tendered === null ? p.amount : p.tendered),
+          gateway: p.gateway || '',
           reference: p.reference || '',
         })),
       });
@@ -278,11 +443,65 @@ const PosCheckout: React.FC = () => {
       setCustomerId(undefined);
       loadShift();
       loadOrders(1);
-      if (order?.id) openReceipt(order);
+      const pending = (order?.payments || []).filter((p: any) => p.status === 'pending');
+      if (pending.length) {
+        message.info(`有 ${pending.length} 笔在线收款待确认，请顾客扫码支付后查单确认`);
+        openDetail(order);
+      } else if (order?.id) {
+        openReceipt(order);
+      }
     } catch (e: any) {
       message.error(e?.message || '收银失败');
     } finally {
       setCheckingOut(false);
+    }
+  };
+
+  const syncOrder = async (orderId: number, silent = false) => {
+    try {
+      const res = await posApi.orderSync(orderId);
+      setDetail(res.data?.order || null);
+      loadShift();
+      loadOrders(orderPage);
+      if (!silent) {
+        const results = res.data?.sync?.results || [];
+        const settled = results.filter((r: any) => r.paid && !r.already).length;
+        const errors = results.filter((r: any) => r.error);
+        if (settled) message.success(`已确认 ${settled} 笔在线收款`);
+        else if (errors.length) message.warning(errors[0].error);
+        else message.info('通道暂未返回支付成功，请稍后再查');
+      }
+    } catch (e: any) {
+      if (!silent) message.error(e?.message || '查单失败');
+    }
+  };
+
+  const queryPayment = async (paymentId: number) => {
+    try {
+      const res = await posApi.queryPayment(paymentId);
+      const result = res.data?.result || {};
+      if (result.paid) {
+        message.success(result.already ? '该笔已确认' : '查单成功，已落财务收款');
+      } else {
+        message.info(`通道状态：${result.trade_state || '未支付'}`);
+      }
+      setDetail(res.data?.order || null);
+      loadShift();
+      loadOrders(orderPage);
+    } catch (e: any) {
+      message.error(e?.message || '查单失败');
+    }
+  };
+
+  const cancelPayment = async (paymentId: number) => {
+    try {
+      const res = await posApi.cancelPayment(paymentId, { reason: '收银员撤销' });
+      setDetail(res.data?.order || null);
+      loadShift();
+      loadOrders(orderPage);
+      message.success('已撤销该笔在线收款（应收保留为客户欠款）');
+    } catch (e: any) {
+      message.error(e?.message || '撤销失败');
     }
   };
 
@@ -436,6 +655,16 @@ const PosCheckout: React.FC = () => {
         </div>
       )}
 
+      {terminal && summary?.pending_count > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`本班次有 ${summary.pending_count} 笔在线收款待确认（合计 ${money(summary.pending_total)}）`}
+          description="班结前需在「销售单」详情里查单确认到账，或撤销该笔（撤销后应收保留为客户欠款）。"
+        />
+      )}
+
       <Tabs
         items={[
           {
@@ -443,6 +672,50 @@ const PosCheckout: React.FC = () => {
             label: <span><ShoppingCartOutlined /> 收银</span>,
             children: (
               <>
+                {keys.length > 0 && (
+                  <div style={{ marginBottom: 12 }}>
+                    <div
+                      style={{
+                        display: 'flex', justifyContent: 'space-between',
+                        alignItems: 'center', marginBottom: 6,
+                      }}
+                    >
+                      <span style={{ fontWeight: 600 }}>
+                        <AppstoreOutlined /> {layoutName || '快速键位'}
+                      </span>
+                      <Button size="small" type="link" onClick={() => loadKeys()}>
+                        刷新键位
+                      </Button>
+                    </div>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: `repeat(${keyColumns}, minmax(0, 1fr))`,
+                        gap: 8,
+                      }}
+                    >
+                      {keys.map((k: any) => (
+                        <Button
+                          key={k.id}
+                          type={k.action === 'finish' ? 'primary' : 'default'}
+                          danger={k.action === 'cancel'}
+                          style={{
+                            gridColumn: `span ${Math.min(Number(k.span || 1), keyColumns)}`,
+                            height: 54, textAlign: 'center', whiteSpace: 'normal',
+                          }}
+                          onClick={() => applyKey(k)}
+                        >
+                          <div style={{ fontWeight: 600 }}>{k.name}</div>
+                          {k.action === 'product' && (
+                            <div style={{ fontSize: 11, color: '#999' }}>
+                              {money(k.sku_price)}
+                            </div>
+                          )}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <Space style={{ marginBottom: 12 }} wrap>
                   <div style={{ width: 320 }}>
                     <SkuSelect value={undefined} onChange={addSku} placeholder="搜索商品加购" />
@@ -554,16 +827,39 @@ const PosCheckout: React.FC = () => {
                           value={p.method}
                           options={PAY_METHODS}
                           onChange={(v) => setPayments((prev) => prev.map((x) => (
-                            x.key === p.key ? { ...x, method: v } : x
+                            x.key === p.key
+                              ? { ...x, method: v, gateway: undefined, tendered: undefined }
+                              : x
                           )))}
                         />
+                        {(() => {
+                          const gw = gateways.find(
+                            (g: any) => g.method === p.method && g.enabled,
+                          );
+                          if (!gw) return null;
+                          return (
+                            <Select
+                              style={{ width: 150 }}
+                              value={p.gateway || ''}
+                              options={[
+                                { label: '线下即时收款', value: '' },
+                                { label: `在线·${gw.gateway_label || gw.gateway}`, value: gw.gateway },
+                              ]}
+                              onChange={(v) => setPayments((prev) => prev.map((x) => (
+                                x.key === p.key
+                                  ? { ...x, gateway: v || undefined, tendered: v ? undefined : x.tendered }
+                                  : x
+                              )))}
+                            />
+                          );
+                        })()}
                         <InputNumber
                           placeholder="金额" min={0} precision={2} value={p.amount}
                           onChange={(v) => setPayments((prev) => prev.map((x) => (
                             x.key === p.key ? { ...x, amount: Number(v || 0) } : x
                           )))}
                         />
-                        {p.method === 'cash' && (
+                        {p.method === 'cash' && !p.gateway && (
                           <InputNumber
                             placeholder="实收" min={0} precision={2} value={p.tendered}
                             onChange={(v) => setPayments((prev) => prev.map((x) => (
@@ -744,6 +1040,24 @@ const PosCheckout: React.FC = () => {
       >
         {detail && (
           <>
+            {pendingPayments.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message={`有 ${pendingPayments.length} 笔在线收款待确认`}
+                description={(
+                  <Space wrap>
+                    <span>顾客完成扫码支付后再查单；查单成功会自动生成财务收款并核销应收。</span>
+                    <Button size="small" icon={<SyncOutlined />} onClick={() => syncOrder(detail.id)}>
+                      整单查单
+                    </Button>
+                    <span style={{ marginLeft: 8 }}>自动查单</span>
+                    <Switch size="small" checked={autoPoll} onChange={setAutoPoll} />
+                  </Space>
+                )}
+              />
+            )}
             <Descriptions bordered size="small" column={3} style={{ marginBottom: 16 }}>
               <Descriptions.Item label="状态">
                 <StatusTag status={detail.status} display={detail.status_display} />
@@ -785,12 +1099,51 @@ const PosCheckout: React.FC = () => {
               pagination={false}
               size="small"
               columns={[
-                { title: '方式', dataIndex: 'method_display', width: 100 },
-                { title: '金额', dataIndex: 'amount', width: 110, render: (v: any) => money(v) },
-                { title: '实收', dataIndex: 'tendered', width: 110, render: (v: any) => money(v) },
-                { title: '找零', dataIndex: 'change', width: 100, render: (v: any) => money(v) },
-                { title: '参考号', dataIndex: 'reference', render: (v: string) => v || '-' },
-                { title: '财务收款单', dataIndex: 'finance_payment_doc_no', width: 150, render: (v: string) => v || '-' },
+                { title: '方式', dataIndex: 'method_display', width: 90 },
+                {
+                  title: '状态', dataIndex: 'status', width: 100,
+                  render: (v: string, row: any) => {
+                    const meta = PAY_STATUS_META[v] || { color: 'default', label: v };
+                    return <Tag color={meta.color}>{row.status_display || meta.label}</Tag>;
+                  },
+                },
+                {
+                  title: '通道', dataIndex: 'gateway_label', width: 110,
+                  render: (v: string, row: any) => (row.gateway ? (v || row.gateway) : '线下'),
+                },
+                { title: '金额', dataIndex: 'amount', width: 100, render: (v: any) => money(v) },
+                { title: '实收', dataIndex: 'tendered', width: 100, render: (v: any) => money(v) },
+                { title: '找零', dataIndex: 'change', width: 90, render: (v: any) => money(v) },
+                {
+                  title: '参考号/通道流水', dataIndex: 'reference', width: 180,
+                  render: (v: string, row: any) => (
+                    <div style={{ fontSize: 12 }}>
+                      <div>{v || '-'}</div>
+                      {row.transaction_id && (
+                        <div style={{ color: '#999' }}>{row.transaction_id}</div>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  title: '财务收款单', dataIndex: 'finance_payment_doc_no', width: 140,
+                  render: (v: string) => v || '-',
+                },
+                {
+                  title: '操作', key: 'action', width: 120,
+                  render: (_: any, row: any) => (row.status === 'pending' ? (
+                    <Space size={0}>
+                      <Button type="link" size="small" onClick={() => queryPayment(row.id)}>查单</Button>
+                      <Popconfirm
+                        title="撤销该笔在线收款？"
+                        description="撤销后应收保留为客户欠款，不自动清账"
+                        onConfirm={() => cancelPayment(row.id)}
+                      >
+                        <Button type="link" size="small" danger>撤销</Button>
+                      </Popconfirm>
+                    </Space>
+                  ) : '-'),
+                },
               ]}
             />
           </>

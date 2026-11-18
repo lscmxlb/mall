@@ -181,10 +181,12 @@ import SalesOrderManagement from '../views/sales/SalesOrderManagement';
 import SalesReturnManagement from '../views/sales/SalesReturnManagement';
 import PosCheckout from '../views/sales/PosCheckout';
 import PosTerminalManagement from '../views/sales/PosTerminalManagement';
+import PosKeyLayoutManagement from '../views/sales/PosKeyLayoutManagement';
 import CommissionRuleManagement from '../views/sales/CommissionRuleManagement';
 import CommissionRunManagement from '../views/sales/CommissionRunManagement';
 import SubscriptionTypeManagement from '../views/sales/SubscriptionTypeManagement';
 import SubscriptionManagement from '../views/sales/SubscriptionManagement';
+import ServiceLevelPlanManagement from '../views/sales/ServiceLevelPlanManagement';
 import CampaignManagement from '../views/sales/CampaignManagement';
 import ChannelManagement from '../views/sales/ChannelManagement';
 import InvoiceScheduleManagement from '../views/sales/InvoiceScheduleManagement';
@@ -400,9 +402,11 @@ const router = createBrowserRouter([
       { path: 'sales/returns', element: <SalesReturnManagement /> },
       { path: 'sales/pos', element: <PosCheckout /> },
       { path: 'sales/pos-terminals', element: <PosTerminalManagement /> },
+      { path: 'sales/pos-keys', element: <PosKeyLayoutManagement /> },
       { path: 'sales/commission-rules', element: <CommissionRuleManagement /> },
       { path: 'sales/commission-runs', element: <CommissionRunManagement /> },
       { path: 'sales/subscription-types', element: <SubscriptionTypeManagement /> },
+      { path: 'sales/service-level-plans', element: <ServiceLevelPlanManagement /> },
       { path: 'sales/subscriptions', element: <SubscriptionManagement /> },
       { path: 'sales/campaigns', element: <CampaignManagement /> },
       { path: 'sales/channels', element: <ChannelManagement /> },

@@ -1,6 +1,7 @@
 """M3-5 POS 收银：开班 → 收银（出库/开票/收款）→ 班结现金抽屉。"""
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.db.models import Sum
 from rest_framework.test import APIClient
@@ -14,7 +15,9 @@ from pricing.models import (
 from warehouse.models import InOut, WarehouseGoods
 
 from . import pos_services
-from .models import PosOrder, PosPayment, PosShift, PosTerminal
+from .models import (
+    PosKey, PosKeyLayout, PosOrder, PosPayment, PosShift, PosTerminal,
+)
 from .tests import SalesBase
 
 
@@ -444,3 +447,435 @@ class PosApiTest(PosBase):
         }, format='json')
         self.assertEqual(response.status_code, 400)
         self.assertIn('支付合计', response.data['error'])
+
+
+# ---------------------------------------------------------------------------
+# M4 补强：键位布局（PosKeyLayout / PosKey）
+# ---------------------------------------------------------------------------
+
+class PosKeyLayoutTest(PosBase):
+    def make_layout(self, **kwargs):
+        return pos_services.create_key_layout(
+            name=kwargs.pop('name', '标准收银台'),
+            columns=kwargs.pop('columns', 4),
+            operator=self.admin,
+            **kwargs,
+        )
+
+    def test_create_layout_assigns_seq_and_default_names(self):
+        layout = self.make_layout(keys=[
+            {'action': PosKey.Action.PRODUCT, 'sku': self.sku, 'span': 2},
+            {'action': PosKey.Action.PAYMENT, 'payment_method': PosPayment.Method.CASH},
+            {'action': PosKey.Action.DISCOUNT, 'value': '90'},
+            {'action': PosKey.Action.FINISH},
+        ])
+        self.assertTrue(layout.code)
+        keys = list(layout.keys.order_by('seq'))
+        self.assertEqual([k.seq for k in keys], [1, 2, 3, 4])
+        self.assertEqual(keys[0].name, self.product.title)
+        self.assertEqual(keys[1].name, '现金')
+        self.assertEqual(keys[2].name, '折扣')
+        self.assertEqual(keys[3].name, '结账')
+        self.assertEqual(keys[0].span, 2)
+
+    def test_default_layout_fallback_and_terminal_binding(self):
+        layout = self.make_layout()
+        payload = pos_services.terminal_key_layout(self.terminal)
+        self.assertIsNone(payload['layout'])
+        self.assertEqual(payload['keys'], [])
+
+        pos_services.update_key_layout(layout, is_default=True)
+        payload = pos_services.terminal_key_layout(self.terminal)
+        self.assertEqual(payload['layout']['id'], layout.id)
+        self.assertTrue(payload['fallback'])
+
+        self.terminal.key_layout = layout
+        self.terminal.save(update_fields=['key_layout'])
+        payload = pos_services.terminal_key_layout(self.terminal)
+        self.assertFalse(payload['fallback'])
+        self.assertEqual(payload['columns'], layout.columns)
+
+    def test_default_layout_is_exclusive(self):
+        first = self.make_layout(name='第一套', is_default=True)
+        second = self.make_layout(name='第二套', is_default=True)
+        first.refresh_from_db()
+        self.assertFalse(first.is_default)
+        self.assertTrue(second.is_default)
+
+    def test_update_layout_replaces_keys(self):
+        layout = self.make_layout(keys=[
+            {'action': PosKey.Action.PAYMENT, 'payment_method': PosPayment.Method.CASH},
+            {'action': PosKey.Action.FINISH},
+        ])
+        pos_services.update_key_layout(layout, name='改名布局', columns=6, keys=[
+            {'action': PosKey.Action.PRODUCT, 'sku': self.sku},
+        ])
+        layout.refresh_from_db()
+        self.assertEqual(layout.name, '改名布局')
+        self.assertEqual(layout.columns, 6)
+        self.assertEqual(
+            list(layout.keys.values_list('action', flat=True)),
+            [PosKey.Action.PRODUCT],
+        )
+
+    def test_inactive_key_not_exposed_to_terminal(self):
+        layout = self.make_layout(is_default=True, keys=[
+            {'action': PosKey.Action.PAYMENT, 'payment_method': PosPayment.Method.CASH},
+            {'action': PosKey.Action.FINISH, 'is_active': False},
+        ])
+        payload = pos_services.terminal_key_layout(self.terminal)
+        self.assertEqual(len(payload['keys']), 1)
+        self.assertEqual(layout.keys.count(), 2)
+
+    def test_key_validation(self):
+        with self.assertRaisesMessage(ValueError, '商品键必须选择 SKU'):
+            self.make_layout(keys=[{'action': PosKey.Action.PRODUCT}])
+        with self.assertRaisesMessage(ValueError, '折扣键百分比'):
+            self.make_layout(keys=[{'action': PosKey.Action.DISCOUNT, 'value': '120'}])
+        with self.assertRaisesMessage(ValueError, '切换布局键必须指定目标布局'):
+            self.make_layout(keys=[{'action': PosKey.Action.NAVIGATE}])
+        with self.assertRaisesMessage(ValueError, '占列数'):
+            self.make_layout(keys=[{'action': PosKey.Action.FINISH, 'span': 9}])
+        with self.assertRaisesMessage(ValueError, '布局名称不能为空'):
+            pos_services.create_key_layout(name='  ')
+
+    def test_delete_layout_guards(self):
+        layout = self.make_layout()
+        self.terminal.key_layout = layout
+        self.terminal.save(update_fields=['key_layout'])
+        with self.assertRaisesMessage(ValueError, '收银终端'):
+            pos_services.delete_key_layout(layout)
+
+        self.terminal.key_layout = None
+        self.terminal.save(update_fields=['key_layout'])
+        target = self.make_layout(name='第二屏')
+        self.make_layout(name='入口屏', keys=[
+            {'action': PosKey.Action.NAVIGATE, 'target_layout': target},
+        ])
+        with self.assertRaisesMessage(ValueError, '切换键引用'):
+            pos_services.delete_key_layout(target)
+
+        pos_services.delete_key_layout(layout)
+        self.assertFalse(PosKeyLayout.objects.filter(pk=layout.pk).exists())
+
+    def test_api_layout_crud_and_terminal_keys(self):
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token.key}')
+        response = api.post('/api/sales/pos/key-layouts/create/', {
+            'name': 'API 布局', 'columns': 4, 'is_default': True,
+            'keys': [
+                {'action': 'product', 'sku_id': self.sku.id},
+                {'action': 'payment', 'payment_method': 'cash'},
+            ],
+        }, format='json')
+        self.assertEqual(response.status_code, 201, response.content)
+        layout_id = response.data['id']
+        self.assertEqual(len(response.data['keys']), 2)
+        self.assertTrue(response.data['is_default'])
+
+        response = api.get('/api/sales/pos/key-layouts/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+
+        response = api.put(f'/api/sales/pos/key-layouts/{layout_id}/update/', {
+            'name': 'API 布局改名', 'columns': 5,
+            'keys': [{'action': 'finish'}],
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data['name'], 'API 布局改名')
+        self.assertEqual(len(response.data['keys']), 1)
+
+        response = api.get(f'/api/sales/pos/terminals/{self.terminal.id}/keys/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['layout']['id'], layout_id)
+        self.assertTrue(response.data['fallback'])
+        self.assertEqual(len(response.data['keys']), 1)
+
+        response = api.put(f'/api/sales/pos/terminals/{self.terminal.id}/update/', {
+            'name': self.terminal.name, 'warehouse_id': self.warehouse.id,
+            'key_layout_id': layout_id,
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data['key_layout'], layout_id)
+        self.assertEqual(response.data['key_layout_name'], 'API 布局改名')
+
+        response = api.put(f'/api/sales/pos/terminals/{self.terminal.id}/update/', {
+            'name': self.terminal.name, 'warehouse_id': self.warehouse.id,
+            'key_layout_id': None,
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIsNone(response.data['key_layout'])
+
+        response = api.delete(f'/api/sales/pos/key-layouts/{layout_id}/delete/')
+        self.assertEqual(response.status_code, 204)
+
+    def test_api_layout_permission_and_validation(self):
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Token {self.plain_token.key}')
+        response = api.post('/api/sales/pos/key-layouts/create/', {'name': 'x'}, format='json')
+        self.assertEqual(response.status_code, 403)
+
+        api.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token.key}')
+        response = api.post('/api/sales/pos/key-layouts/create/', {
+            'name': '坏布局', 'keys': [{'action': 'product'}],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('SKU', response.data['error'])
+
+
+# ---------------------------------------------------------------------------
+# M4 补强：POS 在线收款（待确认 → 查单落账 / 撤销）
+# ---------------------------------------------------------------------------
+
+class PosOnlinePaymentTest(PosBase):
+    def setUp(self):
+        self.tenant = object()
+        self.shift = self.open_shift(opening_cash=Decimal('100'))
+
+    def online_payments(self, amount='226.00', method=PosPayment.Method.WECHAT,
+                        gateway='wechat_pay'):
+        return [{
+            'method': method, 'amount': Decimal(amount), 'gateway': gateway,
+        }]
+
+    def make_pending(self, begin_result=None):
+        with patch('sales.pos_services.pos_gateway.begin_payment') as begin:
+            begin.return_value = begin_result or {
+                'pay_params': {'h5_url': 'https://pay.example/x'},
+                'transaction_id': 'TXN-001', 'debug': True,
+            }
+            order = self.checkout(
+                payments=self.online_payments(), tenant=self.tenant,
+                notify_base='https://mall.example', client_ip='10.0.0.8',
+            )
+        return order
+
+    def test_checkout_creates_pending_row_without_finance_payment(self):
+        order = self.make_pending()
+        row = order.payments.get()
+        self.assertEqual(row.status, PosPayment.Status.PENDING)
+        self.assertEqual(row.gateway, 'wechat_pay')
+        self.assertEqual(row.out_trade_no, f'{order.code}-01')
+        self.assertEqual(row.transaction_id, 'TXN-001')
+        self.assertEqual(row.pay_params['h5_url'], 'https://pay.example/x')
+        self.assertIsNone(row.finance_payment_id)
+        self.assertEqual(order.paid_amount, Decimal('0.00'))
+        self.assertEqual(order.change_amount, Decimal('0.00'))
+        # 出库/开票已发生，应收保持未收
+        self.assertIsNotNone(order.inout_id)
+        receivable = Receivable.objects.get(sales_invoice=order.invoice)
+        self.assertEqual(receivable.received_amount, Decimal('0.00'))
+        self.assertEqual(receivable.status, Receivable.Status.UNPAID)
+        self.assertFalse(Payment.objects.filter(partner=self.customer).exists())
+
+        summary = pos_services.shift_summary(order.shift)
+        self.assertEqual(summary['pending_count'], 1)
+        self.assertEqual(summary['pending_total'], Decimal('226.00'))
+        self.assertEqual(summary['non_cash_total'], Decimal('0.00'))
+        self.assertEqual(summary['expected_cash'], Decimal('100.00'))
+        text = pos_services.receipt_text(order)
+        self.assertIn('（待确认）', text)
+        self.assertIn('在线待确认：226.00', text)
+
+    def test_checkout_passes_notify_url_and_client_ip(self):
+        with patch('sales.pos_services.pos_gateway.begin_payment') as begin:
+            begin.return_value = {'pay_params': {}, 'transaction_id': '', 'debug': True}
+            self.checkout(
+                payments=self.online_payments(), tenant=self.tenant,
+                notify_base='https://mall.example/', client_ip='10.0.0.8',
+            )
+        kwargs = begin.call_args.kwargs
+        self.assertEqual(
+            kwargs['notify_url'],
+            'https://mall.example/api/service-plugins/callback/wechat_pay/',
+        )
+        self.assertEqual(kwargs['client_ip'], '10.0.0.8')
+        self.assertIs(kwargs['tenant'], self.tenant)
+
+    def test_online_payment_validation(self):
+        with self.assertRaisesMessage(ValueError, '不支持在线收款通道'):
+            self.checkout(
+                payments=self.online_payments(method=PosPayment.Method.CASH),
+                tenant=self.tenant,
+            )
+        with self.assertRaisesMessage(ValueError, '应对应通道 wechat_pay'):
+            self.checkout(
+                payments=self.online_payments(gateway='yspay'), tenant=self.tenant,
+            )
+        with self.assertRaisesMessage(ValueError, '需要租户上下文'):
+            self.checkout(payments=self.online_payments())
+        with self.assertRaisesMessage(ValueError, '在线收款不能找零'):
+            self.checkout(
+                payments=[{
+                    'method': PosPayment.Method.WECHAT, 'amount': Decimal('226'),
+                    'tendered': Decimal('300'), 'gateway': 'wechat_pay',
+                }],
+                tenant=self.tenant,
+            )
+
+    def test_close_shift_blocked_by_pending_online_payment(self):
+        self.make_pending()
+        with self.assertRaisesMessage(ValueError, '未确认'):
+            pos_services.close_shift(
+                self.shift, counted_cash=Decimal('100'), operator=self.admin,
+            )
+
+    @patch('sales.pos_services.pos_gateway.query_payment')
+    def test_settle_paid_posts_finance_payment_once(self, query):
+        order = self.make_pending()
+        row = order.payments.get()
+        query.return_value = {
+            'paid': True, 'trade_state': 'SUCCESS',
+            'transaction_id': 'WX-SUCCESS', 'debug': True,
+        }
+        row, result = pos_services.settle_online_payment(
+            row, tenant=self.tenant, operator=self.admin,
+        )
+        self.assertTrue(result['paid'])
+        self.assertFalse(result['already'])
+        row.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(row.status, PosPayment.Status.PAID)
+        self.assertIsNotNone(row.finance_payment_id)
+        self.assertEqual(row.transaction_id, 'WX-SUCCESS')
+        self.assertIsNotNone(row.settled_at)
+        self.assertEqual(row.finance_payment.amount, Decimal('226.00'))
+        self.assertEqual(order.paid_amount, Decimal('226.00'))
+        receivable = Receivable.objects.get(sales_invoice=order.invoice)
+        self.assertEqual(receivable.received_amount, Decimal('226.00'))
+        self.assertEqual(receivable.status, Receivable.Status.PAID)
+
+        row, again = pos_services.settle_online_payment(
+            row, tenant=self.tenant, operator=self.admin,
+        )
+        self.assertTrue(again['already'])
+        self.assertEqual(
+            Receivable.objects.get(sales_invoice=order.invoice).received_amount,
+            Decimal('226.00'),
+        )
+        summary = pos_services.shift_summary(order.shift)
+        self.assertEqual(summary['pending_count'], 0)
+        self.assertEqual(summary['non_cash_total'], Decimal('226.00'))
+        pos_services.close_shift(
+            order.shift, counted_cash=Decimal('100'), operator=self.admin,
+        )
+
+    @patch('sales.pos_services.pos_gateway.query_payment')
+    def test_settle_unpaid_keeps_pending(self, query):
+        order = self.make_pending()
+        row = order.payments.get()
+        query.return_value = {
+            'paid': False, 'trade_state': 'NOTPAY',
+            'transaction_id': '', 'debug': True,
+        }
+        row, result = pos_services.settle_online_payment(
+            row, tenant=self.tenant, operator=self.admin,
+        )
+        self.assertFalse(result['paid'])
+        self.assertEqual(result['trade_state'], 'NOTPAY')
+        row.refresh_from_db()
+        self.assertEqual(row.status, PosPayment.Status.PENDING)
+        self.assertIsNone(row.finance_payment_id)
+        order.refresh_from_db()
+        self.assertEqual(order.paid_amount, Decimal('0.00'))
+
+    @patch('sales.pos_services.pos_gateway.query_payment')
+    def test_settle_amount_mismatch_rejects(self, query):
+        order = self.make_pending()
+        row = order.payments.get()
+        query.side_effect = ValueError('通道金额与收款金额不一致')
+        with self.assertRaisesMessage(ValueError, '不一致'):
+            pos_services.settle_online_payment(
+                row, tenant=self.tenant, operator=self.admin,
+            )
+        row.refresh_from_db()
+        self.assertEqual(row.status, PosPayment.Status.PENDING)
+        self.assertIsNone(row.finance_payment_id)
+
+    def test_cancel_pending_payment_allows_close(self):
+        order = self.make_pending()
+        row = order.payments.get()
+        row = pos_services.cancel_online_payment(
+            row, operator=self.admin, reason='顾客取消',
+        )
+        self.assertEqual(row.status, PosPayment.Status.CANCELLED)
+        self.assertIn('撤销：顾客取消', row.reference)
+        self.assertIsNone(row.finance_payment_id)
+        # 重复撤销幂等返回，不再改状态
+        again = pos_services.cancel_online_payment(row)
+        self.assertEqual(again.status, PosPayment.Status.CANCELLED)
+        self.assertEqual(again.reference, row.reference)
+        with self.assertRaisesMessage(ValueError, '不能查单'):
+            pos_services.settle_online_payment(row, tenant=self.tenant)
+        # 撤销后班次可结（应收仍在，由客户欠款承担）
+        pos_services.close_shift(
+            order.shift, counted_cash=Decimal('100'), operator=self.admin,
+        )
+
+
+class PosOnlineApiTest(PosBase):
+    def setUp(self):
+        self.api = APIClient()
+        self.api.credentials(HTTP_AUTHORIZATION=f'Token {self.admin_token.key}')
+        pos_services.open_shift(
+            terminal=self.terminal, operator=self.admin, opening_cash=Decimal('100'),
+        )
+
+    def make_pending(self):
+        with patch('sales.pos_services.pos_gateway.begin_payment') as begin:
+            begin.return_value = {'pay_params': {}, 'transaction_id': '', 'debug': True}
+            return self.checkout(
+                payments=[{
+                    'method': PosPayment.Method.WECHAT, 'amount': Decimal('226'),
+                    'gateway': 'wechat_pay',
+                }],
+                tenant=object(),
+            )
+
+    def test_gateway_catalog_marks_tenant_unbound(self):
+        response = self.api.get('/api/sales/pos/gateways/')
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data['tenant_bound'])
+        methods = {row['method'] for row in response.data['gateways']}
+        self.assertEqual(methods, {'cash', 'card', 'wechat', 'alipay', 'other'})
+        wechat = next(row for row in response.data['gateways'] if row['method'] == 'wechat')
+        self.assertEqual(wechat['gateway'], 'wechat_pay')
+        self.assertFalse(wechat['enabled'])
+
+    @patch('sales.pos_services.pos_gateway.query_payment')
+    def test_payment_query_endpoint_settles(self, query):
+        order = self.make_pending()
+        row = order.payments.get()
+        query.return_value = {
+            'paid': True, 'trade_state': 'SUCCESS',
+            'transaction_id': 'TX-API', 'debug': True,
+        }
+        response = self.api.post(f'/api/sales/pos/payments/{row.id}/query/')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.data['result']['paid'])
+        self.assertEqual(response.data['payment']['status'], 'paid')
+        self.assertEqual(response.data['order']['paid_amount'], '226.00')
+
+    def test_payment_cancel_endpoint(self):
+        order = self.make_pending()
+        row = order.payments.get()
+        response = self.api.post(f'/api/sales/pos/payments/{row.id}/cancel/', {
+            'reason': '顾客改用现金',
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data['payment']['status'], 'cancelled')
+        self.assertIn('顾客改用现金', response.data['payment']['reference'])
+
+    @patch('sales.pos_services.pos_gateway.query_payment')
+    def test_order_sync_endpoint(self, query):
+        order = self.make_pending()
+        query.return_value = {
+            'paid': True, 'trade_state': 'SUCCESS',
+            'transaction_id': 'TX-SYNC', 'debug': True,
+        }
+        response = self.api.post(f'/api/sales/pos/orders/{order.id}/sync/')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data['sync']['pending_count'], 0)
+        self.assertEqual(response.data['sync']['paid_amount'], '226.00')
+        self.assertEqual(len(response.data['sync']['results']), 1)
+        self.assertTrue(response.data['sync']['results'][0]['paid'])
