@@ -12,6 +12,7 @@ from .models import (
     RfQLine,
     RfQResponse,
     RfQResponseLine,
+    RfQResponseTier,
     Requisition,
     RequisitionLine,
 )
@@ -131,17 +132,24 @@ class RfQInviteSerializer(serializers.ModelSerializer):
         fields = ['id', 'partner', 'partner_name', 'note', 'invited_at']
 
 
+class RfQTierSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RfQResponseTier
+        fields = ['id', 'min_quantity', 'max_quantity', 'unit_price', 'lead_time_days', 'note']
+
+
 class RfQResponseLineSerializer(serializers.ModelSerializer):
     sku_code = serializers.CharField(source='rfq_line.sku.code', read_only=True)
     sku_name = serializers.CharField(source='rfq_line.sku.product.title', read_only=True)
     uom_symbol = serializers.CharField(source='rfq_line.uom.symbol', read_only=True, default='')
     amount = serializers.DecimalField(max_digits=24, decimal_places=6, read_only=True)
+    tiers = RfQTierSerializer(many=True, read_only=True)
 
     class Meta:
         model = RfQResponseLine
         fields = [
             'id', 'rfq_line', 'sku_code', 'sku_name', 'uom_symbol',
-            'quantity', 'unit_price', 'lead_time_days', 'amount', 'note',
+            'quantity', 'unit_price', 'lead_time_days', 'amount', 'note', 'tiers',
         ]
 
 
@@ -231,6 +239,16 @@ class RfQWriteSerializer(serializers.Serializer):
     lines = RfQLineWriteSerializer(many=True, required=False)
 
 
+class RfQTierWriteSerializer(serializers.Serializer):
+    min_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=0)
+    max_quantity = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=0, required=False, allow_null=True,
+    )
+    unit_price = serializers.DecimalField(max_digits=18, decimal_places=6, min_value=0)
+    lead_time_days = serializers.IntegerField(min_value=0, required=False)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+
+
 class RfQResponseLineWriteSerializer(serializers.Serializer):
     rfq_line_id = serializers.IntegerField()
     unit_price = serializers.DecimalField(max_digits=18, decimal_places=6, min_value=0)
@@ -239,6 +257,7 @@ class RfQResponseLineWriteSerializer(serializers.Serializer):
     )
     lead_time_days = serializers.IntegerField(min_value=0, required=False)
     note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    tiers = RfQTierWriteSerializer(many=True, required=False, allow_empty=True)
 
 
 class RfQResponseWriteSerializer(serializers.Serializer):

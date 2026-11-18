@@ -467,10 +467,24 @@ def rfq_compare(request, pk):
                     'partner_id': quote['partner'].pk,
                     'partner_name': quote['partner'].name,
                     'unit_price': str(quote['unit_price']),
+                    'effective_unit_price': str(quote['effective_unit_price']),
                     'quantity': str(quote['quantity']),
+                    'demand_quantity': str(quote['demand_quantity']),
                     'lead_time_days': quote['lead_time_days'],
                     'amount': str(quote['amount']),
                     'is_best': quote['is_best'],
+                    'tiers': [
+                        {
+                            'min_quantity': str(tier['min_quantity']),
+                            'max_quantity': (
+                                str(tier['max_quantity'])
+                                if tier['max_quantity'] is not None else None
+                            ),
+                            'unit_price': str(tier['unit_price']),
+                            'lead_time_days': tier['lead_time_days'],
+                        }
+                        for tier in quote['tiers']
+                    ],
                 }
                 for quote in row['quotes']
             ],

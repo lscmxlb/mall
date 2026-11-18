@@ -316,6 +316,114 @@ class RfQServiceTest(ProcurementBaseTest):
         services.delete_rfq(rfq)
         self.assertFalse(RfQ.objects.filter(pk=rfq.pk).exists())
 
+    def test_tiers_validate_ranges(self):
+        rfq = self._rfq(suppliers=[self.supplier1])
+        services.send_rfq(rfq, operator=self.admin)
+        line = rfq.lines.first()
+        invalid_cases = [
+            [{'min_quantity': '0', 'unit_price': '5'}],
+            [{'min_quantity': '10', 'max_quantity': '9', 'unit_price': '5'}],
+            [
+                {'min_quantity': '1', 'max_quantity': '10', 'unit_price': '5'},
+                {'min_quantity': '10', 'max_quantity': '20', 'unit_price': '4'},
+            ],
+            [
+                {'min_quantity': '10', 'max_quantity': '20', 'unit_price': '4'},
+                {'min_quantity': '1', 'unit_price': '5'},
+            ],
+            [
+                {'min_quantity': '1', 'unit_price': '5'},
+                {'min_quantity': '10', 'max_quantity': '20', 'unit_price': '4'},
+            ],
+            [
+                {'min_quantity': '1', 'max_quantity': '10', 'unit_price': '5'},
+                {'min_quantity': '1', 'max_quantity': '20', 'unit_price': '4'},
+            ],
+        ]
+        for tiers in invalid_cases:
+            with self.assertRaises(ValueError, msg=str(tiers)):
+                services.record_response(
+                    rfq, partner=self.supplier1,
+                    items=[{
+                        'rfq_line_id': line.pk, 'unit_price': Decimal('10'),
+                        'tiers': tiers,
+                    }],
+                )
+
+    def test_tier_pricing_total_and_effective_price(self):
+        rfq = self._rfq(
+            suppliers=[self.supplier1],
+            lines=[
+                {'sku': self.sku1, 'quantity': Decimal('60')},
+                {'sku': self.sku2, 'quantity': Decimal('5')},
+            ],
+        )
+        services.send_rfq(rfq, operator=self.admin)
+        lines = list(rfq.lines.order_by('id'))
+        response = services.record_response(
+            rfq, partner=self.supplier1, operator=self.admin,
+            items=[
+                {
+                    'rfq_line_id': lines[0].pk, 'quantity': Decimal('60'),
+                    'unit_price': Decimal('10'),
+                    'tiers': [
+                        {'min_quantity': '1', 'max_quantity': '49', 'unit_price': '9.5'},
+                        {'min_quantity': '50', 'unit_price': '8'},
+                    ],
+                },
+                {
+                    'rfq_line_id': lines[1].pk, 'quantity': Decimal('5'),
+                    'unit_price': Decimal('10'),
+                    'tiers': [{'min_quantity': '10', 'unit_price': '7'}],
+                },
+            ],
+        )
+        # 60 × 8（命中 50+ 档）+ 5 × 10（未达起订量回退基础价）
+        self.assertEqual(response.total_amount, Decimal('530.00'))
+        quote = response.lines.get(rfq_line=lines[0])
+        self.assertEqual(quote.tiers.count(), 2)
+        self.assertEqual(quote.effective_unit_price(Decimal('30')), Decimal('9.5'))
+        self.assertEqual(quote.effective_unit_price(Decimal('60')), Decimal('8'))
+        self.assertEqual(quote.effective_unit_price(Decimal('120')), Decimal('8'))
+        fallback = response.lines.get(rfq_line=lines[1])
+        self.assertEqual(fallback.effective_unit_price(Decimal('5')), Decimal('10'))
+
+    def test_compare_and_convert_use_tier_price(self):
+        rfq = self._rfq(
+            suppliers=[self.supplier1, self.supplier2],
+            lines=[{'sku': self.sku1, 'quantity': Decimal('60')}],
+        )
+        services.send_rfq(rfq, operator=self.admin)
+        line = rfq.lines.first()
+        plain = services.record_response(
+            rfq, partner=self.supplier1, operator=self.admin,
+            items=[{'rfq_line_id': line.pk, 'quantity': Decimal('60'), 'unit_price': Decimal('8.5')}],
+        )
+        tiered = services.record_response(
+            rfq, partner=self.supplier2, operator=self.admin,
+            items=[{
+                'rfq_line_id': line.pk, 'quantity': Decimal('60'), 'unit_price': Decimal('9.5'),
+                'tiers': [{'min_quantity': '50', 'unit_price': '7.5'}],
+            }],
+        )
+        services.submit_response(plain, operator=self.admin)
+        services.submit_response(tiered, operator=self.admin)
+
+        comparison = services.compare_rfq(rfq)
+        quotes = comparison['lines'][0]['quotes']
+        self.assertEqual(quotes[0]['partner'], self.supplier2)
+        self.assertTrue(quotes[0]['is_best'])
+        self.assertEqual(quotes[0]['unit_price'], Decimal('9.5'))
+        self.assertEqual(quotes[0]['effective_unit_price'], Decimal('7.5'))
+        self.assertEqual(quotes[0]['amount'], Decimal('450.000000'))
+        self.assertFalse(quotes[1]['is_best'])
+
+        services.award_rfq(rfq, tiered, operator=self.admin)
+        order = services.convert_rfq_to_order(rfq, operator=self.admin)
+        item = order.items.get(sku=self.sku1)
+        self.assertEqual(item.quantity, 60)
+        self.assertEqual(item.unit_price, Decimal('7.50'))
+
 
 class ProcurementApiTest(ProcurementBaseTest):
     def setUp(self):
@@ -408,6 +516,62 @@ class ProcurementApiTest(ProcurementBaseTest):
         resp = self.client.post(f'/api/procurement/rfqs/{rfq_id}/convert/', {}, format='json')
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertTrue(resp.data['purchase_order_code'].startswith('PO'))
+
+    def test_rfq_tier_quote_api(self):
+        resp = self.client.post('/api/procurement/rfqs/create/', {
+            'warehouse_id': self.warehouse.pk,
+            'supplier_ids': [self.supplier1.pk],
+            'lines': [{'sku_id': self.sku1.pk, 'quantity': '60'}],
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        rfq_id = resp.data['id']
+        line_id = resp.data['lines'][0]['id']
+
+        resp = self.client.post(f'/api/procurement/rfqs/{rfq_id}/send/')
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        resp = self.client.post(f'/api/procurement/rfqs/{rfq_id}/responses/', {
+            'partner_id': self.supplier1.pk,
+            'items': [{
+                'rfq_line_id': line_id,
+                'quantity': '60',
+                'unit_price': '10',
+                'tiers': [
+                    {'min_quantity': '1', 'max_quantity': '49', 'unit_price': '9.5'},
+                    {'min_quantity': '50', 'unit_price': '8'},
+                ],
+            }],
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        response_id = resp.data['id']
+        self.assertEqual(Decimal(resp.data['total_amount']), Decimal('480.00'))
+        tiers = resp.data['lines'][0]['tiers']
+        self.assertEqual(len(tiers), 2)
+        self.assertEqual(Decimal(tiers[1]['min_quantity']), Decimal('50'))
+        self.assertIsNone(tiers[1]['max_quantity'])
+
+        resp = self.client.post(
+            f'/api/procurement/rfqs/{rfq_id}/responses/{response_id}/submit/',
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        resp = self.client.get(f'/api/procurement/rfqs/{rfq_id}/compare/')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        quote = resp.data['lines'][0]['quotes'][0]
+        self.assertTrue(quote['is_best'])
+        self.assertEqual(Decimal(quote['effective_unit_price']), Decimal('8'))
+        self.assertEqual(Decimal(quote['amount']), Decimal('480'))
+        self.assertEqual(len(quote['tiers']), 2)
+
+        resp = self.client.post(f'/api/procurement/rfqs/{rfq_id}/award/', {
+            'response_id': response_id,
+        }, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        resp = self.client.post(f'/api/procurement/rfqs/{rfq_id}/convert/', {}, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        order = PurchaseOrder.objects.get(pk=resp.data['purchase_order_id'])
+        self.assertEqual(order.items.get(sku=self.sku1).unit_price, Decimal('8.00'))
 
     def test_api_validation_errors(self):
         resp = self.client.post('/api/procurement/requisitions/create/', {

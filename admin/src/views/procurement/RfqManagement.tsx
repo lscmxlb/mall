@@ -185,6 +185,7 @@ const RfqManagement: React.FC = () => {
         quantity: Number(l.quantity),
         unit_price: Number(l.target_price || 0),
         lead_time_days: 0,
+        tiers: [],
       })),
     });
     setResponseOpen(true);
@@ -202,6 +203,16 @@ const RfqManagement: React.FC = () => {
         quantity: it.quantity,
         lead_time_days: it.lead_time_days || 0,
         note: it.note || '',
+        tiers: (it.tiers || [])
+          .filter((t: any) => t && t.min_quantity !== undefined && t.min_quantity !== null
+            && t.unit_price !== undefined && t.unit_price !== null)
+          .map((t: any) => ({
+            min_quantity: t.min_quantity,
+            max_quantity: t.max_quantity ?? null,
+            unit_price: t.unit_price,
+            lead_time_days: t.lead_time_days || 0,
+            note: t.note || '',
+          })),
       })),
     };
     try {
@@ -545,6 +556,36 @@ const RfqManagement: React.FC = () => {
               dataSource={detail.responses || []}
               pagination={false}
               size="small"
+              expandable={{
+                rowExpandable: (r: any) => (r.lines || []).length > 0,
+                expandedRowRender: (r: any) => (
+                  <Table
+                    dataSource={r.lines || []}
+                    rowKey="id"
+                    pagination={false}
+                    size="small"
+                    columns={[
+                      { title: 'SKU', dataIndex: 'sku_code', width: 130 },
+                      { title: '数量', dataIndex: 'quantity', width: 90 },
+                      { title: '基础单价', dataIndex: 'unit_price', width: 110, render: (v: any) => money(v) },
+                      { title: '金额', dataIndex: 'amount', width: 110, render: (v: any) => money(v) },
+                      {
+                        title: '阶梯价', key: 'tiers',
+                        render: (_: any, line: any) => ((line.tiers || []).length ? (
+                          <Space wrap size={4}>
+                            {(line.tiers || []).map((t: any) => (
+                              <Tag key={t.id}>
+                                {`${Number(t.min_quantity)}~${t.max_quantity ? Number(t.max_quantity) : '∞'}：${money(t.unit_price)}`}
+                              </Tag>
+                            ))}
+                          </Space>
+                        ) : '-'),
+                      },
+                      { title: '交期(天)', dataIndex: 'lead_time_days', width: 90 },
+                    ]}
+                  />
+                ),
+              }}
               columns={[
                 { title: '供应商', dataIndex: 'partner_name', width: 160 },
                 { title: '状态', dataIndex: 'status', width: 100, render: (v: string, r: any) => <StatusTag status={v} display={r.status_display} /> },
@@ -580,7 +621,7 @@ const RfqManagement: React.FC = () => {
         open={responseOpen}
         onCancel={() => setResponseOpen(false)}
         onOk={submitResponse}
-        width={900}
+        width={1180}
         destroyOnClose
       >
         <Form form={responseForm} layout="vertical">
@@ -636,6 +677,37 @@ const RfqManagement: React.FC = () => {
                     ),
                   },
                   {
+                    title: '阶梯价（起订/截止/单价）', key: 'tiers', width: 330,
+                    render: (_: any, field: any) => (
+                      <Form.List name={[field.name, 'tiers']}>
+                        {(tierFields, { add, remove }) => (
+                          <div>
+                            {tierFields.map((tf) => (
+                              <Space key={tf.key} size={4} style={{ marginBottom: 4 }} align="baseline">
+                                <Form.Item name={[tf.name, 'min_quantity']} style={{ marginBottom: 0 }}>
+                                  <InputNumber min={0.0001} placeholder="起订" style={{ width: 70 }} />
+                                </Form.Item>
+                                <Form.Item name={[tf.name, 'max_quantity']} style={{ marginBottom: 0 }}>
+                                  <InputNumber min={0} placeholder="截止" style={{ width: 70 }} />
+                                </Form.Item>
+                                <Form.Item name={[tf.name, 'unit_price']} style={{ marginBottom: 0 }}>
+                                  <InputNumber min={0} precision={6} placeholder="单价" style={{ width: 90 }} />
+                                </Form.Item>
+                                <Button type="link" danger size="small" onClick={() => remove(tf.name)}>删</Button>
+                              </Space>
+                            ))}
+                            <Button
+                              type="dashed" size="small"
+                              onClick={() => add({ min_quantity: 1 })}
+                            >
+                              + 阶梯
+                            </Button>
+                          </div>
+                        )}
+                      </Form.List>
+                    ),
+                  },
+                  {
                     title: '交期(天)', key: 'lead_time_days', width: 110,
                     render: (_: any, field: any) => (
                       <Form.Item name={[field.name, 'lead_time_days']} style={{ marginBottom: 0 }}>
@@ -676,9 +748,29 @@ const RfqManagement: React.FC = () => {
               pagination={false}
               columns={[
                 { title: '供应商', dataIndex: 'partner_name' },
-                { title: '单价', dataIndex: 'unit_price', render: (v: any) => money(v) },
-                { title: '数量', dataIndex: 'quantity' },
-                { title: '金额', dataIndex: 'amount', render: (v: any) => money(v) },
+                { title: '基础单价', dataIndex: 'unit_price', render: (v: any) => money(v) },
+                {
+                  title: '适用单价', dataIndex: 'effective_unit_price',
+                  render: (v: any, r: any) => (
+                    <span style={{ fontWeight: r.is_best ? 600 : 400, color: r.is_best ? '#389e0d' : undefined }}>
+                      {money(v)}
+                    </span>
+                  ),
+                },
+                { title: '需求数量', dataIndex: 'demand_quantity' },
+                { title: '对比金额', dataIndex: 'amount', render: (v: any) => money(v) },
+                {
+                  title: '阶梯明细', key: 'tiers',
+                  render: (_: any, r: any) => ((r.tiers || []).length ? (
+                    <Space wrap size={4}>
+                      {(r.tiers || []).map((t: any, i: number) => (
+                        <Tag key={i}>
+                          {`${Number(t.min_quantity)}~${t.max_quantity ? Number(t.max_quantity) : '∞'}：${money(t.unit_price)}`}
+                        </Tag>
+                      ))}
+                    </Space>
+                  ) : '-'),
+                },
                 { title: '交期(天)', dataIndex: 'lead_time_days' },
                 {
                   title: '最低价', dataIndex: 'is_best',

@@ -27,6 +27,7 @@ from .models import (
     RfQLine,
     RfQResponse,
     RfQResponseLine,
+    RfQResponseTier,
     Requisition,
     RequisitionLine,
 )
@@ -390,6 +391,57 @@ def send_rfq(rfq, operator=None):
     return rfq
 
 
+def _validate_rfq_tiers(raw_tiers):
+    """校验并规范化报价阶梯：区间左闭右闭、不重叠、无上限档最多一条且必须最高。"""
+    tiers = []
+    for raw in raw_tiers or []:
+        min_quantity = _decimal(raw.get('min_quantity'))
+        if min_quantity <= 0:
+            raise ValueError('阶梯起订量必须大于 0')
+        max_quantity = raw.get('max_quantity')
+        if max_quantity in (None, ''):
+            max_quantity = None
+        else:
+            max_quantity = _decimal(max_quantity)
+            if max_quantity < min_quantity:
+                raise ValueError('阶梯截止量不能小于起订量')
+        unit_price = _decimal(raw.get('unit_price'))
+        if unit_price < 0:
+            raise ValueError('阶梯单价不能为负')
+        tiers.append({
+            'min_quantity': min_quantity,
+            'max_quantity': max_quantity,
+            'unit_price': unit_price,
+            'lead_time_days': int(raw.get('lead_time_days') or 0),
+            'note': raw.get('note', '') or '',
+        })
+    tiers.sort(key=lambda row: row['min_quantity'])
+    previous = None
+    for index, tier in enumerate(tiers):
+        if previous is not None:
+            if previous['min_quantity'] == tier['min_quantity']:
+                raise ValueError('阶梯起订量不能重复')
+            if previous['max_quantity'] is None:
+                raise ValueError('无上限阶梯只能有一条，且必须为最高档')
+            if tier['min_quantity'] <= previous['max_quantity']:
+                raise ValueError('阶梯区间不能重叠')
+        if tier['max_quantity'] is None and index != len(tiers) - 1:
+            raise ValueError('无上限阶梯只能有一条，且必须为最高档')
+        previous = tier
+    return tiers
+
+
+def _price_with_tiers(unit_price, tiers, quantity):
+    """按数量取适用单价：命中阶梯区间用阶梯价，否则回退基础单价。"""
+    qty = _decimal(quantity)
+    for tier in tiers:
+        if qty >= tier['min_quantity'] and (
+            tier['max_quantity'] is None or qty <= tier['max_quantity']
+        ):
+            return tier['unit_price']
+    return _decimal(unit_price)
+
+
 @transaction.atomic
 def record_response(rfq, *, partner, items, operator=None, valid_until=None, note=''):
     """录入/更新供应商报价（草稿）；同一供应商一份报价，提交后不可再改。"""
@@ -420,10 +472,12 @@ def record_response(rfq, *, partner, items, operator=None, valid_until=None, not
         quantity = _decimal(entry.get('quantity'), default=str(line.quantity))
         if quantity <= 0:
             raise ValueError('报价数量必须大于 0')
+        tiers = _validate_rfq_tiers(entry.get('tiers'))
         normalized.append({
             'rfq_line': line, 'quantity': quantity, 'unit_price': unit_price,
             'lead_time_days': int(entry.get('lead_time_days') or 0),
             'note': entry.get('note', '') or '',
+            'tiers': tiers,
         })
 
     if response is None:
@@ -437,11 +491,16 @@ def record_response(rfq, *, partner, items, operator=None, valid_until=None, not
             response.valid_until = valid_until
         if note is not None:
             response.note = note
+    total_amount = Decimal('0')
     for entry in normalized:
-        RfQResponseLine.objects.create(response=response, **entry)
-    response.total_amount = _money(
-        sum(entry['quantity'] * entry['unit_price'] for entry in normalized)
-    )
+        tiers = entry.pop('tiers')
+        quote_line = RfQResponseLine.objects.create(response=response, **entry)
+        for tier in tiers:
+            RfQResponseTier.objects.create(line=quote_line, **tier)
+        total_amount += entry['quantity'] * _price_with_tiers(
+            entry['unit_price'], tiers, entry['quantity'],
+        )
+    response.total_amount = _money(total_amount)
     response.save()
     return response
 
@@ -459,25 +518,48 @@ def submit_response(response, operator=None):
 
 
 def compare_rfq(rfq):
-    """比价：按行汇总已提交报价，单价从低到高标记最优。"""
+    """比价：按询价需求数量取有效单价（命中阶梯用阶梯价），从低到高标记最优。"""
     responses = list(
         rfq.responses.filter(status=RfQResponse.Status.SUBMITTED)
-        .select_related('partner').prefetch_related('lines')
+        .select_related('partner').prefetch_related('lines__tiers')
     )
+    line_map = {
+        line.pk: line
+        for line in rfq.lines.select_related('sku', 'uom')
+    }
     by_line = {}
     for response in responses:
         for quote in response.lines.all():
+            line = line_map.get(quote.rfq_line_id)
+            if line is None:
+                continue
+            tiers = [
+                {
+                    'min_quantity': tier.min_quantity,
+                    'max_quantity': tier.max_quantity,
+                    'unit_price': tier.unit_price,
+                    'lead_time_days': tier.lead_time_days,
+                }
+                for tier in quote.tiers.all()
+            ]
+            effective = _price_with_tiers(quote.unit_price, tiers, line.quantity)
             by_line.setdefault(quote.rfq_line_id, []).append({
                 'response': response,
                 'partner': response.partner,
                 'unit_price': quote.unit_price,
+                'effective_unit_price': effective,
                 'quantity': quote.quantity,
+                'demand_quantity': line.quantity,
                 'lead_time_days': quote.lead_time_days,
-                'amount': quote.amount,
+                'amount': line.quantity * effective,
+                'tiers': tiers,
             })
     lines = []
     for line in rfq.lines.select_related('sku', 'uom'):
-        quotes = sorted(by_line.get(line.pk, []), key=lambda row: (row['unit_price'], row['partner'].pk))
+        quotes = sorted(
+            by_line.get(line.pk, []),
+            key=lambda row: (row['effective_unit_price'], row['partner'].pk),
+        )
         for index, quote in enumerate(quotes):
             quote['is_best'] = index == 0
         lines.append({'line': line, 'quotes': quotes})
@@ -514,12 +596,14 @@ def convert_rfq_to_order(rfq, *, operator=None, warehouse=None, note=''):
         raise ValueError('询价单没有中标报价')
 
     items = []
-    for quote in response.lines.select_related('rfq_line__sku__product', 'rfq_line__uom'):
+    for quote in response.lines.select_related(
+        'rfq_line__sku__product', 'rfq_line__uom',
+    ).prefetch_related('tiers'):
         line = quote.rfq_line
         items.append({
             'sku': line.sku,
             'quantity': _integral_quantity_for(quote.quantity, line.uom, line.sku),
-            'unit_price': _money(quote.unit_price),
+            'unit_price': _money(quote.effective_unit_price(quote.quantity)),
         })
     if not items:
         raise ValueError('中标报价没有明细，不能转采购单')

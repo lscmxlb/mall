@@ -598,7 +598,7 @@ accounting.post(doc):
 | Compiere | 新模型 | 说明 |
 |---|---|---|
 | M_Requisition(+Line) | `Requisition` / `RequisitionLine` | 采购申请：需求部门→审批→转 PO |
-| C_RfQ(+Line/LineQty/Response/ResponseLine) | `RfQ` / `RfQResponse` | 询价：邀请供应商→报价→比价→转 PO |
+| C_RfQ(+Line/LineQty/Response/ResponseLine) | `RfQ` / `RfQResponse` / `RfQResponseTier` | 询价：邀请供应商→报价（含数量阶梯）→比价→转 PO |
 | C_Invoice(AP)(+Line/Tax/PaySchedule) | `PurchaseInvoice` / `PurchaseInvoiceLine` | 采购发票：税额行/付款计划 |
 | MatchPO / MatchInv | `MatchPO` / `MatchInv` | 三单匹配：PO-收货-发票 数量金额匹配+差异 |
 | C_InvoiceBatch(+Line) | `InvoiceBatch` | 批量发票 |
@@ -607,6 +607,7 @@ accounting.post(doc):
 - 链路：`Requisition → RfQ → PurchaseOrder(现有) → InOut(收货,M2) → PurchaseInvoice → MatchInv → Payable → Payment → Allocation`。
 - 三单匹配：按 PO 行/收货行/发票行匹配数量与金额，差异生成 `MatchInv` 调整+过账（价差/量差）。
 - 采购退货：`InOut` 供应商退货子类型 + 红字采购发票。
+- **RFQ 数量阶梯报价**（2026-11-19 补强，M3 遗留第 2 项）：`RfQResponseTier` 挂在报价行下，按起订量/截止量分档给价（区间左闭右闭、不重叠，无上限档仅一条且必须为最高档）；报价总额与比价均按询价需求数量取「适用阶梯价」，未命中区间回退报价行基础单价；授标转采购单按中标报价数量命中阶梯价落单；报价 API 支持 `items[].tiers`，admin 报价弹窗支持逐行多档录入，比价与详情展示阶梯明细。
 
 ### 7.2 销售（sales）
 
@@ -639,6 +640,7 @@ accounting.post(doc):
 ### 7.3 M3 验收标准
 
 - [x] PR→RFQ→PO→收货→采购发票→三单匹配→付款 全链贯通，匹配差异正确过账。
+- [x] RFQ 数量阶梯报价：区间校验（不重叠/无上限唯一且最高）、按需求数量取适用价参与比价、转采购单按阶梯价落单。
 - [x] 报价→销售订单→出库→销售发票→收款→核销 全链贯通。
 - [x] 价目表取价+阶梯折扣计算正确（含有效期/版本）。
 - [x] 销售员佣金计算与平台抽佣互不干扰。
@@ -657,6 +659,8 @@ accounting.post(doc):
 > 补强验收（2026-11-18，M3 遗留第 4/6 项）：`back/docs/test/m4_schedule_ar_e2e.sh` 16 组 120 断言双跑幂等全绿——三期 30/30/40 建计划、比例合计 120% 与里程碑超量均 400；2038-01-20 批量到期只出首期 600（应收 600），基准日推进到 2038-02-20 第二期转待交付并在备注写明缺口（带「待交付：」前缀，出票成功后自动清除且不误删用户自填备注），补出库后复活开票 600、重复开票 400、取消期不可开；replace 重建保留 2 张已开票历史行、新行 seq 接续为 4；里程碑单按行 3 件开票 300、6 件转待交付；台账与订单概览的里程碑行按 `schedule_line_display` 批量取商品名回显「商品名 ×数量」（不再退化成「行 3 ×3」）；商城 B2C 下单支付 176 后交付生成应收 176 并自动收清（归集单位「商城买家」、回写商城单号），交付前后 `mall_order` 凭证均 1 张、收款借方仅一次、无额外销售发票，整单退款后应收删除。
 >
 > 补强验收（2026-11-18，M3 遗留第 1/7/8 项）：`sales` 单测 **181 项全绿**（POS 43、订阅 39）覆盖键位布局 CRUD/默认回退/动作校验、在线下单/查单幂等/金额不符拒付/撤单/班结拦截、SLA 判定与赔付抵扣/零额不出票/按交付计费；API 走真实 URL 与三段式权限；全量 42 标签 **1149 项 OK**、pytest 69 passed，`check` 0 issues、`makemigrations --check` 干净、四租户与控制库迁移及 admin 构建通过。
+>
+> 补强验收（2026-11-19，M3 遗留第 2 项）：`procurement` **44 项全绿**（新增阶梯区间校验 6 种非法组合、总价按适用阶梯价 530 与有效价命中/回退、高基础价供应商凭需求数量档位胜出 7.5 转单 450、API 阶梯往返）；全量 42 标签 **1153 项 OK**、pytest 69 passed；`check` 0 issues、`makemigrations --check` 干净；四租户 `migrate_all_tenants` 全部应用 `procurement.0003`；admin `vite build` 通过；`m3_b2b_e2e.sh` **199 断言全绿**（RFQ 比价金额改为按需求数量取适用价后全链无回归）。
 
 ---
 

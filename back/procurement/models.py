@@ -3,6 +3,8 @@
 链路：Requisition（需求部门）→ 审批 → RfQ（邀请报价/比价）→ PurchaseOrder（现有）。
 数量用 Decimal(18,4)、报价单价 Decimal(18,6)，与大宗预留口径一致（BULK_TRADE_SPEC R2）。
 """
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 
@@ -319,9 +321,43 @@ class RfQResponseLine(models.Model):
     def __str__(self):
         return f'{self.response} - {self.rfq_line.sku} @ {self.unit_price}'
 
+    def effective_unit_price(self, quantity=None):
+        """按数量取适用单价：命中阶梯区间用阶梯价，否则回退报价行基础单价。"""
+        qty = self.quantity if quantity is None else Decimal(str(quantity))
+        for tier in self.tiers.all():
+            if qty >= tier.min_quantity and (tier.max_quantity is None or qty <= tier.max_quantity):
+                return tier.unit_price
+        return self.unit_price
+
     @property
     def amount(self):
-        return self.quantity * self.unit_price
+        return self.quantity * self.effective_unit_price(self.quantity)
+
+
+class RfQResponseTier(models.Model):
+    """报价阶梯：供应商按起订数量分档给价（区间左闭右闭，无上限档至多一条且为最高档）。"""
+
+    line = models.ForeignKey(
+        RfQResponseLine, on_delete=models.CASCADE,
+        related_name='tiers', verbose_name='报价行',
+    )
+    min_quantity = models.DecimalField(max_digits=18, decimal_places=4, verbose_name='起订数量')
+    max_quantity = models.DecimalField(
+        max_digits=18, decimal_places=4, null=True, blank=True, verbose_name='截止数量',
+    )
+    unit_price = models.DecimalField(max_digits=18, decimal_places=6, verbose_name='阶梯单价')
+    lead_time_days = models.PositiveIntegerField(default=0, verbose_name='交期（天）')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '报价数量阶梯'
+        verbose_name_plural = '报价数量阶梯'
+        ordering = ['min_quantity', 'id']
+
+    def __str__(self):
+        upper = self.max_quantity if self.max_quantity is not None else '∞'
+        return f'{self.line_id} [{self.min_quantity}, {upper}] @ {self.unit_price}'
 
 
 # ---------------------------------------------------------------------------
