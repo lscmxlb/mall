@@ -365,6 +365,13 @@ class ApprovalPolicy(models.Model):
         ('requisition', '采购申请'),
         ('quotation', '报价单'),
         ('sales_order', '销售订单'),
+        ('asset_depreciation', '资产折旧'),
+        ('asset_retirement', '资产处置'),
+        ('payroll', '薪资单'),
+        ('project_issue', '项目领料'),
+        ('time_expense', '工时费用'),
+        ('crm_contract', 'CRM 合同'),
+        ('auction_topic', '拍卖场次'),
     ]
 
     name = models.CharField(max_length=100, verbose_name='策略名称')

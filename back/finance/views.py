@@ -436,19 +436,27 @@ def _allocation_specs(user, direction, raw_rows):
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('finance:receivable:view')
 def receivable_list(request):
-    """应收账款列表：status / partner_id / q 筛选。"""
+    """应收账款列表：status / partner_id / mall_order / q 筛选。"""
     from django.db.models import Q
 
-    qs = Receivable.objects.for_user(request.user).select_related('partner', 'sales_invoice')
+    qs = Receivable.objects.for_user(request.user).select_related(
+        'partner', 'sales_invoice', 'mall_order',
+    )
     status_filter = request.GET.get('status')
     if status_filter:
         qs = qs.filter(status=status_filter)
     partner_id = request.GET.get('partner_id')
     if partner_id:
         qs = qs.filter(partner_id=partner_id)
+    mall_order = request.GET.get('mall_order')
+    if mall_order:
+        qs = qs.filter(mall_order_id=mall_order)
     q = request.GET.get('q', '').strip()
     if q:
-        qs = qs.filter(Q(code__icontains=q) | Q(partner__name__icontains=q))
+        qs = qs.filter(
+            Q(code__icontains=q) | Q(partner__name__icontains=q)
+            | Q(mall_order__order_number__icontains=q)
+        )
     return _paginate(request, qs.order_by('-created_at', '-id'), ReceivableSerializer)
 
 

@@ -738,7 +738,7 @@ def contract_detail(request, pk):
     data.pop('opportunity_id', None)
     data.pop('quotation_id', None)
     try:
-        contract = services.update_contract(contract, **data)
+        contract = services.update_contract(contract, operator=request.user, **data)
     except ValueError as exc:
         return _error(exc)
     return Response(CRMContractSerializer(contract).data)

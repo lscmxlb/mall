@@ -263,6 +263,11 @@ class Receivable(models.Model):
         'accounting.Invoice', on_delete=models.CASCADE, null=True, blank=True,
         related_name='receivable', verbose_name='销售发票',
     )
+    mall_order = models.OneToOneField(
+        'orders.Order', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='receivable', verbose_name='商城订单',
+        help_text='M3 遗留第 6 项：商城已收款订单交付后生成的应收（业务台账口径，不重复过账）',
+    )
     amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='应收金额')
     received_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='已收金额')
     currency = models.ForeignKey(

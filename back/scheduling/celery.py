@@ -67,6 +67,11 @@ app.conf.beat_schedule = {
         'schedule': crontab(hour=2, minute=30),
         'args': ('sales.tasks.run_subscription_expire',),
     },
+    'sales-invoice-schedule-due': {
+        'task': 'scheduling.tasks.dispatch_tenant_task',
+        'schedule': crontab(hour=7, minute=0),
+        'args': ('sales.tasks.run_invoice_schedules',),
+    },
     'request-process-escalation': {
         'task': 'scheduling.tasks.dispatch_tenant_task',
         'schedule': crontab(minute='*/30'),

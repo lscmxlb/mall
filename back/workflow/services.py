@@ -56,10 +56,39 @@ _DISCOUNT_COMPARATORS = {
 
 _HANDLERS = {}
 
+# common_doc.DocumentModel 子类：complete 命中策略后落到 InProgress，
+# 审批终态由通用回调落 complete(approval_granted=True) / reject。
+GENERIC_DOCUMENT_APPROVAL_TYPES = (
+    'asset_depreciation',
+    'asset_retirement',
+    'payroll',
+    'project_issue',
+    'time_expense',
+)
+
 
 def register_handler(doc_type, handler):
     """注册单据审批结果回调：handler(action, record, operator)，action ∈ {approved, rejected}。"""
     _HANDLERS[doc_type] = handler
+
+
+def document_approval_handler(action, record, operator):
+    """通用 DocumentModel 审批回调。
+
+    单据 complete 命中策略时已由引擎落成 InProgress（未过账）；通过后带
+    approval_granted=True 再跑一次 complete（跳过二审并执行过账），驳回则落
+    NotApproved。只处理仍停在 InProgress 的单据，已作废/已处理的忽略。
+    """
+    from common_doc.doc_status import DocAction, DocStatus
+    from common_doc.engine import apply_action
+
+    obj = record.content_object
+    if obj is None or getattr(obj, 'doc_status', None) != DocStatus.IN_PROGRESS:
+        return
+    if action == 'approved':
+        apply_action(obj, DocAction.COMPLETE, operator=operator, approval_granted=True)
+    elif action == 'rejected':
+        apply_action(obj, DocAction.REJECT, operator=operator)
 
 
 def _as_decimal(value):

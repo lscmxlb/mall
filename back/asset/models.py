@@ -214,6 +214,7 @@ class DepreciationRun(DocumentModel):
     """月度折旧计提单（doc_type=asset_depreciation）。"""
 
     doc_type = 'asset_depreciation'
+    approval_doc_type = 'asset_depreciation'
 
     objects = scoped_manager('created_by', 'department', 'org')
 
@@ -247,6 +248,9 @@ class DepreciationRun(DocumentModel):
 
     def __str__(self):
         return f'{self.code}（{self.period}）'
+
+    def approval_context(self):
+        return {'amount': str(self.total_amount), 'period': self.period}
 
     def after_complete(self, **kwargs):
         for line in self.lines.select_related('asset'):
@@ -307,6 +311,7 @@ class AssetRetirement(DocumentModel):
     """资产处置（doc_type=asset_retirement）：处置收入与账面净值差额计入损益。"""
 
     doc_type = 'asset_retirement'
+    approval_doc_type = 'asset_retirement'
 
     objects = scoped_manager('created_by', 'department', 'org')
 
@@ -350,6 +355,9 @@ class AssetRetirement(DocumentModel):
 
     def __str__(self):
         return f'{self.code}（{self.asset.code}）'
+
+    def approval_context(self):
+        return {'amount': str(self.proceeds), 'asset_id': self.asset_id}
 
     def before_complete(self, **kwargs):
         asset = self.asset

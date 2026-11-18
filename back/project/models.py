@@ -225,6 +225,7 @@ class ProjectIssue(DocumentModel):
     """项目领料（对标 C_ProjectIssue）：完成时出库并归集项目材料成本。"""
 
     doc_type = 'project_issue'
+    approval_doc_type = 'project_issue'
 
     objects = scoped_manager('created_by', 'department', 'org')
 
@@ -273,6 +274,9 @@ class ProjectIssue(DocumentModel):
 
     def __str__(self):
         return f'{self.doc_no}（{self.project.code}）'
+
+    def approval_context(self):
+        return {'amount': str(self.total_cost), 'project_id': self.project_id}
 
     def before_complete(self, operator=None, **ctx):
         from .services import validate_project_issue
@@ -365,6 +369,7 @@ class TimeExpense(DocumentModel):
     """工时费用单（对标 S_TimeExpense）：完成时生成员工应付并归集项目成本。"""
 
     doc_type = 'time_expense'
+    approval_doc_type = 'time_expense'
 
     objects = scoped_manager('created_by', 'department', 'org')
 
@@ -420,6 +425,9 @@ class TimeExpense(DocumentModel):
 
     def __str__(self):
         return f'{self.doc_no}（{self.project.code}）'
+
+    def approval_context(self):
+        return {'amount': str(self.total_amount), 'project_id': self.project_id}
 
     def before_complete(self, operator=None, **ctx):
         from .services import validate_time_expense

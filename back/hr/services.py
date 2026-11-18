@@ -264,6 +264,7 @@ def models_Q_end(end):
 
 @transaction.atomic
 def complete_payroll(payroll, operator=None):
+    """完成薪资单：approval_doc_type 命中策略时由引擎转审批中，回调后再生成应付并过账。"""
     from common_doc.doc_status import DocAction
     from common_doc.engine import apply_action
 

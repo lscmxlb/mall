@@ -250,10 +250,23 @@ def cleanup():
     try:
         from request.models import Request, RequestType
 
-        Request.objects.filter(summary__startswith=PREFIX).delete()
+        Request.objects.filter(summary__contains=PREFIX).delete()
         RequestType.objects.filter(code__startswith=PREFIX).delete()
     except Exception as exc:
         stats['request_err'] = str(exc)
+
+    try:
+        from merchants.models import Merchant
+        from orders.models import Order, OrderAftersale
+
+        order_ids = list(Order.objects.filter(
+            order_number__startswith=PREFIX).values_list('id', flat=True))
+        OrderAftersale.objects.filter(order_id__in=order_ids).delete()
+        Order.objects.filter(id__in=order_ids).delete()
+        Merchant.objects.filter(code__startswith=PREFIX).delete()
+        stats['orders'] = len(order_ids)
+    except Exception as exc:
+        stats['orders_err'] = str(exc)
 
     try:
         from performance.models import (
@@ -591,6 +604,59 @@ def main():
          f'/api/request/tickets/{sla_id}/close/', {}, expect=200)
     call('工单统计', client, 'get', '/api/request/tickets/stats/', expect=200)
 
+    # §8.6 邮件建单（Message-ID 幂等）与售后互转
+    email_ticket = call('邮件建单', client, 'post',
+                        '/api/request/tickets/from-email/', {
+                            'subject': PREFIX + '邮件工单', 'body': '附件无法打开',
+                            'sender': 'm4acc_sender@example.com',
+                            'message_id': '<m4acc-email-1@test>',
+                            'request_type_id': type_id}, expect=201)
+    email_id = body(email_ticket).get('id')
+    eq('邮件来源', 'email', body(email_ticket).get('source'))
+    email_dup = call('邮件重复投递', client, 'post',
+                     '/api/request/tickets/from-email/', {
+                         'subject': PREFIX + '邮件工单', 'body': '附件无法打开',
+                         'sender': 'm4acc_sender@example.com',
+                         'message_id': '<m4acc-email-1@test>'}, expect=200)
+    eq('Message-ID 幂等', email_id, body(email_dup).get('id'))
+
+    from merchants.models import Merchant
+    from orders.models import Channel, Order, OrderAftersale
+
+    merchant = Merchant.objects.create(
+        code=PREFIX + 'MER', name=PREFIX + '验收商户', owner=admin, status='approved')
+    channel, _ = Channel.objects.get_or_create(code='mall', defaults={'name': '商城'})
+    order1 = Order.objects.create(
+        user=admin, merchant=merchant, channel=channel,
+        order_number=PREFIX + 'ORD-1', status='confirmed',
+        total_amount=Decimal('60'), final_amount=Decimal('60'),
+        payment_method='alipay')
+    aftersale = OrderAftersale.objects.create(
+        order=order1, user=admin, type='only_refund',
+        amount=Decimal('60'), reason='验收售后')
+    linked = call('售后转工单', client, 'post',
+                  '/api/request/tickets/from-aftersale/', {
+                      'aftersale_id': aftersale.pk,
+                      'request_type_id': type_id}, expect=201)
+    eq('工单来源售后', 'aftersale', body(linked).get('source'))
+    eq('工单挂售后单', aftersale.pk, body(linked).get('aftersale'))
+    linked_dup = call('售后重复转工单', client, 'post',
+                      '/api/request/tickets/from-aftersale/', {
+                          'aftersale_id': aftersale.pk}, expect=200)
+    eq('售后转工单幂等', body(linked).get('id'), body(linked_dup).get('id'))
+
+    order2 = Order.objects.create(
+        user=admin, merchant=merchant, channel=channel,
+        order_number=PREFIX + 'ORD-2', status='confirmed',
+        total_amount=Decimal('80'), final_amount=Decimal('80'),
+        payment_method='alipay')
+    to_aftersale = call('工单转售后', client, 'post',
+                        f'/api/request/tickets/{email_id}/to-aftersale/', {
+                            'order_id': order2.pk, 'type': 'return_refund',
+                            'amount': '30', 'reason': '验收换货'}, expect=201)
+    eq('转售后状态', 'pending', body(to_aftersale).get('status'))
+    eq('转售后金额', '30.00', body(to_aftersale).get('amount'))
+
     # ---------------------------------------------------------------- 绩效
     print('== 5. 绩效计算与报表 ==')
     measure = call('创建指标', client, 'post', '/api/performance/measures/create/', {
@@ -696,6 +762,38 @@ def main():
                         'from_user_id': u1.id, 'to_user_id': u3.id,
                         'node_id': remind_node.id}, expect=200)
     truthy('转办响应', reassign.status_code == 200)
+
+    # §8.12 新单据接入审批策略：类型齐全 + 合同生效门
+    new_types = {
+        'asset_depreciation', 'asset_retirement', 'payroll',
+        'project_issue', 'time_expense', 'crm_contract', 'auction_topic',
+    }
+    truthy('新单据审批类型齐全',
+           new_types.issubset({value for value, _ in ApprovalPolicy.DOC_TYPE_CHOICES}))
+    from asset.models import AssetRetirement, DepreciationRun
+    from crm import services as crm_services
+    from hr.models import Payroll
+
+    eq('折旧单接入审批', 'asset_depreciation', DepreciationRun.approval_doc_type)
+    eq('资产处置接入审批', 'asset_retirement', AssetRetirement.approval_doc_type)
+    eq('薪资单接入审批', 'payroll', Payroll.approval_doc_type)
+
+    contract_flow = ApprovalFlow.objects.create(name=PREFIX + '合同审批流')
+    ApprovalNode.objects.create(
+        flow=contract_flow, name='合同审批节点', order=1, node_type='user',
+        user_id=u1.id)
+    ApprovalPolicy.objects.create(
+        name=PREFIX + '合同审批策略', doc_type='crm_contract',
+        flow=contract_flow, priority=1)
+    pending_contract = crm_services.create_contract(
+        name=PREFIX + '审批合同', partner=partner, amount=Decimal('300'),
+        signed_at=TODAY, operator=admin)
+    eq('合同命中审批保持草稿', 'draft', pending_contract.status)
+    contract_record = wf_services.pending_approval_for(pending_contract)
+    truthy('合同审批待办', contract_record is not None)
+    wf_services.approve_record(contract_record, u1)
+    pending_contract.refresh_from_db()
+    eq('合同审批通过生效', 'active', pending_contract.status)
 
     # ---------------------------------------------------------------- 打印
     print('== 7. 套打 PDF/条码/归档 ==')
@@ -819,8 +917,13 @@ def main():
         'name': PREFIX + '卖方'}, expect=201)
     buyer = call('创建买方', client, 'post', '/api/auction/buyers/create/', {
         'name': PREFIX + '买方', 'deposit_balance': '1000'}, expect=201)
+    buyer_id = body(buyer).get('id')
+    topped = call('保证金充值', client, 'post',
+                  f'/api/auction/buyers/{buyer_id}/deposit/',
+                  {'amount': '200'}, expect=200)
+    eq('充值后余额 1200', '1200.00', body(topped).get('deposit_balance'))
     topic = call('创建拍卖场次', client, 'post', '/api/auction/topics/create/', {
-        'name': PREFIX + '钢材拍卖', 'auction_type': 'english',
+        'name': PREFIX + '钢材拍卖', 'auction_type': 'english', 'deposit': '100',
         'min_increment': '5', 'seller_id': body(seller).get('id')}, expect=201)
     topic_id = body(topic).get('id')
     offer = call('创建拍品', client, 'post',
@@ -832,12 +935,31 @@ def main():
          f'/api/auction/topics/{topic_id}/start/', {}, expect=200)
     bid = call('出价', client, 'post',
                f'/api/auction/offers/{offer_id}/bids/', {
-                   'buyer_id': body(buyer).get('id'), 'amount': '60'}, expect=201)
+                   'buyer_id': buyer_id, 'amount': '60'}, expect=201)
     eq('出价金额 60', '60.00', body(bid).get('amount'))
+    holds = call('保证金冻结查询', client, 'get',
+                 f'/api/auction/buyers/{buyer_id}/holds/', expect=200)
+    hold_rows = body(holds).get('results') or []
+    eq('冻结保证金 1 笔', 1, len(hold_rows))
+    eq('冻结金额 100', '100.00', hold_rows[0].get('amount'))
+    stats = call('拍卖统计', client, 'get', '/api/auction/topics/stats/', expect=200)
+    truthy('拍卖模块启用', body(stats).get('enabled'))
+    eq('场次冻结金额 100', '100.00', body(stats).get('held_amount'))
     closed = call('结标', client, 'post',
                   f'/api/auction/topics/{topic_id}/close/', {}, expect=200)
-    eq('中标人', body(buyer).get('id'), body(closed).get('winner'))
-    call('拍卖统计', client, 'get', '/api/auction/topics/stats/', expect=200)
+    eq('中标人', buyer_id, body(closed).get('winner'))
+    holds_after = call('中标后保证金状态', client, 'get',
+                       f'/api/auction/buyers/{buyer_id}/holds/', expect=200)
+    eq('中标保证金没收', 'forfeited',
+       (body(holds_after).get('results') or [{}])[0].get('status'))
+
+    from django.test import override_settings
+
+    with override_settings(AUCTION_ENABLED=False):
+        off = call('模块关闭拒绝建场', client, 'post',
+                   '/api/auction/topics/create/', {
+                       'name': PREFIX + '关闭场次'}, expect=400)
+        eq('模块关闭 400', 400, off.status_code)
 
     course = call('创建培训课程', client, 'post',
                   '/api/project/training/courses/create/', {

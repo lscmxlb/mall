@@ -1,7 +1,7 @@
 """竞价拍卖序列化（M4-11）。"""
 from rest_framework import serializers
 
-from .models import AuctionOffer, AuctionTopic, Bid, Buyer, Seller
+from .models import AuctionHold, AuctionOffer, AuctionTopic, Bid, Buyer, Seller
 
 
 class SellerSerializer(serializers.ModelSerializer):
@@ -10,13 +10,38 @@ class SellerSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'partner', 'contact', 'phone', 'is_active', 'created_at']
 
 
+class AuctionHoldSerializer(serializers.ModelSerializer):
+    buyer_name = serializers.CharField(source='buyer.name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = AuctionHold
+        fields = [
+            'id', 'topic', 'buyer', 'buyer_name', 'amount', 'status',
+            'status_display', 'released_at', 'created_at',
+        ]
+
+
 class BuyerSerializer(serializers.ModelSerializer):
+    held_amount = serializers.SerializerMethodField()
+    available_balance = serializers.SerializerMethodField()
+
     class Meta:
         model = Buyer
         fields = [
             'id', 'name', 'partner', 'contact', 'phone', 'deposit_balance',
-            'is_active', 'created_at',
+            'held_amount', 'available_balance', 'is_active', 'created_at',
         ]
+
+    def get_held_amount(self, obj):
+        from .services import held_amount
+
+        return str(held_amount(obj))
+
+    def get_available_balance(self, obj):
+        from .services import available_balance
+
+        return str(available_balance(obj))
 
 
 class OfferSerializer(serializers.ModelSerializer):
@@ -62,9 +87,10 @@ class TopicListSerializer(serializers.ModelSerializer):
 
 class TopicSerializer(TopicListSerializer):
     offers = OfferSerializer(many=True, read_only=True)
+    holds = AuctionHoldSerializer(many=True, read_only=True)
 
     class Meta(TopicListSerializer.Meta):
-        fields = TopicListSerializer.Meta.fields + ['offers']
+        fields = TopicListSerializer.Meta.fields + ['offers', 'holds']
 
 
 class BidSerializer(serializers.ModelSerializer):
@@ -121,3 +147,7 @@ class SellerWriteSerializer(serializers.Serializer):
     contact = serializers.CharField(required=False, allow_blank=True, max_length=100)
     phone = serializers.CharField(required=False, allow_blank=True, max_length=50)
     partner_id = serializers.IntegerField(required=False, allow_null=True)
+
+
+class DepositWriteSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=18, decimal_places=2)

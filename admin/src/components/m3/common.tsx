@@ -27,6 +27,8 @@ export const STATUS_COLORS: Record<string, string> = {
   invoiced: 'purple',
   closed: 'default',
   planned: 'default',
+  blocked: 'error',
+  skipped: 'warning',
   active: 'success',
   finished: 'cyan',
   calculated: 'processing',

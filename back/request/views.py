@@ -13,8 +13,12 @@ from .models import Request, RequestType
 from .serializers import (
     RequestAssignWriteSerializer,
     RequestEscalateWriteSerializer,
+    RequestFromAftersaleSerializer,
+    RequestFromEmailSerializer,
+    RequestLinkAftersaleSerializer,
     RequestListSerializer,
     RequestSerializer,
+    RequestToAftersaleSerializer,
     RequestTypeSerializer,
     RequestTypeWriteSerializer,
     RequestUpdateSerializer,
@@ -64,6 +68,22 @@ def _partner(pk):
     from partners.models import BusinessPartner
 
     return BusinessPartner.objects.filter(pk=pk).first()
+
+
+def _aftersale(pk):
+    if not pk:
+        return None
+    from orders.models import OrderAftersale
+
+    return OrderAftersale.objects.filter(pk=pk).first()
+
+
+def _order(pk):
+    if not pk:
+        return None
+    from orders.models import Order
+
+    return Order.objects.filter(pk=pk).first()
 
 
 @api_view(['GET'])
@@ -306,6 +326,112 @@ def ticket_escalate(request, pk):
     except ValueError as exc:
         return _action_error(exc)
     return Response(RequestSerializer(ticket).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('request:ticket:create')
+def ticket_from_email(request):
+    serializer = RequestFromEmailSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    request_type = _type(data.get('request_type_id'))
+    if data.get('request_type_id') and request_type is None:
+        return Response({'error': '工单类型不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        ticket, created = services.create_from_email(
+            subject=data['subject'], body=data.get('body', ''),
+            sender=data.get('sender', ''), message_id=data.get('message_id', ''),
+            request_type=request_type, partner=_partner(data.get('partner_id')),
+            requester=_user(data.get('requester_id')),
+            priority=data.get('priority', Request.Priority.NORMAL),
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return _action_error(exc)
+    return Response(
+        RequestSerializer(ticket).data,
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('request:ticket:create')
+def ticket_from_aftersale(request):
+    serializer = RequestFromAftersaleSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    aftersale = _aftersale(data['aftersale_id'])
+    if aftersale is None:
+        return Response({'error': '售后单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    request_type = _type(data.get('request_type_id'))
+    if data.get('request_type_id') and request_type is None:
+        return Response({'error': '工单类型不存在'}, status=status.HTTP_404_NOT_FOUND)
+    existed = Request.objects.filter(aftersale=aftersale).exists()
+    try:
+        ticket = services.create_from_aftersale(
+            aftersale, request_type=request_type, operator=request.user)
+    except ValueError as exc:
+        return _action_error(exc)
+    return Response(
+        RequestSerializer(ticket).data,
+        status=status.HTTP_200_OK if existed else status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('request:ticket:manage')
+def ticket_link_aftersale(request, pk):
+    ticket = _request(pk)
+    if ticket is None:
+        return Response({'error': '工单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = RequestLinkAftersaleSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    aftersale = _aftersale(serializer.validated_data['aftersale_id'])
+    if aftersale is None:
+        return Response({'error': '售后单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        ticket = services.link_aftersale(ticket, aftersale)
+    except ValueError as exc:
+        return _action_error(exc)
+    return Response(RequestSerializer(ticket).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('request:ticket:manage')
+def ticket_to_aftersale(request, pk):
+    ticket = _request(pk)
+    if ticket is None:
+        return Response({'error': '工单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = RequestToAftersaleSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    order = _order(data['order_id'])
+    if order is None:
+        return Response({'error': '订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        aftersale = services.create_aftersale_from_request(
+            ticket, order, aftersale_type=data.get('type', 'only_refund'),
+            amount=data['amount'], reason=data.get('reason', ''),
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return _action_error(exc)
+    ticket.refresh_from_db()
+    return Response({
+        'aftersale': aftersale.pk,
+        'aftersale_type': aftersale.type,
+        'amount': str(aftersale.amount),
+        'status': aftersale.status,
+        'ticket': RequestSerializer(ticket).data,
+    }, status=status.HTTP_201_CREATED)
 
 
 @api_view(['POST'])

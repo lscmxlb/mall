@@ -50,7 +50,7 @@ STATUS=0
 echo
 echo "== A. M4 单测门禁 =="
 "$PY" "$BACK_DIR/manage.py" test \
-  asset workflow.tests_m4_workflow print_engine crm hr request performance \
+  asset workflow.tests_m4_workflow workflow.tests_m4_doc_approval print_engine crm hr request performance \
   knowledge auction project alerting impexp production workflow.tests \
   --settings=django_project.settings --verbosity=1
 A=$?

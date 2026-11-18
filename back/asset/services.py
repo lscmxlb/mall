@@ -404,6 +404,7 @@ def create_retirement(asset, *, proceeds=0, doc_date=None, reason='', operator=N
 
 @transaction.atomic
 def complete_retirement(retirement, operator=None):
+    """完成处置：approval_doc_type 命中策略时由引擎转审批中，回调后再过账。"""
     from common_doc.doc_status import DocAction
     from common_doc.engine import apply_action
 

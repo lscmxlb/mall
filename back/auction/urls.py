@@ -5,6 +5,8 @@ from . import views
 urlpatterns = [
     path('buyers/', views.buyer_list, name='auction_buyer_list'),
     path('buyers/create/', views.buyer_create, name='auction_buyer_create'),
+    path('buyers/<int:pk>/deposit/', views.buyer_deposit, name='auction_buyer_deposit'),
+    path('buyers/<int:pk>/holds/', views.buyer_holds, name='auction_buyer_holds'),
     path('sellers/', views.seller_list, name='auction_seller_list'),
     path('sellers/create/', views.seller_create, name='auction_seller_create'),
 

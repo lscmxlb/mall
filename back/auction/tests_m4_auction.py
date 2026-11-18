@@ -1,13 +1,13 @@
-"""M4-11 竞价拍卖：英式/密封/荷兰式/结标/API。"""
+"""M4-11 竞价拍卖：英式/密封/荷兰式/保证金/结标/开关/API。"""
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from . import services
-from .models import AuctionOffer, AuctionTopic, Bid, Buyer
+from .models import AuctionHold, AuctionOffer, AuctionTopic, Bid, Buyer
 
 User = get_user_model()
 
@@ -104,6 +104,76 @@ class DutchAuctionTests(AuctionBase):
         self.assertEqual(offer.status, AuctionOffer.Status.SOLD)
 
 
+class DepositTests(AuctionBase):
+    def test_freeze_forfeit_and_release_on_close(self):
+        topic, offer = self.make_topic()
+        services.place_bid(offer, self.buyer1, Decimal('100'))
+        services.place_bid(offer, self.buyer2, Decimal('110'))
+        self.buyer1.refresh_from_db()
+        self.buyer2.refresh_from_db()
+        self.assertEqual(self.buyer1.deposit_balance, Decimal('900.00'))
+        self.assertEqual(services.held_amount(self.buyer1), Decimal('100.00'))
+        self.assertEqual(services.available_balance(self.buyer1), Decimal('800.00'))
+        self.assertEqual(
+            AuctionHold.objects.get(topic=topic, buyer=self.buyer1).status,
+            AuctionHold.Status.HELD)
+
+        services.close_topic(topic)
+        self.buyer1.refresh_from_db()
+        self.buyer2.refresh_from_db()
+        self.assertEqual(self.buyer1.deposit_balance, Decimal('1000.00'))
+        self.assertEqual(self.buyer2.deposit_balance, Decimal('900.00'))
+        self.assertEqual(
+            AuctionHold.objects.get(topic=topic, buyer=self.buyer1).status,
+            AuctionHold.Status.RELEASED)
+        self.assertEqual(
+            AuctionHold.objects.get(topic=topic, buyer=self.buyer2).status,
+            AuctionHold.Status.FORFEITED)
+        self.assertEqual(services.held_amount(self.buyer1), Decimal('0.00'))
+
+    def test_cancel_releases_all_holds(self):
+        topic, offer = self.make_topic()
+        services.place_bid(offer, self.buyer1, Decimal('100'))
+        services.cancel_topic(topic, '流拍')
+        self.buyer1.refresh_from_db()
+        self.assertEqual(self.buyer1.deposit_balance, Decimal('1000.00'))
+        self.assertEqual(
+            AuctionHold.objects.get(topic=topic, buyer=self.buyer1).status,
+            AuctionHold.Status.RELEASED)
+
+    def test_insufficient_deposit_rejects_bid(self):
+        poor = services.create_buyer(name='余额不足买方', deposit_balance=50)
+        topic, offer = self.make_topic()
+        with self.assertRaisesMessage(ValueError, '保证金余额不足'):
+            services.place_bid(offer, poor, Decimal('100'))
+        self.assertFalse(Bid.objects.filter(offer=offer).exists())
+        self.assertFalse(AuctionHold.objects.filter(topic=topic, buyer=poor).exists())
+
+    def test_adjust_deposit_guards_held_amount(self):
+        buyer = services.create_buyer(name='充值买方', deposit_balance=0)
+        services.adjust_deposit(buyer, Decimal('500'))
+        buyer.refresh_from_db()
+        self.assertEqual(buyer.deposit_balance, Decimal('500.00'))
+        services.adjust_deposit(buyer, Decimal('-100'))
+        buyer.refresh_from_db()
+        self.assertEqual(buyer.deposit_balance, Decimal('400.00'))
+        with self.assertRaisesMessage(ValueError, '保证金余额不足'):
+            services.adjust_deposit(buyer, Decimal('-500'))
+        topic, offer = self.make_topic()
+        services.place_bid(offer, buyer, Decimal('100'))
+        buyer.refresh_from_db()
+        self.assertEqual(buyer.deposit_balance, Decimal('300.00'))
+        with self.assertRaisesMessage(ValueError, '提取后余额小于冻结保证金'):
+            services.adjust_deposit(buyer, Decimal('-250'))
+
+    @override_settings(AUCTION_ENABLED=False)
+    def test_module_switch_disables_writes(self):
+        with self.assertRaisesMessage(ValueError, '竞价拍卖模块未启用'):
+            services.create_topic(name='关闭期场次')
+        stats = services.topic_stats()
+        self.assertFalse(stats['enabled'])
+
+
 class AuctionApiTests(AuctionBase):
     def test_permission_and_flow(self):
         denied = self.api(self.plain_token).get('/api/auction/topics/')
@@ -129,11 +199,38 @@ class AuctionApiTests(AuctionBase):
         started = client.post(f"/api/auction/topics/{topic.data['id']}/start/")
         self.assertEqual(started.status_code, 200, started.data)
 
+        deposit = client.post(
+            f"/api/auction/buyers/{buyer.data['id']}/deposit/",
+            {'amount': '500'}, format='json')
+        self.assertEqual(deposit.status_code, 200, deposit.data)
+        self.assertEqual(deposit.data['deposit_balance'], '500.00')
+        self.assertEqual(deposit.data['available_balance'], '500.00')
+
         bid = client.post(f"/api/auction/offers/{offer.data['id']}/bids/", {
             'buyer_id': buyer.data['id'], 'amount': '60',
         }, format='json')
         self.assertEqual(bid.status_code, 201, bid.data)
         self.assertEqual(bid.data['amount'], '60.00')
+
+        holds = client.get(f"/api/auction/buyers/{buyer.data['id']}/holds/")
+        self.assertEqual(holds.status_code, 200)
+        self.assertEqual(holds.data['count'], 0)
+
+        client.post('/api/auction/topics/create/', {
+            'name': 'API 保证金拍卖', 'deposit': '100', 'min_increment': '5',
+        }, format='json')
+        deposit_topic = AuctionTopic.objects.get(name='API 保证金拍卖')
+        services.create_offer(deposit_topic, name='保证金拍品', start_price=10)
+        services.start_topic(deposit_topic)
+        client.post(
+            f"/api/auction/offers/{deposit_topic.offers.first().pk}/bids/",
+            {'buyer_id': buyer.data['id'], 'amount': '10'}, format='json')
+        holds = client.get(f"/api/auction/buyers/{buyer.data['id']}/holds/")
+        self.assertEqual(holds.data['count'], 1)
+        self.assertEqual(holds.data['results'][0]['status'], 'held')
+        client.post(f"/api/auction/topics/{deposit_topic.pk}/cancel/")
+        holds = client.get(f"/api/auction/buyers/{buyer.data['id']}/holds/")
+        self.assertEqual(holds.data['results'][0]['status'], 'released')
 
         closed = client.post(f"/api/auction/topics/{topic.data['id']}/close/")
         self.assertEqual(closed.status_code, 200, closed.data)

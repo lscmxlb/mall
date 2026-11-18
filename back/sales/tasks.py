@@ -58,3 +58,22 @@ def run_subscription_expire(self, tenant_code='', period=''):
         count = expire_subscriptions()
         run.output = f'订阅到期 {count} 条'
         return {'expired': count}
+
+@shared_task(bind=True, base=TenantTask)
+def run_invoice_schedules(self, tenant_code='', period=''):
+    """分期开票计划到期自动开票（M3 遗留第 4 项补强）。"""
+    from .services import generate_due_scheduled_invoices
+
+    period = period or timezone.localdate().strftime('%Y%m%d')
+    with task_run(
+        self.name, tenant_code=tenant_code,
+        biz_type='sales_invoice_schedule', period=period,
+    ) as run:
+        if run is None:
+            return {'skipped': True}
+        result = generate_due_scheduled_invoices()
+        run.output = (
+            f"开票计划：出票 {result['generated']} 张，"
+            f"待交付 {result['blocked']} 期，失败 {result['failed']} 期"
+        )
+        return result

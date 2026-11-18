@@ -151,6 +151,40 @@ class AuctionOffer(models.Model):
         return f'{self.code} {self.name}'
 
 
+class AuctionHold(models.Model):
+    """保证金冻结记录（M4-11）：出价时按场次冻结买方余额，结标/取消时释放或没收。"""
+
+    class Status(models.TextChoices):
+        HELD = 'held', '冻结中'
+        RELEASED = 'released', '已释放'
+        FORFEITED = 'forfeited', '已没收'
+
+    topic = models.ForeignKey(
+        AuctionTopic, on_delete=models.PROTECT, related_name='holds', verbose_name='场次',
+    )
+    buyer = models.ForeignKey(
+        Buyer, on_delete=models.PROTECT, related_name='holds', verbose_name='买方',
+    )
+    amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='冻结金额')
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.HELD, verbose_name='状态',
+    )
+    released_at = models.DateTimeField(null=True, blank=True, verbose_name='释放/没收时间')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '拍卖保证金'
+        verbose_name_plural = '拍卖保证金'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['topic', 'buyer'], name='uniq_auction_hold_topic_buyer'),
+        ]
+
+    def __str__(self):
+        return f'{self.topic_id}:{self.buyer_id}:{self.amount}({self.status})'
+
+
 class Bid(models.Model):
     """出价（对标 B_Bid）。"""
 

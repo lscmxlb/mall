@@ -557,3 +557,91 @@ def ensure_employee_partner(user):
     return BusinessPartner.objects.create(
         type=BusinessPartner.Type.EMPLOYEE, name=name, credit_days=0, note=marker,
     )
+
+
+# ---------------------------------------------------------------------------
+# M3 遗留第 6 项：商城 B2C 已收款订单交付后生成应收并自动核销
+# ---------------------------------------------------------------------------
+
+MALL_PARTNER_NAME = '商城买家'
+MALL_PARTNER_NOTE = '商城 C 端应收归集往来单位（D18：C 端买家不入主数据，按此归集挂应收）'
+MALL_REFUNDED_STATUSES = ('approved', 'completed')
+
+
+def mall_receivable_partner():
+    """商城 C 端应收的归集往来单位（单条，按名称幂等）。
+
+    D18 决定「商城 C 端买家不入往来单位主数据」，因此不为每个买家建档，而是沿用
+    POS 散客的做法：所有 B2C 应收挂在这一条归集对象上，应收/账龄报表按订单号区分。
+    """
+    from partners.models import BusinessPartner
+
+    partner = BusinessPartner.objects.filter(
+        name=MALL_PARTNER_NAME, type__in=('customer', 'both'), is_active=True,
+    ).order_by('id').first()
+    if partner is not None:
+        return partner
+    return BusinessPartner.objects.create(
+        name=MALL_PARTNER_NAME, type=BusinessPartner.Type.CUSTOMER,
+        credit_days=0, is_active=True, note=MALL_PARTNER_NOTE,
+    )
+
+
+@transaction.atomic
+def sync_mall_delivery_receivable(order):
+    """商城订单交付/退款后的应收台账（幂等，可重复调用）。
+
+    口径（务必看清，避免误以为重复计账）：
+    - 收入与银行分录仍由 `orders.posting.post_mall_order` 在支付成功时一次性生成
+      （收款制，D 口径未变），这里**不建发票、不建收付款单、不落任何凭证**；
+    - 本函数只补业务侧债权台账：交付即按订单应付总额挂应收，已收金额直接取自
+      `orders.Payment(status='success')` 合计并即时核销（paid 未清为零即「已收清」）；
+    - 退款（approved/completed）按退款金额冲减应收，清零后删除该应收，
+      与 B2B 销售退货「原应收清零后删除」同口径。
+    - 拆单场景只在承载收款的主单上挂一条应收，子单跳过。
+    """
+    from django.db.models import Sum
+
+    if order is None or order.parent_order_id:
+        return None
+
+    paid = order.payments.filter(status='success').aggregate(
+        total=Sum('amount'),
+    )['total'] or Decimal('0')
+    if paid <= 0:
+        return None            # 未收款（如货到付款尚未收款）不生成应收
+
+    refunded = order.refunds.filter(
+        status__in=MALL_REFUNDED_STATUSES,
+    ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+    if order.status == 'refunded':
+        # 整单退款走 `refund_order`（只转状态 + 红冲凭证，不建 Refund 行）：应收全额冲销
+        amount = Decimal('0')
+    else:
+        amount = _money(order.final_amount - refunded)
+    received = _money(max(paid - refunded, Decimal('0')))
+
+    receivable = Receivable.objects.select_for_update().filter(mall_order=order).first()
+    if amount <= 0:
+        if receivable is not None:
+            receivable.delete()
+        return None
+
+    schema = default_schema()
+    if receivable is None:
+        receivable = Receivable(
+            code=next_number('receivable'),
+            partner=mall_receivable_partner(),
+            mall_order=order,
+            amount=amount,
+            currency=schema.currency,
+            note=f'商城订单 {order.order_number} 交付应收（已收金额自动核销）',
+            org=order.org,
+            created_by=getattr(order, 'user', None),
+        )
+    else:
+        receivable.amount = amount
+    receivable.received_amount = _money(min(received, amount))
+    receivable.save()
+    receivable.refresh_status()
+    return receivable

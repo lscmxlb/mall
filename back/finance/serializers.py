@@ -144,6 +144,9 @@ class PayablePaySerializer(serializers.Serializer):
 class ReceivableSerializer(serializers.ModelSerializer):
     partner_name = serializers.CharField(source='partner.name', read_only=True)
     invoice_no = serializers.CharField(source='sales_invoice.doc_no', read_only=True, default='')
+    mall_order_number = serializers.CharField(
+        source='mall_order.order_number', read_only=True, default='',
+    )
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     outstanding = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
 
@@ -151,6 +154,7 @@ class ReceivableSerializer(serializers.ModelSerializer):
         model = Receivable
         fields = [
             'id', 'code', 'partner', 'partner_name', 'sales_invoice', 'invoice_no',
+            'mall_order', 'mall_order_number',
             'amount', 'received_amount', 'outstanding', 'status', 'status_display',
             'currency', 'conversion_rate', 'due_date', 'note', 'created_at', 'updated_at',
         ]

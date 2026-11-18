@@ -29,6 +29,35 @@ urlpatterns = [
     path('invoices/', views.sales_invoice_list, name='sales_return_invoice_list'),
     path('invoices/<int:pk>/', views.sales_invoice_detail, name='sales_return_invoice_detail'),
     path('invoices/<int:pk>/return/', views.sales_invoice_return, name='sales_return_create'),
+    # 分期开票计划（M3 遗留第 4 项补强，对标 C_InvoiceSchedule）
+    path(
+        'orders/<int:pk>/invoice-schedule/', views.order_invoice_schedule,
+        name='sales_invoice_schedule_list',
+    ),
+    path(
+        'orders/<int:pk>/invoice-schedule/set/', views.order_invoice_schedule_set,
+        name='sales_invoice_schedule_set',
+    ),
+    path(
+        'orders/<int:pk>/invoice-schedule/generate/', views.order_invoice_schedule_generate,
+        name='sales_invoice_schedule_generate_order',
+    ),
+    path(
+        'invoice-schedules/', views.invoice_schedule_list,
+        name='sales_invoice_schedule_list_all',
+    ),
+    path(
+        'invoice-schedules/generate-due/', views.invoice_schedule_generate_due,
+        name='sales_invoice_schedule_generate_due',
+    ),
+    path(
+        'invoice-schedules/<int:pk>/generate/', views.invoice_schedule_generate,
+        name='sales_invoice_schedule_generate',
+    ),
+    path(
+        'invoice-schedules/<int:pk>/skip/', views.invoice_schedule_skip,
+        name='sales_invoice_schedule_skip',
+    ),
     # POS 终端
     path('pos/terminals/', views_pos.terminal_list, name='sales_pos_terminal_list'),
     path('pos/terminals/create/', views_pos.terminal_create, name='sales_pos_terminal_create'),

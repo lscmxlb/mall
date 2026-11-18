@@ -16,6 +16,13 @@ const DOC_TYPES = [
   { value: 'requisition', label: '采购申请' },
   { value: 'quotation', label: '报价单' },
   { value: 'sales_order', label: '销售订单' },
+  { value: 'asset_depreciation', label: '资产折旧' },
+  { value: 'asset_retirement', label: '资产处置' },
+  { value: 'payroll', label: '薪资单' },
+  { value: 'project_issue', label: '项目领料' },
+  { value: 'time_expense', label: '工时费用' },
+  { value: 'crm_contract', label: 'CRM 合同' },
+  { value: 'auction_topic', label: '拍卖场次' },
 ];
 
 const NODE_TYPES = [

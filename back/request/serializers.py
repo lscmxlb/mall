@@ -70,6 +70,8 @@ class RequestListSerializer(serializers.ModelSerializer):
         source='get_priority_display', read_only=True)
     status_display = serializers.CharField(
         source='get_status_display', read_only=True)
+    source_display = serializers.CharField(
+        source='get_source_display', read_only=True)
     overdue_response = serializers.BooleanField(
         source='is_overdue_response', read_only=True)
     overdue_resolve = serializers.BooleanField(
@@ -79,7 +81,8 @@ class RequestListSerializer(serializers.ModelSerializer):
         model = Request
         fields = [
             'id', 'code', 'request_type', 'request_type_name', 'summary', 'priority',
-            'priority_display', 'status', 'status_display', 'requester',
+            'priority_display', 'status', 'status_display', 'source', 'source_display',
+            'requester',
             'requester_name', 'assigned_to', 'assigned_to_name', 'due_response_at',
             'due_resolve_at', 'first_response_at', 'resolved_at', 'escalation_level',
             'last_escalated_at', 'overdue_response', 'overdue_resolve', 'created_at',
@@ -95,11 +98,12 @@ class RequestListSerializer(serializers.ModelSerializer):
 class RequestSerializer(RequestListSerializer):
     updates = RequestUpdateSerializer(many=True, read_only=True)
     escalations = RequestEscalationSerializer(many=True, read_only=True)
-    aftersale = serializers.IntegerField(read_only=True)
+    aftersale = serializers.PrimaryKeyRelatedField(read_only=True)
 
     class Meta(RequestListSerializer.Meta):
         fields = RequestListSerializer.Meta.fields + [
-            'description', 'partner', 'aftersale', 'closed_at', 'updates', 'escalations',
+            'description', 'partner', 'aftersale', 'email_from', 'email_message_id',
+            'closed_at', 'updates', 'escalations',
         ]
 
 
@@ -126,3 +130,31 @@ class RequestEscalateWriteSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, max_length=300)
     escalated_to_id = serializers.IntegerField(required=False, allow_null=True)
     level = serializers.IntegerField(required=False, min_value=1)
+
+
+class RequestFromEmailSerializer(serializers.Serializer):
+    subject = serializers.CharField(max_length=200)
+    body = serializers.CharField(required=False, allow_blank=True)
+    sender = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    message_id = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    request_type_id = serializers.IntegerField(required=False, allow_null=True)
+    partner_id = serializers.IntegerField(required=False, allow_null=True)
+    requester_id = serializers.IntegerField(required=False, allow_null=True)
+    priority = serializers.ChoiceField(choices=Request.Priority.choices, required=False)
+
+
+class RequestFromAftersaleSerializer(serializers.Serializer):
+    aftersale_id = serializers.IntegerField()
+    request_type_id = serializers.IntegerField(required=False, allow_null=True)
+
+
+class RequestLinkAftersaleSerializer(serializers.Serializer):
+    aftersale_id = serializers.IntegerField()
+
+
+class RequestToAftersaleSerializer(serializers.Serializer):
+    order_id = serializers.IntegerField()
+    type = serializers.ChoiceField(
+        choices=['only_refund', 'return_refund'], required=False, default='only_refund')
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2)
+    reason = serializers.CharField(required=False, allow_blank=True)

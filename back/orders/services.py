@@ -161,6 +161,19 @@ def _record_settlement_entries(order, to_status):
         record_refund_entries(order)
 
 
+def _record_receivable_entries(order, to_status):
+    """M3 遗留第 6 项钩子：已收款订单交付后生成应收并自动核销，退款时冲减（幂等）。
+
+    只动业务应收台账，不生成凭证（商城收入/银行分录在 `post_mall_order` 收款制落账）。
+    与结算台账同口径：异常直接上抛，不静默跳过（宁可流转失败也不留缺账）。
+    """
+    if to_status not in ('delivered', 'refunded'):
+        return
+    from finance.services import sync_mall_delivery_receivable
+
+    sync_mall_delivery_receivable(order)
+
+
 def transition_order(order, to_status, operator=None, reason=''):
     """通用状态流转：校验合法性 + 落日志与状态历史 + 结算台账。子单流转后聚合同步主单。"""
     valid_next = STATUS_TRANSITIONS.get(order.status, set())
@@ -178,6 +191,7 @@ def transition_order(order, to_status, operator=None, reason=''):
             operator=operator, reason=reason,
         )
         _record_settlement_entries(order, to_status)
+        _record_receivable_entries(order, to_status)
     if order.parent_order_id:
         _sync_parent_status(order, operator=operator)
     return order

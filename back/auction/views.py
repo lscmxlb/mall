@@ -7,12 +7,14 @@ from rest_framework.response import Response
 from roles.permissions import require_permission
 
 from . import services
-from .models import AuctionOffer, AuctionTopic, Bid, Buyer, Seller
+from .models import AuctionHold, AuctionOffer, AuctionTopic, Bid, Buyer, Seller
 from .serializers import (
+    AuctionHoldSerializer,
     BidSerializer,
     BidWriteSerializer,
     BuyerSerializer,
     BuyerWriteSerializer,
+    DepositWriteSerializer,
     OfferSerializer,
     OfferWriteSerializer,
     SellerSerializer,
@@ -83,6 +85,35 @@ def buyer_create(request):
     except ValueError as exc:
         return _action_error(exc)
     return Response(BuyerSerializer(buyer).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('auction:party:manage')
+def buyer_deposit(request, pk):
+    buyer = _obj(Buyer, pk)
+    if buyer is None:
+        return Response({'error': '买方不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = DepositWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        buyer = services.adjust_deposit(
+            buyer, serializer.validated_data['amount'], operator=request.user)
+    except ValueError as exc:
+        return _action_error(exc)
+    return Response(BuyerSerializer(buyer).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('auction:party:view')
+def buyer_holds(request, pk):
+    buyer = _obj(Buyer, pk)
+    if buyer is None:
+        return Response({'error': '买方不存在'}, status=status.HTTP_404_NOT_FOUND)
+    qs = AuctionHold.objects.filter(buyer=buyer).select_related('buyer', 'topic')
+    return _paginate(request, qs.order_by('-created_at'), AuctionHoldSerializer)
 
 
 @api_view(['GET'])
@@ -177,7 +208,7 @@ def topic_start(request, pk):
     if topic is None:
         return Response({'error': '拍卖场次不存在'}, status=status.HTTP_404_NOT_FOUND)
     try:
-        services.start_topic(topic)
+        services.start_topic(topic, operator=request.user)
     except ValueError as exc:
         return _action_error(exc)
     return Response(TopicSerializer(topic).data)

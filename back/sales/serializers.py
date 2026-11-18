@@ -4,7 +4,9 @@ from rest_framework import serializers
 
 from accounting.models import Invoice, InvoiceLine
 
-from .models import Quotation, QuotationLine, SalesOrder, SalesOrderItem, SalesOrderLog
+from .models import (
+    InvoiceSchedule, Quotation, QuotationLine, SalesOrder, SalesOrderItem, SalesOrderLog,
+)
 
 
 class QuotationLineSerializer(serializers.ModelSerializer):
@@ -324,3 +326,60 @@ class SalesReturnInvoiceSerializer(serializers.ModelSerializer):
             'net_amount', 'tax_amount', 'total_amount', 'lines',
             'created_at', 'updated_at',
         ]
+
+
+class InvoiceScheduleSerializer(serializers.ModelSerializer):
+    """分期开票计划行（读侧）。"""
+
+    order_code = serializers.CharField(source='order.code', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    basis_display = serializers.CharField(source='get_basis_display', read_only=True)
+    invoice_no = serializers.CharField(
+        source='invoiced_invoice.doc_no', read_only=True, default='',
+    )
+
+    class Meta:
+        model = InvoiceSchedule
+        fields = [
+            'id', 'order', 'order_code', 'seq', 'planned_date', 'title',
+            'basis', 'basis_display', 'percent', 'line_plan', 'status',
+            'status_display', 'invoice_no', 'note', 'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
+
+
+class InvoiceScheduleSetSerializer(serializers.Serializer):
+    """分期开票计划入参：rows 为各期计划，replace 控制是否清理未终结旧行。"""
+
+    class RowSerializer(serializers.Serializer):
+        planned_date = serializers.DateField()
+        title = serializers.CharField(required=False, allow_blank=True, max_length=100)
+        note = serializers.CharField(required=False, allow_blank=True, max_length=300)
+        percent = serializers.DecimalField(
+            max_digits=9, decimal_places=4, required=False, allow_null=True,
+        )
+        line_plan = serializers.ListField(required=False, allow_null=True)
+
+        def validate_line_plan(self, value):
+            entries = []
+            for entry in (value or []):
+                if not isinstance(entry, dict):
+                    raise serializers.ValidationError('里程碑格式应为 {"item_id":1,"quantity":"10"}')
+                if entry.get('item_id') is None:
+                    raise serializers.ValidationError('里程碑缺少 item_id')
+                quantity = Decimal(str(entry.get('quantity') or 0))
+                if quantity <= 0:
+                    raise serializers.ValidationError('里程碑数量必须大于 0')
+                entries.append({
+                    'item_id': entry['item_id'],
+                    'quantity': str(quantity.quantize(Decimal('0.0001'))),
+                })
+            return entries
+
+    rows = RowSerializer(many=True)
+    replace = serializers.BooleanField(required=False, default=True)
+
+    def validate_rows(self, value):
+        if not value:
+            raise serializers.ValidationError('请提供至少一期开票计划')
+        return value

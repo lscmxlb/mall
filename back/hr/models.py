@@ -123,6 +123,7 @@ class Payroll(DocumentModel):
     """薪资单（doc_type=payroll）：期间×员工，完成后生成员工应付并过账。"""
 
     doc_type = 'payroll'
+    approval_doc_type = 'payroll'
 
     objects = scoped_manager('created_by', 'department', 'org')
 
@@ -166,6 +167,9 @@ class Payroll(DocumentModel):
 
     def __str__(self):
         return f'{self.code}（{self.period}）'
+
+    def approval_context(self):
+        return {'amount': str(self.total_net), 'period': self.period}
 
     def after_complete(self, operator=None, **ctx):
         from .services import apply_payroll

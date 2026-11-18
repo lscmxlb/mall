@@ -133,6 +133,27 @@ export const salesOrderApi = {
 };
 
 // ---------------------------------------------------------------------------
+// 分期开票计划（M3 遗留第 4 项 → M4 补强）
+// ---------------------------------------------------------------------------
+export const invoiceScheduleApi = {
+  // 台账
+  list: (params?: Record<string, any>) => apiClient.get('/sales/invoice-schedules/', params),
+  generateDue: (data?: any) =>
+    apiClient.post('/sales/invoice-schedules/generate-due/', data || {}),
+  generate: (id: number, data?: any) =>
+    apiClient.post(`/sales/invoice-schedules/${id}/generate/`, data || {}),
+  skip: (id: number, reason?: string) =>
+    apiClient.post(`/sales/invoice-schedules/${id}/skip/`, { reason }),
+  // 按订单
+  forOrder: (orderId: number) =>
+    apiClient.get(`/sales/orders/${orderId}/invoice-schedule/`),
+  setForOrder: (orderId: number, data: any) =>
+    apiClient.post(`/sales/orders/${orderId}/invoice-schedule/set/`, data),
+  generateForOrder: (orderId: number, data?: any) =>
+    apiClient.post(`/sales/orders/${orderId}/invoice-schedule/generate/`, data || {}),
+};
+
+// ---------------------------------------------------------------------------
 // 销售退货（M3 补强）
 // ---------------------------------------------------------------------------
 export const salesReturnApi = {

@@ -1,5 +1,6 @@
-"""工单服务（M4-8）：创建/响应/解决/升级与 SLA 扫描。"""
+"""工单服务（M4-8）：创建/响应/解决/升级、SLA 扫描与邮件/售后互转。"""
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Count
@@ -56,6 +57,7 @@ def update_request_type(request_type, **fields):
 @transaction.atomic
 def create_request(*, request_type, summary, description='', priority=Request.Priority.NORMAL,
                    requester=None, assigned_to=None, partner=None, aftersale=None,
+                   source=Request.Source.WEB, email_from='', email_message_id='',
                    operator=None):
     if request_type is None:
         raise ValueError('工单类型不能为空')
@@ -66,11 +68,15 @@ def create_request(*, request_type, summary, description='', priority=Request.Pr
         raise ValueError('工单标题不能为空')
     if priority not in Request.Priority.values:
         raise ValueError('优先级不合法')
+    if source not in Request.Source.values:
+        raise ValueError('工单来源不合法')
     now = timezone.now()
     factor = _factor(priority)
     request = Request.objects.create(
         code=next_number('request'), request_type=request_type, summary=summary[:200],
-        description=description or '', priority=priority,
+        description=description or '', priority=priority, source=source,
+        email_from=(email_from or '')[:255],
+        email_message_id=(email_message_id or '')[:255],
         status=Request.Status.IN_PROGRESS if assigned_to else Request.Status.NEW,
         requester=requester, assigned_to=assigned_to, partner=partner,
         aftersale=aftersale,
@@ -233,6 +239,15 @@ def process_escalations(now=None, cooldown_minutes=30):
     return count
 
 
+def _default_type(code):
+    request_type = RequestType.objects.filter(code=code, is_active=True).first()
+    if request_type is None:
+        request_type = RequestType.objects.filter(is_active=True).first()
+    if request_type is None:
+        raise ValueError('没有可用的工单类型')
+    return request_type
+
+
 def create_from_aftersale(aftersale, *, request_type=None, operator=None):
     """商城售后转工单（幂等：已有工单直接返回）。"""
     if aftersale is None:
@@ -240,30 +255,94 @@ def create_from_aftersale(aftersale, *, request_type=None, operator=None):
     existing = Request.objects.filter(aftersale=aftersale).first()
     if existing is not None:
         return existing
-    if request_type is None:
-        request_type = RequestType.objects.filter(
-            code='AFTERSALE', is_active=True).first()
-    if request_type is None:
-        request_type = RequestType.objects.filter(is_active=True).first()
-    if request_type is None:
-        raise ValueError('没有可用的工单类型')
-    order_no = getattr(getattr(aftersale, 'order', None), 'order_no', '')
+    request_type = request_type or _default_type('AFTERSALE')
+    order_no = getattr(getattr(aftersale, 'order', None), 'order_number', '')
     return create_request(
         request_type=request_type,
         summary=f'售后工单 {order_no or aftersale.pk}',
         description=getattr(aftersale, 'reason', '') or '',
         priority=Request.Priority.HIGH,
         requester=getattr(aftersale, 'user', None), aftersale=aftersale,
-        operator=operator,
+        source=Request.Source.AFTERSALE, operator=operator,
     )
 
 
+def create_from_email(*, subject, body='', sender='', message_id='', request_type=None,
+                      partner=None, requester=None,
+                      priority=Request.Priority.NORMAL, operator=None):
+    """邮件转工单（幂等：同一 Message-ID 重复投递返回已有工单）。
+
+    返回 (工单, 是否新建)；发件人邮箱能匹配到系统用户时自动作为申请人。
+    """
+    message_id = (message_id or '').strip()
+    if message_id:
+        existing = Request.objects.filter(email_message_id=message_id).first()
+        if existing is not None:
+            return existing, False
+    subject = (subject or '').strip() or '邮件工单'
+    request_type = request_type or _default_type('EMAIL')
+    if requester is None and sender:
+        from django.contrib.auth import get_user_model
+
+        requester = get_user_model().objects.filter(email__iexact=sender.strip()).first()
+    ticket = create_request(
+        request_type=request_type, summary=subject,
+        description=body or '', priority=priority,
+        requester=requester, partner=partner, source=Request.Source.EMAIL,
+        email_from=(sender or '').strip(), email_message_id=message_id,
+        operator=operator or requester,
+    )
+    return ticket, True
+
+
+@transaction.atomic
 def link_aftersale(request, aftersale):
+    """工单关联售后单（一张售后单只能挂一张工单）。"""
     if aftersale is None:
         raise ValueError('售后单不能为空')
+    request = Request.objects.select_for_update().get(pk=request.pk)
+    linked = Request.objects.filter(aftersale=aftersale).exclude(pk=request.pk).first()
+    if linked is not None:
+        raise ValueError(f'售后单已关联工单 {linked.code}')
     request.aftersale = aftersale
     request.save(update_fields=['aftersale', 'updated_at'])
     return request
+
+
+@transaction.atomic
+def create_aftersale_from_request(request, order, *, aftersale_type='only_refund',
+                                  amount=None, reason='', operator=None):
+    """工单转商城售后单（幂等：工单已关联售后则直接返回）。"""
+    from orders.models import OrderAftersale
+
+    request = Request.objects.select_for_update().get(pk=request.pk)
+    if request.aftersale_id:
+        return request.aftersale
+    if order is None:
+        raise ValueError('订单不能为空')
+    valid_types = {value for value, _ in OrderAftersale.TYPE_CHOICES}
+    if aftersale_type not in valid_types:
+        raise ValueError('售后类型不合法')
+    amount = Decimal(amount or 0)
+    if amount <= 0:
+        raise ValueError('退款金额必须大于 0')
+    if order.final_amount and amount > order.final_amount:
+        raise ValueError('退款金额不能超过订单实付金额')
+    user = request.requester or operator
+    if user is None:
+        raise ValueError('工单缺少申请人，无法转售后')
+    aftersale = OrderAftersale.objects.create(
+        order=order, user=user, type=aftersale_type, amount=amount,
+        reason=(reason or request.description or request.summary or '工单转售后')[:5000],
+        status='pending',
+    )
+    request.aftersale = aftersale
+    request.save(update_fields=['aftersale', 'updated_at'])
+    add_update(
+        request, f'已转售后单 #{aftersale.pk}（{aftersale.get_type_display()}）',
+        is_internal=True, operator=operator,
+    )
+    return aftersale
 
 
 def ticket_stats():

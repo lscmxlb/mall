@@ -23,7 +23,8 @@ from warehouse.models import InOut, Warehouse
 from warehouse.services_docs import create_inout
 
 from .models import (
-    QTY, Quotation, QuotationLine, SalesOrder, SalesOrderItem, SalesOrderLog,
+    QTY, InvoiceSchedule, Quotation, QuotationLine, SalesOrder, SalesOrderItem,
+    SalesOrderLog,
 )
 
 CUSTOMER_TYPES = ('customer', 'both')
@@ -826,3 +827,318 @@ def receivable_summary(invoice):
         'status': receivable.status,
         'due_date': receivable.due_date.isoformat() if receivable.due_date else '',
     }
+
+
+# ---------------------------------------------------------------------------
+# M3 遗留第 4 项补强：分期开票计划（对标 C_InvoiceSchedule）
+# ---------------------------------------------------------------------------
+
+SCHEDULE_OPEN = (
+    InvoiceSchedule.Status.PLANNED, InvoiceSchedule.Status.BLOCKED,
+)
+# 待交付行的备注由系统写入缺口说明，出票时按这个前缀识别并清掉，不能误删用户自填备注
+SCHEDULE_BLOCK_PREFIX = '待交付：'
+INVOICEABLE_STATUSES = (
+    SalesOrder.Status.PARTIAL_DELIVERED, SalesOrder.Status.DELIVERED,
+)
+
+
+def _parse_date(value):
+    """把入参日期归一成 date（接受 date / ISO 字符串 / None）。"""
+    if value is None or value == '':
+        return None
+    if isinstance(value, str):
+        return timezone.datetime.strptime(value[:10], '%Y-%m-%d').date()
+    return value
+
+
+def _schedule_row_plan(row, order):
+    """算出计划行应开的 [{'item_id','quantity'}] 与不足说明。
+
+    返回 (items, shortage)：shortage 为 None 表示可开；否则是「本次可开数量不足」
+    的说明（已出库未开票数小于计划数），由调用方把该行标为待交付。
+    """
+    items_by_id = {item.id: item for item in order.items.select_related('sku')}
+    plan = []
+    if row.basis == InvoiceSchedule.Basis.PERCENT:
+        ratio = Decimal(row.percent or 0) / Decimal('100')
+        if ratio <= 0:
+            return [], '本期开票比例必须大于 0'
+        for item in order.items.select_related('sku'):
+            want = _qty(item.quantity * ratio)
+            if want <= 0:
+                continue
+            plan.append({'item': item, 'quantity': want})
+    else:
+        entries = row.line_plan or []
+        if not entries:
+            return [], '本期里程碑数量为空'
+        seen = set()
+        for entry in entries:
+            item = items_by_id.get(entry.get('item_id'))
+            if item is None:
+                return [], f'开票计划包含不属于本单的明细：{entry.get("item_id")}'
+            if item.id in seen:
+                return [], f'{item.sku.code} 在本期里程碑里重复出现'
+            seen.add(item.id)
+            quantity = _qty(entry.get('quantity') or 0)
+            if quantity <= 0:
+                return [], '里程碑数量必须大于 0'
+            if quantity > item.quantity:
+                return [], f'{item.sku.code} 里程碑数量超出订单数量（{item.quantity}）'
+            plan.append({'item': item, 'quantity': quantity})
+
+    shortages = [
+        f'{entry["item"].sku.code} 计划 {entry["quantity"]}，'
+        f'已出库未开票仅 {entry["item"].uninvoiced_quantity}'
+        for entry in plan
+        if entry['quantity'] > entry['item'].uninvoiced_quantity
+    ]
+    if shortages:
+        return [], '；'.join(shortages)
+    items = [
+        {'item_id': entry['item'].id, 'quantity': str(entry['quantity'])}
+        for entry in plan
+        if entry['quantity'] > 0
+    ]
+    if not items:
+        return [], '本期没有可开票数量'
+    return items, None
+
+
+@transaction.atomic
+def set_invoice_schedule(order, rows, *, operator=None, replace=True):
+    """重建销售订单的分期开票计划。
+
+    rows: [{'planned_date', 'percent'} 或 {'planned_date', 'line_plan': [
+        {'item_id', 'quantity'}], 'title', 'note'}]。
+    已开票/已取消的历史行保留作留痕，replace 只清理未终结（待开票/待交付）的行。
+    """
+    order = SalesOrder.objects.select_for_update().get(pk=order.pk)
+    if order.status in (SalesOrder.Status.CANCELLED, SalesOrder.Status.CLOSED):
+        raise ValueError(f'当前状态（{order.get_status_display()}）不能维护开票计划')
+
+    normalized = []
+    percent_total = Decimal('0')
+    items_by_id = {item.id: item for item in order.items.select_related('sku')}
+    for index, raw in enumerate(rows or [], start=1):
+        planned_date = _parse_date(raw.get('planned_date'))
+        if planned_date is None:
+            raise ValueError(f'第 {index} 期缺少计划开票日期')
+        title = (raw.get('title') or '').strip()[:100]
+        note = (raw.get('note') or '').strip()[:300]
+        line_plan = raw.get('line_plan')
+        if raw.get('percent') not in (None, ''):
+            percent = Decimal(str(raw['percent']))
+            if percent <= 0 or percent > Decimal('100'):
+                raise ValueError(f'第 {index} 期开票比例须在 0~100 之间')
+            percent_total += percent
+            normalized.append({
+                'basis': InvoiceSchedule.Basis.PERCENT, 'percent': percent,
+                'line_plan': [], 'planned_date': planned_date,
+                'title': title, 'note': note,
+            })
+        else:
+            entries = []
+            for entry in (line_plan or []):
+                item = items_by_id.get(entry.get('item_id'))
+                if item is None:
+                    raise ValueError(
+                        f'第 {index} 期里程碑包含不属于本单的明细：{entry.get("item_id")}'
+                    )
+                quantity = _qty(entry.get('quantity') or 0)
+                if quantity <= 0:
+                    raise ValueError(f'第 {index} 期里程碑数量必须大于 0')
+                if quantity > item.quantity:
+                    raise ValueError(
+                        f'第 {index} 期 {item.sku.code} 里程碑数量 {quantity} '
+                        f'超出订单数量 {item.quantity}'
+                    )
+                entries.append({'item_id': item.id, 'quantity': str(quantity)})
+            if not entries:
+                raise ValueError(f'第 {index} 期需给出开票比例或里程碑数量')
+            normalized.append({
+                'basis': InvoiceSchedule.Basis.MILESTONE, 'percent': None,
+                'line_plan': entries, 'planned_date': planned_date,
+                'title': title, 'note': note,
+            })
+
+    if replace:
+        order.invoice_schedules.filter(status__in=SCHEDULE_OPEN).delete()
+    else:
+        open_percents = sum(
+            (row.percent or Decimal('0'))
+            for row in order.invoice_schedules.filter(
+                status__in=SCHEDULE_OPEN, basis=InvoiceSchedule.Basis.PERCENT,
+            )
+        )
+        percent_total += open_percents
+    if percent_total > Decimal('100'):
+        raise ValueError(f'按比例开票计划合计 {percent_total}% 超出 100%')
+
+    seq = order.invoice_schedules.order_by('-seq').values_list('seq', flat=True).first() or 0
+    created = []
+    for plan in normalized:
+        seq += 1
+        created.append(InvoiceSchedule.objects.create(
+            order=order, seq=seq, planned_date=plan['planned_date'],
+            title=plan['title'], basis=plan['basis'], percent=plan['percent'],
+            line_plan=plan['line_plan'], note=plan['note'],
+            status=InvoiceSchedule.Status.PLANNED,
+            created_by=operator, org=order.org, department=order.department,
+        ))
+    if created:
+        _log(
+            order, 'schedule_set',
+            f'维护分期开票计划 {len(created)} 期'
+            + ('（合计 %s%%）' % percent_total if percent_total else ''),
+            operator,
+        )
+    return created
+
+
+def generate_scheduled_invoice(row, *, operator=None, doc_date=None):
+    """按到期计划行开一张销售发票；数量不足时把该行标为「待交付」后再报错。"""
+    with transaction.atomic():
+        locked = InvoiceSchedule.objects.select_for_update().get(pk=row.pk)
+        if locked.status not in SCHEDULE_OPEN:
+            raise ValueError(f'第 {locked.seq} 期已是{locked.get_status_display()}，不能重复开票')
+        order = SalesOrder.objects.select_for_update().get(pk=locked.order_id)
+        as_of = _parse_date(doc_date) or timezone.localdate()
+        if locked.planned_date > as_of:
+            raise ValueError(
+                f'第 {locked.seq} 期计划开票日期 {locked.planned_date} 未到（当日 {as_of}）'
+            )
+        if order.status not in INVOICEABLE_STATUSES:
+            raise ValueError(
+                f'订单 {order.code} 当前（{order.get_status_display()}）尚不能按计划开票'
+            )
+        items, shortage = _schedule_row_plan(locked, order)
+
+    if shortage:
+        # 计划本身没错，是交付还没跟上：留状态给下一轮，不把它算成失败
+        InvoiceSchedule.objects.filter(pk=row.pk).update(
+            status=InvoiceSchedule.Status.BLOCKED,
+            note=f'{SCHEDULE_BLOCK_PREFIX}{shortage}'[:300],
+        )
+        raise ValueError(f'第 {row.seq} 期待交付：{shortage}')
+
+    invoice = create_sales_invoice(
+        order, items=items, operator=operator, doc_date=as_of,
+        note=(locked.title or f'{order.code} 第{locked.seq}期开票计划'),
+    )
+    with transaction.atomic():
+        fresh = InvoiceSchedule.objects.select_for_update().get(pk=row.pk)
+        fresh.status = InvoiceSchedule.Status.INVOICED
+        fresh.invoiced_invoice = invoice
+        # 「待交付」时写进备注的是缺口说明（带前缀），出票后已作废；用户自己填的备注要保留
+        if fresh.note.startswith(SCHEDULE_BLOCK_PREFIX):
+            fresh.note = ''
+        fresh.save(update_fields=['status', 'invoiced_invoice', 'note', 'updated_at'])
+    _log(
+        order, 'scheduled_invoiced',
+        f'分期开票计划第 {locked.seq} 期 → {invoice.doc_no}', operator,
+    )
+    return invoice
+
+
+@transaction.atomic
+def skip_invoice_schedule(row, *, operator=None, reason=''):
+    """取消一个未终结的开票计划行（已开票/已取消的行不动）。"""
+    row = InvoiceSchedule.objects.select_for_update().get(pk=row.pk)
+    if not row.is_open:
+        raise ValueError(f'第 {row.seq} 期已是{row.get_status_display()}，不能取消')
+    row.status = InvoiceSchedule.Status.SKIPPED
+    row.note = (reason or row.note or '手工取消')[:300]
+    row.save(update_fields=['status', 'note', 'updated_at'])
+    _log(row.order, 'schedule_skipped', f'取消分期开票计划第 {row.seq} 期', operator)
+    return row
+
+
+def generate_due_scheduled_invoices(as_of=None, *, operator=None):
+    """到期计划批量开票（Celery beat 与页面「一键开票」共用）。"""
+    as_of = _parse_date(as_of) or timezone.localdate()
+    open_rows = list(
+        InvoiceSchedule.objects.filter(
+            status__in=SCHEDULE_OPEN, planned_date__lte=as_of,
+        ).select_related('order')
+    )
+    result = {
+        'as_of': as_of.isoformat(), 'generated': 0, 'blocked': 0, 'failed': 0,
+        'pending': InvoiceSchedule.objects.filter(
+            status__in=SCHEDULE_OPEN, planned_date__gt=as_of,
+        ).count(),
+        'invoices': [], 'messages': [],
+    }
+    for row in open_rows:
+        try:
+            invoice = generate_scheduled_invoice(row, operator=operator, doc_date=as_of)
+        except ValueError as exc:
+            row.refresh_from_db()
+            if row.status == InvoiceSchedule.Status.BLOCKED:
+                result['blocked'] += 1
+            else:
+                result['failed'] += 1
+            result['messages'].append(f'{row.order.code}#{row.seq}：{exc}')
+            continue
+        result['generated'] += 1
+        result['invoices'].append(invoice.doc_no)
+    return result
+
+
+def schedule_line_display(rows):
+    """里程碑行的 {item_id: quantity} 换成「商品名 ×数量」，供台账/详情展示。
+
+    台账页只在打开维护弹窗时才取订单明细，列表侧必须有后端给的名称，
+    否则会退化成「行 7 ×3」这种看不懂的编号。整批一次查询，不按行取。
+    """
+    ids = set()
+    for row in rows:
+        for entry in (row.line_plan or []):
+            try:
+                ids.add(int(entry.get('item_id') or 0))
+            except (TypeError, ValueError):
+                continue
+    ids.discard(0)
+    names = {}
+    if ids:
+        names = {
+            item.id: (item.sku.product.title or item.sku.code)
+            for item in SalesOrderItem.objects.filter(
+                pk__in=ids,
+            ).select_related('sku__product')
+        }
+    display = {}
+    for row in rows:
+        parts = []
+        for entry in (row.line_plan or []):
+            try:
+                item_id = int(entry.get('item_id') or 0)
+            except (TypeError, ValueError):
+                continue
+            parts.append(
+                f'{names.get(item_id) or f"行{item_id}"} ×{(_qty(entry.get("quantity") or 0)).normalize()}'
+            )
+        if parts:
+            display[row.id] = '，'.join(parts)
+    return display
+
+
+def schedule_summary(order):
+    """开票计划概览：各行状态与比例/里程碑数量。"""
+    rows = list(order.invoice_schedules.all())
+    display = schedule_line_display(rows)
+    return [{
+        'id': row.id,
+        'seq': row.seq,
+        'planned_date': row.planned_date.isoformat(),
+        'title': row.title,
+        'basis': row.basis,
+        'percent': str(row.percent) if row.percent is not None else '',
+        'line_plan': row.line_plan,
+        'line_plan_display': display.get(row.id, ''),
+        'status': row.status,
+        'status_display': row.get_status_display(),
+        'invoice_no': row.invoiced_invoice.doc_no if row.invoiced_invoice_id else '',
+        'note': row.note,
+    } for row in rows]

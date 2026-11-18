@@ -50,6 +50,11 @@ class Request(models.Model):
         CLOSED = 'closed', '已关闭'
         CANCELLED = 'cancelled', '已取消'
 
+    class Source(models.TextChoices):
+        WEB = 'web', '人工/网页'
+        EMAIL = 'email', '邮件'
+        AFTERSALE = 'aftersale', '售后'
+
     objects = scoped_manager('created_by', 'department', 'org')
 
     code = models.CharField(max_length=50, unique=True, verbose_name='工单编号')
@@ -65,6 +70,17 @@ class Request(models.Model):
     )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.NEW, verbose_name='状态',
+    )
+    source = models.CharField(
+        max_length=20, choices=Source.choices, default=Source.WEB,
+        verbose_name='来源',
+    )
+    email_from = models.CharField(
+        max_length=255, blank=True, default='', verbose_name='邮件发件人',
+    )
+    email_message_id = models.CharField(
+        max_length=255, blank=True, default='', db_index=True,
+        verbose_name='邮件 Message-ID',
     )
     requester = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

@@ -9,6 +9,9 @@ urlpatterns = [
 
     path('tickets/', views.ticket_list, name='request_ticket_list'),
     path('tickets/create/', views.ticket_create, name='request_ticket_create'),
+    path('tickets/from-email/', views.ticket_from_email, name='request_ticket_from_email'),
+    path('tickets/from-aftersale/', views.ticket_from_aftersale,
+         name='request_ticket_from_aftersale'),
     path('tickets/stats/', views.ticket_stats, name='request_ticket_stats'),
     path('tickets/sla-scan/', views.ticket_sla_scan, name='request_ticket_sla_scan'),
     path('tickets/<int:pk>/', views.ticket_detail, name='request_ticket_detail'),
@@ -19,4 +22,8 @@ urlpatterns = [
     path('tickets/<int:pk>/cancel/', views.ticket_cancel, name='request_ticket_cancel'),
     path('tickets/<int:pk>/escalate/', views.ticket_escalate,
          name='request_ticket_escalate'),
+    path('tickets/<int:pk>/link-aftersale/', views.ticket_link_aftersale,
+         name='request_ticket_link_aftersale'),
+    path('tickets/<int:pk>/to-aftersale/', views.ticket_to_aftersale,
+         name='request_ticket_to_aftersale'),
 ]

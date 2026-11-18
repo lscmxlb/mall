@@ -374,15 +374,58 @@ def create_contract(*, name, partner, amount=0, currency=None, start_date=None,
         raise ValueError('结束日期不能早于开始日期')
     if opportunity is not None and quotation is None:
         quotation = opportunity.quotation
-    return CRMContract.objects.create(
+    contract = CRMContract.objects.create(
         code=next_number('crm_contract'), name=name[:150], partner=partner,
         opportunity=opportunity, quotation=quotation,
         amount=_decimal(amount).quantize(MONEY), currency=currency,
         start_date=start_date, end_date=end_date, signed_at=signed_at,
-        status=CRMContract.Status.ACTIVE if signed_at else CRMContract.Status.DRAFT,
+        status=CRMContract.Status.DRAFT,
         owner=owner, note=(note or '')[:300], created_by=operator,
         **scope_kwargs(CRMContract, operator),
     )
+    if signed_at:
+        contract = activate_contract(contract, operator=operator)
+    return contract
+
+
+def _contract_approval_ctx(contract):
+    return {'amount': str(contract.amount), 'partner_id': contract.partner_id}
+
+
+@transaction.atomic
+def activate_contract(contract, *, operator=None):
+    """合同生效：命中审批策略时先停在草稿等审批，通过后由回调落生效。"""
+    contract = CRMContract.objects.select_for_update().get(pk=contract.pk)
+    if contract.status == CRMContract.Status.ACTIVE:
+        return contract
+    if contract.status != CRMContract.Status.DRAFT:
+        raise ValueError('仅草稿合同可以生效')
+    from workflow.services import request_approval
+
+    record = request_approval(
+        'crm_contract', contract, operator=operator,
+        ctx=_contract_approval_ctx(contract),
+    )
+    if record is not None and record.status == 'pending':
+        return contract
+    contract.status = CRMContract.Status.ACTIVE
+    contract.save(update_fields=['status', 'updated_at'])
+    return contract
+
+
+def contract_approval_handler(action, record, operator):
+    """CRM 合同审批回调：通过=生效；驳回=保持草稿并记备注。"""
+    contract = record.content_object
+    if contract is None:
+        return
+    if action == 'approved':
+        if contract.status == CRMContract.Status.DRAFT:
+            contract.status = CRMContract.Status.ACTIVE
+            contract.save(update_fields=['status', 'updated_at'])
+    elif action == 'rejected':
+        if contract.status == CRMContract.Status.DRAFT:
+            contract.note = (contract.note + '\n审批驳回').strip()[:300]
+            contract.save(update_fields=['note', 'updated_at'])
 
 
 @transaction.atomic
@@ -390,6 +433,16 @@ def update_contract(contract, **fields):
     contract = CRMContract.objects.select_for_update().get(pk=contract.pk)
     if contract.status in (CRMContract.Status.CLOSED, CRMContract.Status.CANCELLED):
         raise ValueError('已结束/已取消的合同不能编辑')
+    operator = fields.pop('operator', None)
+    requested_status = fields.get('status')
+    if requested_status is not None and requested_status not in CRMContract.Status.values:
+        raise ValueError('合同状态不合法')
+    activate = (
+        requested_status == CRMContract.Status.ACTIVE
+        and contract.status != CRMContract.Status.ACTIVE
+    )
+    if activate:
+        fields.pop('status', None)
     for field in ('name', 'partner', 'amount', 'currency', 'start_date', 'end_date',
                   'signed_at', 'status', 'owner', 'note'):
         if field in fields:
@@ -400,6 +453,12 @@ def update_contract(contract, **fields):
         raise ValueError('合同状态不合法')
     contract.amount = _decimal(contract.amount).quantize(MONEY)
     contract.save()
+    if activate:
+        contract = activate_contract(contract, operator=operator)
+    elif contract.status in (CRMContract.Status.CLOSED, CRMContract.Status.CANCELLED):
+        from workflow.services import cancel_pending_approvals
+
+        cancel_pending_approvals(contract, operator)
     return contract
 
 
@@ -408,6 +467,9 @@ def delete_contract(contract):
     contract = CRMContract.objects.select_for_update().get(pk=contract.pk)
     if contract.status == CRMContract.Status.ACTIVE:
         raise ValueError('生效中的合同不能删除，请先结束或取消')
+    from workflow.services import purge_approvals
+
+    purge_approvals(contract)
     contract.delete()
 
 

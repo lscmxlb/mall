@@ -4,7 +4,11 @@ Compiere 3.02 的 SubCheckout 是空壳，这里自研完整收银链路：
 - 开班：终端级唯一营业班次，记录备用金；
 - 收银：`InOut(sales_issue)` 出库并结转 COGS、`accounting.Invoice` 开票生成应收、
   `finance.Payment` 按支付方式收款并核销（现金进班次抽屉）；
-- 班结：应有现金 = 备用金 + 现金收款，实点差异留痕。
+- 在线收款（M4 补强）：带通道的支付行先登记为「待确认」，查单成功才落财务收款，
+  通道调用见 `sales/pos_gateway.py`（复用 orders 侧支付插件链路）；
+- 键位布局（M4 补强）：`PosKeyLayout`/`PosKey` 定义收银界面的按钮网格，
+  终端绑定一套布局，`terminal_key_layout` 输出前端可直接渲染的按键清单；
+- 班结：应有现金 = 备用金 + 现金收款，实点差异留痕；存在未确认的在线收款时拒绝班结。
 """
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -21,16 +25,22 @@ from finance.models import Payment
 from finance.services import create_payment
 from partners.models import BusinessPartner
 from pricing.services import PricingError, resolve_price
+from products.models import Sku
 from roles.data_scope import scope_kwargs
 from warehouse.models import InOut
 from warehouse.services_docs import create_inout
 
-from .models import PosOrder, PosOrderLine, PosPayment, PosShift, PosTerminal
+from . import pos_gateway
+from .models import (
+    PosKey, PosKeyLayout, PosOrder, PosOrderLine, PosPayment, PosShift, PosTerminal,
+)
 
 MONEY = Decimal('0.01')
 PRICE = Decimal('0.000001')
 CUSTOMER_TYPES = ('customer', 'both')
 WALKIN_NAME = 'POS 散客'
+# 更新终端时区分「不改键位布局」与「显式清空键位布局」
+CLEAR = object()
 
 _FINANCE_METHOD = {
     PosPayment.Method.CASH: Payment.Method.CASH,
@@ -166,16 +176,31 @@ def _totals(items):
 
 
 def _normalize_payments(payments, *, total):
-    """校验支付明细：各方式金额合计须等于价税合计，现金可多收找零。"""
+    """校验支付明细：各方式金额合计须等于价税合计，现金可多收找零。
+
+    带 `gateway` 的行是在线收款：只登记「待确认」行，不即时落财务账，
+    由 `sync_online_payment` 查单成功后再落账；未带通道的行按线下即时收款处理。
+    返回 (收款行, 承诺合计, 找零合计, 即时已收合计)。
+    """
     if not payments:
         raise ValueError('POS 至少需要一种支付方式')
     prepared = []
     paid = Decimal('0')
     change = Decimal('0')
+    settled_total = Decimal('0')
     for row in payments:
         method = row.get('method')
         if method not in PosPayment.Method.values:
             raise ValueError(f'不支持的 POS 支付方式：{method}')
+        gateway = (row.get('gateway') or '').strip()
+        if gateway:
+            expected = pos_gateway.gateway_for_method(method)
+            if not expected:
+                raise ValueError(f'{PosPayment.Method(method).label}不支持在线收款通道')
+            if gateway != expected:
+                raise ValueError(
+                    f'{PosPayment.Method(method).label}应对应通道 {expected}，收到 {gateway}'
+                )
         amount = _money(row.get('amount') or 0)
         if amount <= 0:
             raise ValueError('POS 支付金额必须大于 0')
@@ -189,8 +214,11 @@ def _normalize_payments(payments, *, total):
         row_change = _money(tendered - amount)
         if method != PosPayment.Method.CASH and row_change > 0:
             raise ValueError('仅现金支付支持找零')
+        if gateway and row_change > 0:
+            raise ValueError('在线收款不能找零')
         prepared.append({
             'method': method,
+            'gateway': gateway,
             'amount': amount,
             'tendered': tendered,
             'change': row_change,
@@ -198,9 +226,11 @@ def _normalize_payments(payments, *, total):
         })
         paid += amount
         change += row_change
+        if not gateway:
+            settled_total += amount
     if paid != _money(total):
         raise ValueError(f'支付合计 {paid} 与应收 {_money(total)} 不一致')
-    return prepared, _money(paid), _money(change)
+    return prepared, _money(paid), _money(change), _money(settled_total)
 
 
 # ---------------------------------------------------------------------------
@@ -209,14 +239,14 @@ def _normalize_payments(payments, *, total):
 
 @transaction.atomic
 def create_terminal(*, name, warehouse, operator=None, code='', price_list=None,
-                    customer=None, currency=None, is_active=True, note=''):
+                    customer=None, currency=None, key_layout=None, is_active=True, note=''):
     if not name:
         raise ValueError('终端名称不能为空')
     if code and PosTerminal.objects.filter(code=code).exists():
         raise ValueError(f'终端编码已存在：{code}')
     terminal = PosTerminal.objects.create(
         code=code or '', name=name, warehouse=warehouse, price_list=price_list,
-        customer=customer, currency=currency, is_active=is_active,
+        customer=customer, currency=currency, key_layout=key_layout, is_active=is_active,
         note=note or '', created_by=operator,
     )
     return terminal
@@ -224,7 +254,8 @@ def create_terminal(*, name, warehouse, operator=None, code='', price_list=None,
 
 @transaction.atomic
 def update_terminal(terminal, *, name=None, warehouse=None, code=None, price_list=None,
-                    customer=None, currency=None, is_active=None, note=None):
+                    customer=None, currency=None, key_layout=None,
+                    is_active=None, note=None):
     terminal = PosTerminal.objects.select_for_update().get(pk=terminal.pk)
     if code is not None and code != terminal.code:
         if PosTerminal.objects.filter(code=code).exclude(pk=terminal.pk).exists():
@@ -238,6 +269,9 @@ def update_terminal(terminal, *, name=None, warehouse=None, code=None, price_lis
     ):
         if value is not None:
             setattr(terminal, field, value)
+    if key_layout is not None:
+        # 允许显式清空（传 PosKeyLayout 对象或 False 之外的哨兵由视图层处理）
+        terminal.key_layout = None if key_layout is CLEAR else key_layout
     if is_active is not None:
         terminal.is_active = is_active
     if note is not None:
@@ -287,19 +321,26 @@ def open_shift(*, terminal, operator=None, opening_cash=0, note=''):
 
 
 def shift_summary(shift):
-    """班次汇总：销售笔数/金额、现金与非现金收款、应有现金与差异。"""
+    """班次汇总：销售笔数/金额、现金与非现金收款、应有现金与差异。
+
+    只统计**已确认**收款（`status=paid`）；在线收款的待确认行单独汇总在
+    `pending_total`/`pending_count`，班结前必须先查单或撤销。
+    """
     orders = shift.pos_orders.filter(status=PosOrder.Status.COMPLETED)
     sales_count = orders.count()
     sales_total = orders.aggregate(total=Sum('total_amount'))['total'] or Decimal('0')
     payments = PosPayment.objects.filter(order__in=orders)
+    settled = payments.filter(status=PosPayment.Status.PAID)
+    pending = payments.filter(status=PosPayment.Status.PENDING)
     cash_total = (
-        payments.filter(method=PosPayment.Method.CASH).aggregate(total=Sum('amount'))['total']
+        settled.filter(method=PosPayment.Method.CASH).aggregate(total=Sum('amount'))['total']
         or Decimal('0')
     )
     non_cash_total = (
-        payments.exclude(method=PosPayment.Method.CASH).aggregate(total=Sum('amount'))['total']
+        settled.exclude(method=PosPayment.Method.CASH).aggregate(total=Sum('amount'))['total']
         or Decimal('0')
     )
+    pending_total = pending.aggregate(total=Sum('amount'))['total'] or Decimal('0')
     expected_cash = _money(shift.opening_cash + cash_total)
     summary = {
         'shift_id': shift.id,
@@ -310,6 +351,8 @@ def shift_summary(shift):
         'sales_total': _money(sales_total),
         'cash_total': _money(cash_total),
         'non_cash_total': _money(non_cash_total),
+        'pending_total': _money(pending_total),
+        'pending_count': pending.count(),
         'expected_cash': expected_cash,
         'counted_cash': _money(shift.counted_cash),
         'cash_difference': _money(shift.cash_difference),
@@ -331,6 +374,11 @@ def close_shift(shift, *, counted_cash, operator=None, note=''):
     if counted_cash < 0:
         raise ValueError('实点现金不能为负数')
     summary = shift_summary(shift)
+    if summary['pending_count']:
+        raise ValueError(
+            f"本班次还有 {summary['pending_count']} 笔在线收款未确认"
+            f"（合计 {summary['pending_total']}），请先查单落账或撤销再班结"
+        )
     expected_cash = summary['expected_cash']
     shift.status = PosShift.Status.CLOSED
     shift.closed_by = operator
@@ -358,8 +406,14 @@ def close_shift(shift, *, counted_cash, operator=None, note=''):
 
 @transaction.atomic
 def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=None,
-             doc_date=None, conversion_rate=Decimal('1'), note=''):
-    """完成一笔 POS 销售：出库 → 开票 → 按支付方式收款核销。"""
+             doc_date=None, conversion_rate=Decimal('1'), note='',
+             tenant=None, notify_url='', client_ip=''):
+    """完成一笔 POS 销售：出库 → 开票 → 按支付方式收款核销。
+
+    在线收款行（带 `gateway`）只登记为待确认并向下调通道下单，返回的唤起参数落在
+    `PosPayment.pay_params`；财务收款单与应收核销等到 `sync_online_payment` 查单成功后
+    才生成。下单失败整笔回滚，不会留下已出库未收款的半状态。
+    """
     terminal = PosTerminal.objects.select_for_update().get(pk=terminal.pk)
     if not terminal.is_active:
         raise ValueError('POS 终端已停用')
@@ -387,7 +441,7 @@ def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=N
         lines, terminal=terminal, customer=customer, doc_date=doc_date,
     )
     totals = _totals(items)
-    prepared_payments, paid_amount, change_amount = _normalize_payments(
+    prepared_payments, promised_total, change_amount, settled_total = _normalize_payments(
         payments, total=totals['total_amount'],
     )
 
@@ -403,7 +457,7 @@ def checkout(*, terminal, lines, payments, operator=None, shift=None, customer=N
         discount_amount=totals['discount_amount'],
         tax_amount=totals['tax_amount'],
         total_amount=totals['total_amount'],
-        paid_amount=paid_amount,
+        paid_amount=settled_total,
         change_amount=change_amount,
         cashier=operator,
         note=note or '',

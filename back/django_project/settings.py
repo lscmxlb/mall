@@ -175,6 +175,11 @@ WSGI_APPLICATION = 'django_project.wsgi.application'
 TESTING = 'test' in sys.argv or 'PYTEST_VERSION' in os.environ
 TENANT_ROUTING_ENABLED = not TESTING
 
+# 竞价拍卖模块开关：关闭后所有拍卖写操作（场次/拍品/出价/结标）拒绝执行，
+# 历史数据仍可查询。默认开启，部署侧通过 AUCTION_ENABLED=false 关闭。
+AUCTION_ENABLED = os.environ.get(
+    'AUCTION_ENABLED', 'true').strip().lower() in ('1', 'true', 'yes', 'on')
+
 # 外部服务确定性 mock 开关（微信支付预下单 / 小程序 code2session / 短信验证码）。
 # 历史实现把这三处 mock 直接挂在 DEBUG 上，dev 测试机因此只能保持 DEBUG=True，
 # 结果任意 500 都把 traceback、代码路径和 settings 变量表暴露到公网（BUG-007）。

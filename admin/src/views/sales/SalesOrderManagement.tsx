@@ -5,9 +5,10 @@ import {
 } from 'antd';
 import {
   CheckCircleOutlined, DeleteOutlined, EditOutlined, EyeOutlined,
-  FileTextOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined, StopOutlined,
-  SwapOutlined,
+  FileTextOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined, ScheduleOutlined,
+  StopOutlined, SwapOutlined,
 } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import Permission from '../../components/auth/Permission';
 import {
@@ -37,6 +38,7 @@ const SOURCE_OPTIONS = [
 
 const SalesOrderManagement: React.FC = () => {
   const warehouses = useWarehouses();
+  const navigate = useNavigate();
   const [rows, setRows] = useState<any[]>([]);
   const [count, setCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -447,6 +449,16 @@ const SalesOrderManagement: React.FC = () => {
                 {canInvoice(record.status) && (
                   <Permission required="sales:order:invoice">
                     <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => openInvoice(record)}>开票</Button>
+                  </Permission>
+                )}
+                {['confirmed', 'partial_delivered', 'delivered'].includes(record.status) && (
+                  <Permission required="sales:schedule:view">
+                    <Button
+                      type="link" size="small" icon={<ScheduleOutlined />}
+                      onClick={() => navigate(`/sales/invoice-schedules?order=${record.id}`)}
+                    >
+                      开票计划
+                    </Button>
                   </Permission>
                 )}
                 {['confirmed', 'partial_delivered', 'delivered', 'invoiced'].includes(record.status) && (

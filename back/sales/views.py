@@ -16,9 +16,11 @@ from roles.permissions import require_permission
 from warehouse.models import Warehouse
 
 from . import services
-from .models import Quotation, SalesOrder
+from .models import InvoiceSchedule, Quotation, SalesOrder
 from .serializers import (
     DeliverySerializer,
+    InvoiceScheduleSerializer,
+    InvoiceScheduleSetSerializer,
     QuotationConvertSerializer,
     QuotationListSerializer,
     QuotationSerializer,
@@ -610,3 +612,159 @@ def sales_invoice_return(request, pk):
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     red = _sales_invoice(red.pk)
     return Response(SalesReturnInvoiceSerializer(red).data, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------------------
+# M3 遗留第 4 项补强：分期开票计划（C_InvoiceSchedule）
+# ---------------------------------------------------------------------------
+
+def _get_schedule(pk, user):
+    return InvoiceSchedule.objects.for_user(user).filter(pk=pk).first()
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:view')
+def order_invoice_schedule(request, pk):
+    """订单的分期开票计划列表。"""
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    return Response({'results': services.schedule_summary(order)})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:manage')
+def order_invoice_schedule_set(request, pk):
+    """整体重建订单的分期开票计划（已开票/已取消的历史行保留）。"""
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    serializer = InvoiceScheduleSetSerializer(data=request.data or {})
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        rows = [
+            {
+                'planned_date': row['planned_date'],
+                'title': row.get('title') or '',
+                'note': row.get('note') or '',
+                'percent': row.get('percent'),
+                'line_plan': row.get('line_plan') or [],
+            }
+            for row in data['rows']
+        ]
+        created = services.set_invoice_schedule(
+            order, rows, operator=request.user, replace=data['replace'],
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        {'results': InvoiceScheduleSerializer(created, many=True).data},
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:generate')
+def order_invoice_schedule_generate(request, pk):
+    """一键生成该订单已到期的开票计划发票。"""
+    order = _get_order(pk, request.user)
+    if order is None:
+        return Response({'error': '销售订单不存在'}, status=status.HTTP_404_NOT_FOUND)
+    rows = list(order.invoice_schedules.filter(status__in=services.SCHEDULE_OPEN))
+    result = {'generated': 0, 'blocked': 0, 'failed': 0, 'invoices': [], 'messages': []}
+    for row in rows:
+        try:
+            invoice = services.generate_scheduled_invoice(
+                row, operator=request.user, doc_date=request.data.get('doc_date'),
+            )
+        except ValueError as exc:
+            row.refresh_from_db()
+            key = 'blocked' if row.status == InvoiceSchedule.Status.BLOCKED else 'failed'
+            result[key] += 1
+            result['messages'].append(f'第 {row.seq} 期：{exc}')
+            continue
+        result['generated'] += 1
+        result['invoices'].append(invoice.doc_no)
+    return Response(result)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:view')
+def invoice_schedule_list(request):
+    """开票计划台账：可按状态、订单、到期日筛选。"""
+    qs = InvoiceSchedule.objects.for_user(request.user).select_related(
+        'order', 'invoiced_invoice',
+    )
+    order_id = request.query_params.get('order')
+    if order_id:
+        qs = qs.filter(order_id=order_id)
+    state = request.query_params.get('status')
+    if state:
+        qs = qs.filter(status=state)
+    due_before = request.query_params.get('due_before')
+    if due_before:
+        qs = qs.filter(planned_date__lte=due_before)
+    open_only = request.query_params.get('open')
+    if open_only in ('1', 'true'):
+        qs = qs.filter(status__in=services.SCHEDULE_OPEN)
+    total = qs.count()
+    rows = list(qs[:200])
+    results = InvoiceScheduleSerializer(rows, many=True).data
+    display = services.schedule_line_display(rows)
+    for item in results:
+        item['line_plan_display'] = display.get(item['id'], '')
+    return Response({'count': total, 'results': results})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:generate')
+def invoice_schedule_generate_due(request):
+    """全局到期开票计划批量开票（与 Celery beat 同一入口）。"""
+    result = services.generate_due_scheduled_invoices(
+        request.data.get('as_of') if request.data else None,
+        operator=request.user,
+    )
+    return Response(result)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:manage')
+def invoice_schedule_generate(request, pk):
+    """按单期计划开票。"""
+    row = _get_schedule(pk, request.user)
+    if row is None:
+        return Response({'error': '开票计划不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        invoice = services.generate_scheduled_invoice(
+            row, operator=request.user, doc_date=(request.data or {}).get('doc_date'),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('sales:schedule:manage')
+def invoice_schedule_skip(request, pk):
+    """取消一期未终结的开票计划。"""
+    row = _get_schedule(pk, request.user)
+    if row is None:
+        return Response({'error': '开票计划不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        row = services.skip_invoice_schedule(
+            row, operator=request.user, reason=(request.data or {}).get('reason', ''),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(InvoiceScheduleSerializer(row).data)

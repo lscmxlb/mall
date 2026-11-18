@@ -41,6 +41,13 @@ def _resolve_target(doc, current, action, operator, approval_granted):
         )
         if record is not None and record.status == 'pending':
             return DocStatus.IN_PROGRESS, action
+        if record is not None and record.status == 'approved':
+            # 全自动审批流：回调仅在单据处于审批中(IP)时直接落完成；
+            # 草稿直通时回调跳过，由本层按正常 complete 执行（副作用只跑一次）。
+            fresh = type(doc).objects.filter(pk=doc.pk).values_list(
+                'doc_status', flat=True).first()
+            if fresh == DocStatus.COMPLETED:
+                return None, action
 
     return target_status(current, action), action
 
@@ -93,11 +100,19 @@ def apply_action(doc, action, operator=None, approval_granted=False, **ctx):
 
     target, effective_action = _resolve_target(locked, current, action, operator, approval_granted)
 
+    if target is None:
+        # 审批回调已同步改写状态（如全自动流），重新取库内最新值返回。
+        return type(doc).objects.get(pk=locked.pk)
+
     locked.doc_status = target
     locked.save(update_fields=_update_fields(locked, ['doc_status', 'updated_at']))
 
     after = getattr(locked, f'after_{effective_action}', None)
-    if callable(after):
+    # complete 命中审批策略时单据只落 InProgress（等回调），after_complete 必须等真正完成；
+    # 否则生成应付/出库/资产处置等副作用会在审批前提前发生。
+    if callable(after) and not (
+        effective_action == DocAction.COMPLETE and target != DocStatus.COMPLETED
+    ):
         after(operator=operator, **ctx)
 
     if effective_action == DocAction.COMPLETE and target == DocStatus.COMPLETED:

@@ -187,6 +187,7 @@ import SubscriptionTypeManagement from '../views/sales/SubscriptionTypeManagemen
 import SubscriptionManagement from '../views/sales/SubscriptionManagement';
 import CampaignManagement from '../views/sales/CampaignManagement';
 import ChannelManagement from '../views/sales/ChannelManagement';
+import InvoiceScheduleManagement from '../views/sales/InvoiceScheduleManagement';
 
 // 平台控制台（D12，独立于租户后台 /platform/*）
 import PlatformLogin from '../platform/PlatformLogin';
@@ -405,6 +406,7 @@ const router = createBrowserRouter([
       { path: 'sales/subscriptions', element: <SubscriptionManagement /> },
       { path: 'sales/campaigns', element: <CampaignManagement /> },
       { path: 'sales/channels', element: <ChannelManagement /> },
+      { path: 'sales/invoice-schedules', element: <InvoiceScheduleManagement /> },
       // BUG-008：未注册路径要有兜底页，不能再露出 React Router 原始报错或白屏
       { path: '*', element: <NotFound /> },
     ],

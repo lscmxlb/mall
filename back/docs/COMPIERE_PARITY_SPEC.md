@@ -630,6 +630,8 @@ accounting.post(doc):
 - **订阅**：周期性服务/订阅计费，`Subscription` 到期 Celery 提醒/续费。
 - **销售退货**（M3 补强）：对已完成销售发票按行部分/全部退货，生成 `InOut(customer_return)` 回库与红字销售发票；红字分录借收入/销项税、贷应收，税额取负；应收按未收金额冲减，已收清差额转客户退款应付（AP）；冲销红字回补应收并删除未付款退款应付；原发票存在完成退货时禁止冲销。
 - **报价/订单审批**（M3 补强）：`quotation`/`sales_order` 接入 `ApprovalPolicy`，条件支持金额/数量/折扣率/往来单位；命中时发出/确认返回 202 并保持草稿，审批通过后自动发出/确认，驳回留痕。
+- **分期开票计划**（M4 补强，M3 遗留第 4 项）：`sales.InvoiceSchedule` 按销售订单约定多期开票——`percent`（按明细数量比例分摊）与 `milestone`（按行给定里程碑数量）两种依据，`planned/invoiced/blocked/skipped` 四态；到期由 Celery beat `sales-invoice-schedule-due` 或页面「到期批量开票」出票，交付数量不足只转「待交付」不判失败，补够后自动复活；已开票/已取消行作为历史保留，重建计划从剩余最大期次接续。
+- **商城 B2C 交付转应收**（M4 补强，M3 遗留第 6 项）：`Receivable.mall_order` 一对一挂已收款商城订单，交付时按「实收-已退」生成应收并自动核销、整单退款删除，C 端买家按单条归集往来单位「商城买家」挂账（D18：不破坏 C 端不入主数据）。**业务台账口径**：不建 `Invoice`/`Payment`，GL 仍只有支付成功时那一张收款制凭证。
 
 ### 7.3 M3 验收标准
 
@@ -640,10 +642,14 @@ accounting.post(doc):
 - [x] POS 开班→收银→班结 现金抽屉平衡，小票打印。
 - [x] 销售退货：红字销售发票 + 客户退货入库 + 应收冲减/已收清转退款应付，可退数量与冲销守卫正确。
 - [x] 报价单/销售订单命中审批策略时挂起待审（202），通过后自动发出/确认。
+- [x] 分期开票计划：按比例/按里程碑多期开票，到期出票、交付不足转待交付、补交付后复活，重复开票与超量计划被拒。
+- [x] 商城已收款订单交付后生成应收并自动核销，且不重复过账（凭证仍只有一张、不生成销售发票）。
 
 > 已验收（2026-11-16，M3-9）：`back/docs/test/m3_b2b_e2e.sh` 20 组 199 断言双跑幂等全绿——PR/RFQ 两条入口各转 PO、收货 20、挂单发票 20×6.00+13% 税（GRIR 100 / 进项税 15.60 / 价差 20 / 应付 135.60）与三单匹配价差、应付净额 120 付款核销；报价取价 100→95 折扣转单、出库 6 开票 570、收款核销；POS 终端取价与九折含税 203.40、找零 46.60、小票三要素、班结短款 −3.40；佣金 5% 回款 28.50 生成员工应付且平台抽佣台账 3/2/5 不变；订阅 300+6% 计费 318/暂停拒计费/恢复。
 >
 > 补强验收（2026-11-16，M3 遗留第 3/5 项）：`back/docs/test/m3_sales_return_e2e.sh` 12 组 79 断言双跑幂等全绿——报价 950 命中审批 202→通过自动 sent、转单 950 折扣命中 202→通过 confirmed；出库 2 开票 190→应收→收款；退货 1 红字 95 + 回库 + 退款应付 95，再退 1 合计 190、库存回 10；超退/红字再退/原票冲销（`invoice_has_returns`）均 400；既有 `m3_b2b_e2e.sh` 199 断言回归全绿。
+>
+> 补强验收（2026-11-18，M3 遗留第 4/6 项）：`back/docs/test/m4_schedule_ar_e2e.sh` 16 组 120 断言双跑幂等全绿——三期 30/30/40 建计划、比例合计 120% 与里程碑超量均 400；2038-01-20 批量到期只出首期 600（应收 600），基准日推进到 2038-02-20 第二期转待交付并在备注写明缺口（带「待交付：」前缀，出票成功后自动清除且不误删用户自填备注），补出库后复活开票 600、重复开票 400、取消期不可开；replace 重建保留 2 张已开票历史行、新行 seq 接续为 4；里程碑单按行 3 件开票 300、6 件转待交付；台账与订单概览的里程碑行按 `schedule_line_display` 批量取商品名回显「商品名 ×数量」（不再退化成「行 3 ×3」）；商城 B2C 下单支付 176 后交付生成应收 176 并自动收清（归集单位「商城买家」、回写商城单号），交付前后 `mall_order` 凭证均 1 张、收款借方仅一次、无额外销售发票，整单退款后应收删除。
 
 ---
 
@@ -715,6 +721,9 @@ accounting.post(doc):
 
 - 工单：类型/优先级/状态/分配/处理记录/升级；邮件转工单（对标 RequestProcessor）；SLA 响应/解决时限度量+超时升级（Celery）。
 - 与商城售后（`orders.OrderAftersale`）区分：售后是交易逆向，工单是服务请求；可互转。
+- 已落地：`Request.source`（web/email/aftersale）+ `email_from`/`email_message_id`；邮件建单按 Message-ID 幂等
+  （`POST /api/request/tickets/from-email/`）；售后→工单 `tickets/from-aftersale/`（售后单唯一）、
+  工单→售后 `tickets/<pk>/to-aftersale/`（按订单校验金额/类型，工单已关联售后则幂等返回）。
 
 ### 8.7 竞价拍卖（auction）
 
@@ -723,6 +732,10 @@ accounting.post(doc):
 | B_Topic(+Category/Type)/B_Offer/B_Bid(+Comment)/B_Buyer(+Funds)/B_Seller(+Funds) | `AuctionTopic` / `AuctionOffer` / `Bid` / `Buyer` / `Seller` |
 
 - 买方/卖方/资金/出价/结标。全量复刻含此域；若业务无拍卖场景可模块开关关闭。
+- 已落地：`AuctionHold` 保证金台账（首次出价按场次 `deposit` 冻结，中标没收、其余释放，取消场次全释放）；
+  买方余额拆分 `deposit_balance`/`held_amount`/`available_balance`，提现受冻结额约束；
+  充值/冻结查询 `POST buyers/<pk>/deposit/`、`GET buyers/<pk>/holds/`；
+  `AUCTION_ENABLED` 环境开关（默认 true）关闭后服务层/API 统一拒绝。
 
 ### 8.8 培训（并入 project 或独立）
 
@@ -760,7 +773,11 @@ accounting.post(doc):
 
 - 会签（计数/比例）、并行分支、加签/转办/退回指定节点、超时催办（Celery）。
 - 对标 Compiere `AD_WF_Node/NodeNext/NextCondition/Block/Responsible`。
-- 新单据 doc_type 全部接入审批策略。
+- 新单据 doc_type 全部接入审批策略：`asset_depreciation`/`asset_retirement`/`payroll`/`project_issue`/
+  `time_expense` 走 `DocumentModel.approval_doc_type` 通用门（complete 命中策略转 InProgress，
+  审批通过回调 `apply_action(..., approval_granted=True)` 完成并过账，驳回转 NotApproved，
+  `after_complete` 不会在审批前提前触发）；`crm_contract` 生效门（签署/改为生效时转审批，草稿等待）、
+  `auction_topic` 开拍门（开始场次前审批）；取消/结束单据自动终止待审批任务。
 
 ### 8.13 单据打印引擎（print_engine）
 
@@ -790,6 +807,7 @@ accounting.post(doc):
 - [x] 工作流会签/并行/超时催办可用。（2026-11-17 验收：3 并行节点 `all` 会签通过；加签变 2 项任务、退回待办、转办 200；回填 `updated_at` 后 `remind_timeouts()` 命中 1 单并写催办日志；`workflow-remind-timeouts` beat 注册）
 - [x] 销售发票/送货单/凭证套打 PDF 输出正确，条码可扫。（2026-11-17 验收：7 套预置模板 PDF 头 `%PDF`/尾 `%%EOF`、HTML 含单号、Excel `PK`；条码/二维码 PNG magic 正确；归档 `PA…` 下载 SHA-256 一致）
 - [x] CRM 线索→商机→报价转化链路贯通；薪资单→应付→过账正确。（2026-11-17 验收：线索资质→转化商机→报价 120.00→合同 CTR→赢单；薪资 2 人应发 18200/扣减 400/实发 17800，完成生成 2 笔应付合计 17800，凭证 6601 借 18200/2211 贷 400 平衡，作废红字并回收应付）
+- [x] 工单邮件/售后互转、拍卖保证金与模块开关、新单据审批策略接入。（2026-11-18 验收：邮件 Message-ID 重复投递返回同一工单；售后↔工单双向幂等；保证金充值 1200→出价冻结 100→结标没收；`AUCTION_ENABLED=false` 建场 400；12 类 doc_type 入策略，合同签署命中审批保持草稿、通过后生效；`m4_acceptance_checks.py` 110 断言全绿）
 
 ---
 
