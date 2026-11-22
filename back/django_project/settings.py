@@ -189,6 +189,14 @@ AUCTION_ENABLED = os.environ.get(
 TRADE_WEIGH_CALLBACK_TOKEN = os.environ.get(
     'TRADE_WEIGH_CALLBACK_TOKEN', '').strip()
 
+# M6-6 地磅模拟联调入口：默认跟随 DEBUG；显式设置环境变量可覆盖。
+# 关闭后 `weighbridge/simulate/` 直接 403，健康检查仍可只读查看适配器注册情况。
+TRADE_WEIGH_SIMULATOR_ENABLED = (
+    os.environ.get('TRADE_WEIGH_SIMULATOR_ENABLED', '').strip().lower()
+    in ('1', 'true', 'yes', 'on')
+    if 'TRADE_WEIGH_SIMULATOR_ENABLED' in os.environ else DEBUG
+)
+
 # 外部服务确定性 mock 开关（微信支付预下单 / 小程序 code2session / 短信验证码）。
 # 历史实现把这三处 mock 直接挂在 DEBUG 上，dev 测试机因此只能保持 DEBUG=True，
 # 结果任意 500 都把 traceback、代码路径和 settings 变量表暴露到公网（BUG-007）。

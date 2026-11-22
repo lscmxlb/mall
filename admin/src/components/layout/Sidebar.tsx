@@ -14,6 +14,7 @@ import {
   ShareAltOutlined,
   SolutionOutlined, CustomerServiceOutlined, BookOutlined, ReadOutlined,
   AlertOutlined, WarningOutlined, ContainerOutlined, SafetyCertificateOutlined,
+  TrophyOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { rbacApi, MenuNode } from '../../services/rbacApi';
@@ -73,6 +74,7 @@ const ICONS: Record<string, React.ReactNode> = {
   ReadOutlined: <ReadOutlined />,
   ContainerOutlined: <ContainerOutlined />,
   SafetyCertificateOutlined: <SafetyCertificateOutlined />,
+  TrophyOutlined: <TrophyOutlined />,
 };
 
 const dirKey = (node: MenuNode) => `dir-${node.id}`;

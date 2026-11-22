@@ -13,3 +13,6 @@ class TradeConfig(AppConfig):
         from .services import on_contract_approval
 
         register_handler('trade_contract', on_contract_approval)
+
+        # M6-6：注册内置地磅模拟适配器（adapter_code='simulator'）
+        from . import simulators  # noqa: F401

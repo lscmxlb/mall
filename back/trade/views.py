@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import (
@@ -15,6 +16,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from common_doc.models import Currency, UOM
+from content.models import Category
 from finance.models import PaymentTerm
 from partners.models import BusinessPartner
 from products.models import Sku
@@ -23,14 +25,26 @@ from warehouse.models import Warehouse
 
 from . import services
 from .models import (
+    Auction,
+    AuctionBid,
+    AuctionDeposit,
+    AuctionLot,
+    AuctionResult,
     CreditLimit,
     CustomerPriceAgreement,
     DeliveryOrder,
     DeliveryPlan,
     Deposit,
     Driver,
+    FreightSettlement,
+    PriceAdjustment,
+    PriceAdjustmentLine,
     PriceIndex,
     PriceQuote,
+    QualityInspection,
+    QualityStandard,
+    Settlement,
+    SettlementLine,
     TradeContract,
     TradeContractLine,
     TradePaymentNode,
@@ -41,9 +55,21 @@ from .models import (
 )
 from .serializers import (
     AgreementWriteSerializer,
+    AuctionBidSerializer,
+    AuctionBidWriteSerializer,
+    AuctionDepositSerializer,
+    AuctionDepositWriteSerializer,
+    AuctionListSerializer,
+    AuctionLotSerializer,
+    AuctionLotWriteSerializer,
+    AuctionResultSerializer,
+    AuctionSerializer,
+    AuctionUpdateSerializer,
+    AuctionWriteSerializer,
     CreditLimitSerializer,
     CreditLimitWriteSerializer,
     CustomerPriceAgreementSerializer,
+    DeliveryOrderListSerializer,
     DeliveryOrderSerializer,
     DeliveryOrderUpdateSerializer,
     DeliveryOrderWriteSerializer,
@@ -54,6 +80,8 @@ from .serializers import (
     DepositWriteSerializer,
     DriverSerializer,
     DriverWriteSerializer,
+    FreightSettlementSerializer,
+    FreightSettlementWriteSerializer,
     PaymentNodeRowsSerializer,
     PaymentNodeWriteSerializer,
     PriceIndexSerializer,
@@ -62,6 +90,22 @@ from .serializers import (
     PriceLockWriteSerializer,
     PriceQuoteSerializer,
     PriceQuoteWriteSerializer,
+    PriceAdjustmentSerializer,
+    PriceAdjustmentListSerializer,
+    PriceAdjustmentUpdateSerializer,
+    PriceAdjustmentWriteSerializer,
+    GeneratePlansWriteSerializer,
+    QualityConfirmSerializer,
+    QualityInspectionSerializer,
+    QualityInspectionUpdateSerializer,
+    QualityInspectionWriteSerializer,
+    QualityStandardSerializer,
+    QualityStandardWriteSerializer,
+    SettlementLineSerializer,
+    SettlementListSerializer,
+    SettlementSerializer,
+    SettlementUpdateSerializer,
+    SettlementWriteSerializer,
     TradeContractListSerializer,
     TradeContractSerializer,
     TradeContractWriteSerializer,
@@ -74,6 +118,7 @@ from .serializers import (
     WeighbridgeDeviceSerializer,
     WeighbridgeDeviceWriteSerializer,
     WeighbridgePollSerializer,
+    WeighbridgeSimulateSerializer,
     WeighInWriteSerializer,
     WeighOutWriteSerializer,
     WeighTicketSerializer,
@@ -1592,9 +1637,1038 @@ def weighbridge_poll(request):
     return Response(WeighTicketSerializer(ticket).data, status=status.HTTP_201_CREATED)
 
 
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:weigh:view')
+def weighbridge_health(request):
+    """M6-6 地磅联调健康检查：适配器注册、模拟队列与设备接入状态。"""
+    from common_doc.integrations import WEIGHBRIDGE_ADAPTERS
+
+    from .simulators import simulator
+
+    health = simulator.health()
+    devices = []
+    for device in WeighbridgeDevice.objects.order_by('code'):
+        adapter_code = device.adapter_code or 'default'
+        devices.append({
+            'code': device.code,
+            'name': device.name,
+            'protocol': device.protocol,
+            'adapter_code': adapter_code,
+            'is_active': device.is_active,
+            'adapter_available': adapter_code in WEIGHBRIDGE_ADAPTERS,
+            'queued': health['devices'].get(device.code, {}).get('queued', 0),
+        })
+    return Response({
+        'status': 'ok',
+        'adapters': sorted(WEIGHBRIDGE_ADAPTERS),
+        'simulator_enabled': bool(
+            getattr(settings, 'TRADE_WEIGH_SIMULATOR_ENABLED', False),
+        ),
+        'callback_token_configured': bool(
+            getattr(settings, 'TRADE_WEIGH_CALLBACK_TOKEN', ''),
+        ),
+        'simulator': health,
+        'devices': devices,
+    })
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:weigh:manage')
+def weighbridge_simulate(request):
+    """M6-6 模拟联调入口：poll 走内置模拟适配器，callback/manual 直接落磅单。"""
+    from .simulators import simulator
+
+    if not getattr(settings, 'TRADE_WEIGH_SIMULATOR_ENABLED', False):
+        return _error(
+            '地磅模拟联调未启用（TRADE_WEIGH_SIMULATOR_ENABLED）',
+            status.HTTP_403_FORBIDDEN,
+        )
+    serializer = WeighbridgeSimulateSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    device = WeighbridgeDevice.objects.filter(code=data['device_code']).first()
+    if device is None:
+        return _error('地磅设备不存在', status.HTTP_404_NOT_FOUND)
+    try:
+        order = (
+            _get(DeliveryOrder, data['delivery_order_id'], '提货单')
+            if data.get('delivery_order_id') else None
+        )
+    except ValueError as exc:
+        return _error(exc)
+    mode = data.get('mode') or 'poll'
+    gross = data.get('gross_weight')
+    tare = data.get('tare_weight')
+    ticket_no = data.get('ticket_no') or ''
+    plate_no = data.get('plate_no') or ''
+    try:
+        if mode == 'poll':
+            simulator.push(
+                device_code=device.code, gross_weight=gross, tare_weight=tare,
+                ticket_no=ticket_no,
+            )
+            ticket = services.poll_weighbridge(
+                device, delivery_order=order, ticket_no=ticket_no,
+                operator=request.user,
+            )
+        elif mode == 'callback':
+            ticket = services.ingest_weighbridge_callback(
+                device=device, plate_no=plate_no, gross_weight=gross,
+                tare_weight=tare, ticket_no=ticket_no, operator=request.user,
+                delivery_order=order,
+            )
+        else:
+            ticket = services.ingest_weigh_ticket(
+                order, gross_weight=gross, tare_weight=tare, device=device,
+                plate_no=plate_no, ticket_no=ticket_no,
+                source=WeighTicket.Source.MANUAL, operator=request.user,
+            )
+    except ValueError as exc:
+        return _error(exc)
+    return Response({
+        'mode': mode,
+        'ticket': WeighTicketSerializer(ticket).data,
+        'health': simulator.health(),
+    }, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------------------
+# T3 质检标准 / 质检单
+# ---------------------------------------------------------------------------
+
+def _quality_standard_qs():
+    return QualityStandard.objects.select_related(
+        'sku__product', 'category', 'created_by',
+    )
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_standard_list(request):
+    if request.method == 'GET':
+        qs = _quality_standard_qs()
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(Q(name__icontains=q) | Q(sku__code__icontains=q))
+        sku_id = request.GET.get('sku_id')
+        if sku_id:
+            qs = qs.filter(sku_id=sku_id)
+        is_active = request.GET.get('is_active')
+        if is_active in ('true', 'false', '1', '0'):
+            qs = qs.filter(is_active=is_active in ('true', '1'))
+        return _paginate(request, qs.order_by('name', '-id'), QualityStandardSerializer)
+
+    if not _has(request, 'trade:quality:manage'):
+        return _error('权限不足：trade:quality:manage', status.HTTP_403_FORBIDDEN)
+    serializer = QualityStandardWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        standard = services.create_quality_standard(
+            name=data['name'], version=data.get('version') or '1.0',
+            indicators=data.get('indicators'),
+            sku=_get(Sku, data['sku_id'], '物料') if data.get('sku_id') else None,
+            category=_get(Category, data['category_id'], '分类')
+            if data.get('category_id') else None,
+            is_active=data.get('is_active', True), note=data.get('note') or '',
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        QualityStandardSerializer(standard).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_standard_detail(request, pk):
+    standard = _quality_standard_qs().filter(pk=pk).first()
+    if standard is None:
+        return _error('质检标准不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(QualityStandardSerializer(standard).data)
+    if not _has(request, 'trade:quality:manage'):
+        return _error('权限不足：trade:quality:manage', status.HTTP_403_FORBIDDEN)
+    if request.method == 'DELETE':
+        try:
+            services.delete_quality_standard(standard)
+        except ValueError as exc:
+            return _error(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    serializer = QualityStandardWriteSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        standard = services.update_quality_standard(
+            standard,
+            name=data.get('name'), version=data.get('version'),
+            indicators=data.get('indicators'),
+            sku=_get(Sku, data['sku_id'], '物料') if data.get('sku_id') else None,
+            category=_get(Category, data['category_id'], '分类')
+            if data.get('category_id') else None,
+            is_active=data.get('is_active'), note=data.get('note'),
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(QualityStandardSerializer(standard).data)
+
+
+def _quality_inspection_qs():
+    return QualityInspection.objects.select_related(
+        'delivery_order__contract', 'delivery_order__sku', 'standard',
+        'inspector',
+    )
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_inspection_list(request):
+    if request.method == 'GET':
+        qs = _quality_inspection_qs()
+        for param, lookup in (
+            ('delivery_order_id', 'delivery_order_id'),
+            ('contract_id', 'delivery_order__contract_id'),
+        ):
+            value = request.GET.get(param)
+            if value:
+                qs = qs.filter(**{lookup: value})
+        state = request.GET.get('status')
+        if state:
+            qs = qs.filter(status__in=[v for v in state.split(',') if v])
+        conclusion = request.GET.get('conclusion')
+        if conclusion:
+            qs = qs.filter(conclusion__in=[v for v in conclusion.split(',') if v])
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(
+                Q(inspection_no__icontains=q) | Q(sample_no__icontains=q)
+                | Q(delivery_order__doc_no__icontains=q)
+            )
+        return _paginate(request, qs.order_by('-id'), QualityInspectionSerializer)
+
+    if not _has(request, 'trade:quality:inspect'):
+        return _error('权限不足：trade:quality:inspect', status.HTTP_403_FORBIDDEN)
+    serializer = QualityInspectionWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        inspection = services.create_quality_inspection(
+            _get(DeliveryOrder, data['delivery_order_id'], '提货单'),
+            standard=_get(QualityStandard, data['standard_id'], '质检标准')
+            if data.get('standard_id') else None,
+            sample_no=data.get('sample_no') or '',
+            results=data.get('results'),
+            conclusion=data.get('conclusion') or QualityInspection.Conclusion.PASS,
+            inspector=_get(User, data['inspector_id'], '化验员')
+            if data.get('inspector_id') else None,
+            inspected_at=data.get('inspected_at'),
+            note=data.get('note') or '', operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        QualityInspectionSerializer(inspection).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_inspection_detail(request, pk):
+    inspection = _quality_inspection_qs().filter(pk=pk).first()
+    if inspection is None:
+        return _error('质检单不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(QualityInspectionSerializer(inspection).data)
+    if not _has(request, 'trade:quality:inspect'):
+        return _error('权限不足：trade:quality:inspect', status.HTTP_403_FORBIDDEN)
+    serializer = QualityInspectionUpdateSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        inspection = services.update_quality_inspection(
+            inspection,
+            standard=_get(QualityStandard, data['standard_id'], '质检标准')
+            if data.get('standard_id') else None,
+            sample_no=data.get('sample_no'), results=data.get('results'),
+            conclusion=data.get('conclusion'), note=data.get('note'),
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(QualityInspectionSerializer(inspection).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_inspection_action(request, pk, action):
+    inspection = QualityInspection.objects.filter(pk=pk).first()
+    if inspection is None:
+        return _error('质检单不存在', status.HTTP_404_NOT_FOUND)
+    if action != 'confirm':
+        return _error(f'未知质检动作：{action}')
+    if not _has(request, 'trade:quality:confirm'):
+        return _error('权限不足：trade:quality:confirm', status.HTTP_403_FORBIDDEN)
+    serializer = QualityConfirmSerializer(data=request.data or {})
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        inspection = services.confirm_quality_inspection(
+            inspection, qty=serializer.validated_data.get('qty'),
+            price=serializer.validated_data.get('price'), operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(QualityInspectionSerializer(inspection).data)
+
+
+# ---------------------------------------------------------------------------
+# T3 结算单
+# ---------------------------------------------------------------------------
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:settlement:view')
+def settlement_list(request):
+    if request.method == 'GET':
+        qs = Settlement.objects.select_related(
+            'contract', 'partner', 'currency', 'uom', 'invoice',
+        )
+        for param, lookup in (
+            ('contract_id', 'contract_id'), ('partner_id', 'partner_id'),
+        ):
+            value = request.GET.get(param)
+            if value:
+                qs = qs.filter(**{lookup: value})
+        state = request.GET.get('status')
+        if state:
+            qs = qs.filter(status__in=[v for v in state.split(',') if v])
+        period = request.GET.get('period')
+        if period:
+            qs = qs.filter(period=period)
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(
+                Q(doc_no__icontains=q) | Q(contract__doc_no__icontains=q)
+                | Q(partner__name__icontains=q)
+            )
+        date_from = request.GET.get('date_from')
+        date_to = request.GET.get('date_to')
+        if date_from:
+            qs = qs.filter(doc_date__gte=date_from)
+        if date_to:
+            qs = qs.filter(doc_date__lte=date_to)
+        return _paginate(request, qs.order_by('-doc_date', '-id'),
+                         SettlementListSerializer)
+
+    if not _has(request, 'trade:settlement:create'):
+        return _error('权限不足：trade:settlement:create', status.HTTP_403_FORBIDDEN)
+    serializer = SettlementWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        contract = _get(TradeContract, data['contract_id'], '合同')
+        orders = [
+            _get(DeliveryOrder, order_id, '提货单')
+            for order_id in data['delivery_order_ids']
+        ]
+        settlement = services.create_settlement(
+            contract, orders, period=data.get('period') or '',
+            doc_date=data.get('doc_date'), other_adjust=data.get('other_adjust') or 0,
+            note=data.get('note') or '', operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        SettlementSerializer(settlement).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:settlement:view')
+def settlement_detail(request, pk):
+    settlement = services._settlement_qs().filter(pk=pk).first()
+    if settlement is None:
+        return _error('结算单不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(SettlementSerializer(settlement).data)
+    if not _has(request, 'trade:settlement:create'):
+        return _error('权限不足：trade:settlement:create', status.HTTP_403_FORBIDDEN)
+    serializer = SettlementUpdateSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        settlement = services.update_settlement(settlement, **serializer.validated_data)
+    except ValueError as exc:
+        return _error(exc)
+    return Response(SettlementSerializer(settlement).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:settlement:view')
+def settlement_action(request, pk, action):
+    settlement = Settlement.objects.filter(pk=pk).first()
+    if settlement is None:
+        return _error('结算单不存在', status.HTTP_404_NOT_FOUND)
+    required = {
+        'confirm': 'trade:settlement:confirm',
+        'invoice': 'trade:settlement:invoice',
+        'receive': 'trade:settlement:close',
+        'received': 'trade:settlement:close',
+        'close': 'trade:settlement:close',
+        'void': 'trade:settlement:void',
+    }.get(action)
+    if required is None:
+        return _error(f'未知结算动作：{action}')
+    if not _has(request, required):
+        return _error(f'权限不足：{required}', status.HTTP_403_FORBIDDEN)
+    try:
+        settlement = services.apply_settlement_action(
+            settlement, action, operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(SettlementSerializer(
+        services._settlement_qs().get(pk=settlement.pk),
+    ).data)
+
+
+# ---------------------------------------------------------------------------
+# T3 运费结算
+# ---------------------------------------------------------------------------
+
+def _freight_qs():
+    return FreightSettlement.objects.select_related(
+        'carrier', 'currency', 'payable', 'created_by',
+    ).prefetch_related('transport_orders__vehicle')
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:settlement:view')
+def freight_settlement_list(request):
+    if request.method == 'GET':
+        qs = _freight_qs()
+        carrier_id = request.GET.get('carrier_id')
+        if carrier_id:
+            qs = qs.filter(carrier_id=carrier_id)
+        state = request.GET.get('status')
+        if state:
+            qs = qs.filter(status__in=[v for v in state.split(',') if v])
+        period = request.GET.get('period')
+        if period:
+            qs = qs.filter(period=period)
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(
+                Q(doc_no__icontains=q) | Q(carrier__name__icontains=q),
+            )
+        return _paginate(request, qs.order_by('-id'), FreightSettlementSerializer)
+
+    if not _has(request, 'trade:freight:manage'):
+        return _error('权限不足：trade:freight:manage', status.HTTP_403_FORBIDDEN)
+    serializer = FreightSettlementWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        settlement = services.create_freight_settlement(
+            _get(BusinessPartner, data['carrier_id'], '承运商'),
+            [
+                _get(TransportOrder, order_id, '派车单')
+                for order_id in data['transport_order_ids']
+            ],
+            period=data.get('period') or '', doc_date=data.get('doc_date'),
+            currency=_get(Currency, data['currency_id'], '币种')
+            if data.get('currency_id') else None,
+            note=data.get('note') or '', operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        FreightSettlementSerializer(settlement).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:settlement:view')
+def freight_settlement_detail(request, pk):
+    settlement = _freight_qs().filter(pk=pk).first()
+    if settlement is None:
+        return _error('运费结算不存在', status.HTTP_404_NOT_FOUND)
+    return Response(FreightSettlementSerializer(settlement).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:settlement:view')
+def freight_settlement_action(request, pk, action):
+    settlement = FreightSettlement.objects.filter(pk=pk).first()
+    if settlement is None:
+        return _error('运费结算不存在', status.HTTP_404_NOT_FOUND)
+    if action not in ('confirm', 'pay', 'paid', 'void'):
+        return _error(f'未知运费结算动作：{action}')
+    if not _has(request, 'trade:freight:manage'):
+        return _error('权限不足：trade:freight:manage', status.HTTP_403_FORBIDDEN)
+    try:
+        settlement = services.apply_freight_action(
+            settlement, action, operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(FreightSettlementSerializer(
+        _freight_qs().get(pk=settlement.pk),
+    ).data)
+
+
 # ---------------------------------------------------------------------------
 # 元数据（admin 下拉）
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# T4 竞拍
+# ---------------------------------------------------------------------------
+
+
+def _auction_qs():
+    return Auction.objects.select_related(
+        'currency', 'created_by',
+    ).prefetch_related(
+        'lots__sku__product', 'lots__uom', 'lots__bids__partner',
+        'lots__result__contract', 'auction_deposits__partner',
+    )
+
+
+def _auction_lot_rows(rows):
+    prepared = []
+    for index, row in enumerate(rows, start=1):
+        sku = row.get('sku')
+        if sku is None:
+            sku = _get(Sku, row.get('sku_id'), '物料')
+        uom = row.get('uom')
+        if uom is None and row.get('uom_id'):
+            uom = _get(UOM, row.get('uom_id'), '计量单位')
+        prepared.append({
+            'line_no': row.get('line_no') or index,
+            'sku': sku, 'qty': row.get('qty'), 'uom': uom,
+            'start_price': row.get('start_price'),
+            'min_increment': row.get('min_increment') or 0,
+            'buy_now_price': row.get('buy_now_price') or 0,
+            'reserve_price': row.get('reserve_price') or 0,
+            'deposit_amount': row.get('deposit_amount') or 0,
+        })
+    return prepared
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_list(request):
+    if request.method == 'GET':
+        qs = _auction_qs()
+        state = request.GET.get('status')
+        if state:
+            qs = qs.filter(status__in=[v for v in state.split(',') if v])
+        mode = request.GET.get('mode')
+        if mode:
+            qs = qs.filter(mode=mode)
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(Q(code__icontains=q) | Q(title__icontains=q))
+        return _paginate(request, qs.order_by('-start_at', '-id'),
+                         AuctionListSerializer)
+
+    if not _has(request, 'trade:auction:manage'):
+        return _error('权限不足：trade:auction:manage', status.HTTP_403_FORBIDDEN)
+    serializer = AuctionWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        currency = _get(Currency, data['currency_id'], '币种')
+        auction = services.create_auction(
+            title=data['title'], mode=data.get('mode') or 'english',
+            start_at=data['start_at'], end_at=data['end_at'], currency=currency,
+            lots=_auction_lot_rows(data['lots']),
+            deposit_ratio=data.get('deposit_ratio') if data.get('deposit_ratio') is not None else 10,
+            extension_window_minutes=data.get('extension_window_minutes') or 0,
+            extension_minutes=data.get('extension_minutes') or 0,
+            note=data.get('note') or '', operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        AuctionSerializer(_auction_qs().get(pk=auction.pk)).data,
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_detail(request, pk):
+    auction = _auction_qs().filter(pk=pk).first()
+    if auction is None:
+        return _error('竞拍场次不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(AuctionSerializer(auction).data)
+    if not _has(request, 'trade:auction:manage'):
+        return _error('权限不足：trade:auction:manage', status.HTTP_403_FORBIDDEN)
+    if request.method == 'DELETE':
+        try:
+            services.delete_auction(auction)
+        except ValueError as exc:
+            return _error(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    serializer = AuctionUpdateSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = dict(serializer.validated_data)
+    if data.get('currency_id'):
+        data['currency'] = _get(Currency, data.pop('currency_id'), '币种')
+    try:
+        auction = services.update_auction(auction, **data)
+    except ValueError as exc:
+        return _error(exc)
+    return Response(AuctionSerializer(_auction_qs().get(pk=auction.pk)).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_action(request, pk, action):
+    auction = Auction.objects.filter(pk=pk).first()
+    if auction is None:
+        return _error('竞拍场次不存在', status.HTTP_404_NOT_FOUND)
+    required = {
+        'publish': 'trade:auction:manage',
+        'start': 'trade:auction:manage',
+        'close': 'trade:auction:manage',
+        'award': 'trade:auction:award',
+        'cancel': 'trade:auction:manage',
+    }.get(action)
+    if required is None:
+        return _error(f'未知竞拍动作：{action}')
+    if not _has(request, required):
+        return _error(f'权限不足：{required}', status.HTTP_403_FORBIDDEN)
+    try:
+        auction = services.apply_auction_action(
+            auction, action, operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(AuctionSerializer(_auction_qs().get(pk=auction.pk)).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_lots(request, pk):
+    auction = Auction.objects.filter(pk=pk).first()
+    if auction is None:
+        return _error('竞拍场次不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(AuctionLotSerializer(
+            auction.lots.select_related('sku__product', 'uom').prefetch_related(
+                'bids', 'result__contract',
+            ).order_by('line_no', 'id'), many=True,
+        ).data)
+    if not _has(request, 'trade:auction:manage'):
+        return _error('权限不足：trade:auction:manage', status.HTTP_403_FORBIDDEN)
+    serializer = AuctionLotWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        lot = services.create_auction_lot(
+            auction, sku=_get(Sku, data['sku_id'], '物料'), qty=data['qty'],
+            start_price=data['start_price'],
+            uom=_get(UOM, data['uom_id'], '计量单位') if data.get('uom_id') else None,
+            min_increment=data.get('min_increment') or 0,
+            buy_now_price=data.get('buy_now_price') or 0,
+            reserve_price=data.get('reserve_price') or 0,
+            deposit_amount=data.get('deposit_amount') or 0,
+            line_no=data.get('line_no'),
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(AuctionLotSerializer(lot).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_lot_detail(request, pk):
+    lot = AuctionLot.objects.select_related(
+        'auction', 'sku__product', 'uom',
+    ).filter(pk=pk).first()
+    if lot is None:
+        return _error('竞拍标的不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(AuctionLotSerializer(lot).data)
+    if not _has(request, 'trade:auction:manage'):
+        return _error('权限不足：trade:auction:manage', status.HTTP_403_FORBIDDEN)
+    if request.method == 'DELETE':
+        try:
+            services.delete_auction_lot(lot)
+        except ValueError as exc:
+            return _error(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    serializer = AuctionLotWriteSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    fields = {}
+    if data.get('sku_id'):
+        fields['sku'] = _get(Sku, data['sku_id'], '物料')
+    if data.get('uom_id'):
+        fields['uom'] = _get(UOM, data['uom_id'], '计量单位')
+    for key in ('qty', 'start_price', 'min_increment', 'buy_now_price',
+                'reserve_price', 'deposit_amount'):
+        if key in data:
+            fields[key] = data[key]
+    try:
+        lot = services.update_auction_lot(lot, **fields)
+    except ValueError as exc:
+        return _error(exc)
+    return Response(AuctionLotSerializer(lot).data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_lot_bids(request, pk):
+    lot = AuctionLot.objects.filter(pk=pk).first()
+    if lot is None:
+        return _error('竞拍标的不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        qs = lot.bids.select_related('partner', 'created_by').order_by(
+            '-price', 'created_at', 'id',
+        )
+        return Response(AuctionBidSerializer(qs, many=True).data)
+    if not _has(request, 'trade:auction:bid'):
+        return _error('权限不足：trade:auction:bid', status.HTTP_403_FORBIDDEN)
+    serializer = AuctionBidWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        bid = services.place_bid(
+            lot, partner=_get(BusinessPartner, data['partner_id'], '客户'),
+            price=data['price'], qty=data.get('qty'), operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(AuctionBidSerializer(bid).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_deposits(request, pk):
+    auction = Auction.objects.filter(pk=pk).first()
+    if auction is None:
+        return _error('竞拍场次不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        qs = auction.auction_deposits.select_related('partner', 'lot')
+        lot_id = request.GET.get('lot_id')
+        if lot_id:
+            qs = qs.filter(lot_id=lot_id)
+        return Response(AuctionDepositSerializer(qs, many=True).data)
+    if not _has(request, 'trade:auction:bid'):
+        return _error('权限不足：trade:auction:bid', status.HTTP_403_FORBIDDEN)
+    serializer = AuctionDepositWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        lot = _get(AuctionLot, data['lot_id'], '竞拍标的')
+        if lot.auction_id != auction.id:
+            raise ValueError('标的不属于该竞拍场次')
+        deposit = services.create_auction_deposit(
+            lot, partner=_get(BusinessPartner, data['partner_id'], '客户'),
+            amount=data.get('amount'), note=data.get('note') or '',
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        AuctionDepositSerializer(deposit).data, status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_deposit_action(request, pk, action):
+    deposit = AuctionDeposit.objects.filter(pk=pk).first()
+    if deposit is None:
+        return _error('竞拍保证金不存在', status=status.HTTP_404_NOT_FOUND)
+    required = {
+        'pay': 'trade:auction:bid',
+        'paid': 'trade:auction:bid',
+        'refund': 'trade:auction:deposit',
+        'forfeit': 'trade:auction:deposit',
+    }.get(action)
+    if required is None:
+        return _error(f'未知保证金动作：{action}')
+    if not _has(request, required):
+        return _error(f'权限不足：{required}', status.HTTP_403_FORBIDDEN)
+    try:
+        deposit = services.apply_auction_deposit_action(
+            deposit, action, operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(AuctionDepositSerializer(deposit).data)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:auction:view')
+def auction_results(request, pk):
+    if not Auction.objects.filter(pk=pk).exists():
+        return _error('竞拍场次不存在', status.HTTP_404_NOT_FOUND)
+    qs = AuctionResult.objects.select_related(
+        'winner', 'contract', 'lot',
+    ).filter(lot__auction_id=pk).order_by('lot__line_no')
+    return Response(AuctionResultSerializer(qs, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# T5 长协执行 / 采样预览 / 价格补差 / 报表
+# ---------------------------------------------------------------------------
+
+def _report_filters(request):
+    contract_type = [
+        value for value in (request.GET.get('contract_type') or '').split(',')
+        if value
+    ]
+    state = [value for value in (request.GET.get('status') or '').split(',') if value]
+    contract_id = request.GET.get('contract_id')
+    partner_id = request.GET.get('partner_id')
+    return {
+        'contract_type': contract_type or None,
+        'status': state or None,
+        'contract_id': int(contract_id) if contract_id else None,
+        'partner_id': int(partner_id) if partner_id else None,
+        'date_from': parse_date(request.GET.get('date_from') or ''),
+        'date_to': parse_date(request.GET.get('date_to') or ''),
+        'limit': min(int(request.GET.get('limit', 200)), 1000),
+    }
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:contract:view')
+def contract_sampling_preview(request, pk):
+    contract = TradeContract.objects.filter(pk=pk).first()
+    if contract is None:
+        return _error('合同不存在', status.HTTP_404_NOT_FOUND)
+    period = request.GET.get('period')
+    start = parse_date(request.GET.get('start') or '')
+    end = parse_date(request.GET.get('end') or '')
+    try:
+        payload = services.sampling_preview(
+            contract, period=period, start=start, end=end,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(payload)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:contract:view')
+def contract_execution(request, pk):
+    contract = TradeContract.objects.select_related(
+        'partner', 'currency', 'uom',
+    ).filter(pk=pk).first()
+    if contract is None:
+        return _error('合同不存在', status.HTTP_404_NOT_FOUND)
+    return Response(services.contract_execution(contract))
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:delivery:plan')
+def contract_generate_plans(request, pk):
+    contract = TradeContract.objects.filter(pk=pk).first()
+    if contract is None:
+        return _error('合同不存在', status.HTTP_404_NOT_FOUND)
+    serializer = GeneratePlansWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        plans = services.generate_long_term_plans(
+            contract, start_period=data.get('start_period') or '',
+            end_period=data.get('end_period') or '',
+            monthly_qty=data.get('monthly_qty'), note=data.get('note') or '',
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response({
+        'count': len(plans),
+        'results': DeliveryPlanSerializer(plans, many=True).data,
+    }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:report:view')
+def trade_report(request, kind):
+    filters = _report_filters(request)
+    contract_kwargs = {
+        'contract_type': filters['contract_type'],
+        'status': filters['status'],
+        'partner_id': filters['partner_id'],
+        'date_from': filters['date_from'],
+        'date_to': filters['date_to'],
+    }
+    try:
+        if kind == 'execution':
+            payload = services.report_execution(**contract_kwargs,
+                                                limit=filters['limit'])
+        elif kind == 'weigh':
+            payload = services.report_weigh(
+                contract_id=filters['contract_id'],
+                date_from=filters['date_from'], date_to=filters['date_to'],
+                limit=filters['limit'],
+            )
+        elif kind == 'quality':
+            payload = services.report_quality(
+                contract_id=filters['contract_id'],
+                date_from=filters['date_from'], date_to=filters['date_to'],
+                limit=filters['limit'],
+            )
+        elif kind == 'freight':
+            payload = services.report_freight_margin(
+                contract_id=filters['contract_id'],
+                date_from=filters['date_from'], date_to=filters['date_to'],
+                limit=filters['limit'],
+            )
+        elif kind == 'inventory':
+            payload = services.report_inventory(limit=filters['limit'])
+        else:
+            return _error(f'未知报表：{kind}', status.HTTP_404_NOT_FOUND)
+    except ValueError as exc:
+        return _error(exc)
+    return Response(payload)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:adjustment:view')
+def price_adjustment_list(request):
+    if request.method == 'GET':
+        qs = services._adjustment_qs()
+        for param, lookup in (
+            ('contract_id', 'contract_id'), ('settlement_id', 'settlement_id'),
+        ):
+            value = request.GET.get(param)
+            if value:
+                qs = qs.filter(**{lookup: value})
+        state = request.GET.get('status')
+        if state:
+            qs = qs.filter(status__in=[v for v in state.split(',') if v])
+        period = request.GET.get('period')
+        if period:
+            qs = qs.filter(period=period)
+        q = request.GET.get('q', '').strip()
+        if q:
+            qs = qs.filter(
+                Q(doc_no__icontains=q) | Q(contract__doc_no__icontains=q)
+                | Q(settlement__doc_no__icontains=q)
+                | Q(partner__name__icontains=q)
+            )
+        return _paginate(request, qs.order_by('-doc_date', '-id'),
+                         PriceAdjustmentListSerializer)
+
+    if not _has(request, 'trade:adjustment:manage'):
+        return _error('权限不足：trade:adjustment:manage',
+                      status.HTTP_403_FORBIDDEN)
+    serializer = PriceAdjustmentWriteSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        settlement = _get(Settlement, data['settlement_id'], '结算单')
+        adjustment = services.create_price_adjustment(
+            settlement, doc_date=data.get('doc_date'),
+            note=data.get('note') or '', operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        PriceAdjustmentSerializer(
+            services._adjustment_qs().get(pk=adjustment.pk),
+        ).data,
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:adjustment:view')
+def price_adjustment_detail(request, pk):
+    adjustment = services._adjustment_qs().filter(pk=pk).first()
+    if adjustment is None:
+        return _error('补差单不存在', status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(PriceAdjustmentSerializer(adjustment).data)
+    if not _has(request, 'trade:adjustment:manage'):
+        return _error('权限不足：trade:adjustment:manage',
+                      status.HTTP_403_FORBIDDEN)
+    serializer = PriceAdjustmentUpdateSerializer(data=request.data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        adjustment = services.update_price_adjustment(
+            adjustment, **serializer.validated_data,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(PriceAdjustmentSerializer(
+        services._adjustment_qs().get(pk=adjustment.pk),
+    ).data)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:adjustment:manage')
+def price_adjustment_action(request, pk, action):
+    adjustment = PriceAdjustment.objects.filter(pk=pk).first()
+    if adjustment is None:
+        return _error('补差单不存在', status.HTTP_404_NOT_FOUND)
+    if action not in ('confirm', 'invoice', 'close', 'void'):
+        return _error(f'未知补差动作：{action}')
+    try:
+        adjustment = services.apply_price_adjustment_action(
+            adjustment, action, operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(PriceAdjustmentSerializer(
+        services._adjustment_qs().get(pk=adjustment.pk),
+    ).data)
+
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
@@ -1607,6 +2681,8 @@ def meta(request):
         'trade:contract:view', 'trade:index:view',
         'trade:agreement:view', 'trade:credit:view',
         'trade:delivery:view', 'trade:logistics:view', 'trade:weigh:view',
+        'trade:quality:view', 'trade:settlement:view', 'trade:auction:view',
+        'trade:adjustment:view', 'trade:report:view',
     )):
         return _error('权限不足：trade 模块查看权限', status.HTTP_403_FORBIDDEN)
     partners = BusinessPartner.objects.filter(
@@ -1647,6 +2723,9 @@ def meta(request):
     weigh_devices = WeighbridgeDevice.objects.filter(is_active=True).values(
         'id', 'code', 'name', 'warehouse_id',
     )
+    quality_standards = QualityStandard.objects.filter(is_active=True).values(
+        'id', 'name', 'version', 'sku_id',
+    )
     return Response({
         'partners': list(partners), 'carriers': list(carriers),
         'currencies': list(currencies),
@@ -1654,6 +2733,7 @@ def meta(request):
         'payment_terms': list(terms), 'warehouses': list(warehouses),
         'vehicles': list(vehicles), 'drivers': list(drivers),
         'weigh_devices': list(weigh_devices),
+        'quality_standards': list(quality_standards),
         'contract_types': [
             {'value': v, 'label': label} for v, label in TradeContract.ContractType.choices
         ],
@@ -1683,6 +2763,46 @@ def meta(request):
         ],
         'payment_triggers': [
             {'value': v, 'label': label} for v, label in TradePaymentNode.Trigger.choices
+        ],
+        'quality_conclusions': [
+            {'value': v, 'label': label}
+            for v, label in QualityInspection.Conclusion.choices
+        ],
+        'quality_statuses': [
+            {'value': v, 'label': label} for v, label in QualityInspection.Status.choices
+        ],
+        'settlement_statuses': [
+            {'value': v, 'label': label} for v, label in Settlement.Status.choices
+        ],
+        'freight_statuses': [
+            {'value': v, 'label': label}
+            for v, label in FreightSettlement.Status.choices
+        ],
+        'auction_modes': [
+            {'value': v, 'label': label} for v, label in Auction.Mode.choices
+        ],
+        'auction_statuses': [
+            {'value': v, 'label': label} for v, label in Auction.Status.choices
+        ],
+        'auction_lot_statuses': [
+            {'value': v, 'label': label} for v, label in AuctionLot.Status.choices
+        ],
+        'auction_bid_statuses': [
+            {'value': v, 'label': label} for v, label in AuctionBid.Status.choices
+        ],
+        'auction_deposit_statuses': [
+            {'value': v, 'label': label} for v, label in AuctionDeposit.Status.choices
+        ],
+        'auction_result_statuses': [
+            {'value': v, 'label': label} for v, label in AuctionResult.Status.choices
+        ],
+        'sampling_bases': [
+            {'value': v, 'label': label}
+            for v, label in TradeContract.SamplingBasis.choices
+        ],
+        'adjustment_statuses': [
+            {'value': v, 'label': label}
+            for v, label in PriceAdjustment.Status.choices
         ],
     })
 

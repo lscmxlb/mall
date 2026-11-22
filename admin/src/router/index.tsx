@@ -197,6 +197,11 @@ import TradeCreditLimitManagement from '../views/trade/TradeCreditLimitManagemen
 import TradeDeliveryManagement from '../views/trade/DeliveryManagement';
 import LogisticsManagement from '../views/trade/LogisticsManagement';
 import WeighManagement from '../views/trade/WeighManagement';
+// M6-3 大宗交易 T3
+import QualityManagement from '../views/trade/QualityManagement';
+import SettlementManagement from '../views/trade/SettlementManagement';
+import AuctionManagement from '../views/trade/AuctionManagement';
+import TradeReports from '../views/trade/TradeReports';
 
 // 平台控制台（D12，独立于租户后台 /platform/*）
 import PlatformLogin from '../platform/PlatformLogin';
@@ -427,6 +432,13 @@ const router = createBrowserRouter([
       { path: 'trade/deliveries', element: <TradeDeliveryManagement /> },
       { path: 'trade/logistics', element: <LogisticsManagement /> },
       { path: 'trade/weigh', element: <WeighManagement /> },
+      // M6-3 大宗交易 T3
+      { path: 'trade/quality', element: <QualityManagement /> },
+      { path: 'trade/settlements', element: <SettlementManagement /> },
+      { path: 'trade/adjustments', element: <SettlementManagement defaultTab="adjustments" /> },
+      { path: 'trade/auctions', element: <AuctionManagement /> },
+      // M6-5 大宗经营报表
+      { path: 'trade/reports', element: <TradeReports /> },
       // BUG-008：未注册路径要有兜底页，不能再露出 React Router 原始报错或白屏
       { path: '*', element: <NotFound /> },
     ],

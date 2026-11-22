@@ -2,15 +2,27 @@
 from rest_framework import serializers
 
 from .models import (
+    Auction,
+    AuctionBid,
+    AuctionDeposit,
+    AuctionLot,
+    AuctionResult,
     CreditLimit,
     CustomerPriceAgreement,
     DeliveryOrder,
     DeliveryPlan,
     Deposit,
     Driver,
+    FreightSettlement,
+    PriceAdjustment,
+    PriceAdjustmentLine,
     PriceIndex,
     PriceLock,
     PriceQuote,
+    QualityInspection,
+    QualityStandard,
+    Settlement,
+    SettlementLine,
     TradeContract,
     TradeContractLine,
     TradePaymentNode,
@@ -613,3 +625,503 @@ class WeighbridgePollSerializer(serializers.Serializer):
     device_code = serializers.CharField()
     delivery_order_id = serializers.IntegerField()
     ticket_no = serializers.CharField(required=False, allow_blank=True)
+
+
+class WeighbridgeSimulateSerializer(serializers.Serializer):
+    """M6-6 模拟联调：poll 走模拟适配器队列，callback/manual 直接落磅单。"""
+
+    mode = serializers.ChoiceField(
+        choices=('poll', 'callback', 'manual'), required=False, default='poll',
+    )
+    device_code = serializers.CharField()
+    delivery_order_id = serializers.IntegerField(required=False, allow_null=True)
+    plate_no = serializers.CharField(required=False, allow_blank=True)
+    gross_weight = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+    tare_weight = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+    ticket_no = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        mode = attrs.get('mode') or 'poll'
+        if attrs.get('gross_weight') is None and attrs.get('tare_weight') is None:
+            raise serializers.ValidationError('毛重与皮重不能同时为空')
+        if mode == 'poll' and not attrs.get('delivery_order_id'):
+            raise serializers.ValidationError('poll 模式必须提供 delivery_order_id')
+        if mode == 'callback' and not (
+            attrs.get('delivery_order_id') or attrs.get('plate_no')
+        ):
+            raise serializers.ValidationError(
+                'callback 模式必须提供 delivery_order_id 或 plate_no',
+            )
+        if mode == 'manual' and not attrs.get('delivery_order_id'):
+            raise serializers.ValidationError('manual 模式必须提供 delivery_order_id')
+        return attrs
+
+
+# ---------------------------------------------------------------------------
+# M6-3 T3：质检 / 结算 / 运费结算
+# ---------------------------------------------------------------------------
+
+class QualityStandardSerializer(serializers.ModelSerializer):
+    sku_code = serializers.CharField(source='sku.code', read_only=True)
+    sku_name = serializers.CharField(source='sku.product.title', read_only=True)
+    category_name = serializers.CharField(source='category.name', read_only=True)
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True)
+
+    class Meta:
+        model = QualityStandard
+        fields = [
+            'id', 'name', 'version', 'sku', 'sku_code', 'sku_name', 'category',
+            'category_name', 'indicators', 'is_active', 'note', 'created_by_name',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+
+class QualityInspectionSerializer(serializers.ModelSerializer):
+    delivery_doc_no = serializers.CharField(source='delivery_order.doc_no', read_only=True)
+    contract_no = serializers.CharField(
+        source='delivery_order.contract.doc_no', read_only=True,
+    )
+    sku_code = serializers.CharField(source='delivery_order.sku.code', read_only=True)
+    standard_name = serializers.CharField(source='standard.name', read_only=True)
+    inspector_name = serializers.CharField(source='inspector.username', read_only=True)
+    conclusion_display = serializers.CharField(
+        source='get_conclusion_display', read_only=True,
+    )
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = QualityInspection
+        fields = [
+            'id', 'inspection_no', 'delivery_order', 'delivery_doc_no', 'contract_no',
+            'sku_code', 'standard', 'standard_name', 'sample_no', 'inspector',
+            'inspector_name', 'inspected_at', 'results', 'conclusion',
+            'conclusion_display', 'adjust_amount', 'status', 'status_display',
+            'note', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['inspection_no', 'adjust_amount', 'created_at', 'updated_at']
+
+
+class QualityStandardWriteSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    version = serializers.CharField(required=False, allow_blank=True)
+    sku_id = serializers.IntegerField(required=False, allow_null=True)
+    category_id = serializers.IntegerField(required=False, allow_null=True)
+    indicators = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True,
+    )
+    is_active = serializers.BooleanField(required=False)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class QualityInspectionWriteSerializer(serializers.Serializer):
+    delivery_order_id = serializers.IntegerField()
+    standard_id = serializers.IntegerField(required=False, allow_null=True)
+    sample_no = serializers.CharField(required=False, allow_blank=True)
+    results = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True,
+    )
+    conclusion = serializers.ChoiceField(
+        choices=QualityInspection.Conclusion.choices, required=False,
+    )
+    inspector_id = serializers.IntegerField(required=False, allow_null=True)
+    inspected_at = serializers.DateTimeField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class QualityInspectionUpdateSerializer(serializers.Serializer):
+    standard_id = serializers.IntegerField(required=False, allow_null=True)
+    sample_no = serializers.CharField(required=False, allow_blank=True)
+    results = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True,
+    )
+    conclusion = serializers.ChoiceField(
+        choices=QualityInspection.Conclusion.choices, required=False,
+    )
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class QualityConfirmSerializer(serializers.Serializer):
+    qty = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+    price = serializers.DecimalField(
+        max_digits=18, decimal_places=6, required=False, allow_null=True,
+    )
+
+
+class SettlementLineSerializer(serializers.ModelSerializer):
+    delivery_doc_no = serializers.CharField(
+        source='delivery_order.doc_no', read_only=True,
+    )
+    ticket_no = serializers.CharField(source='weigh_ticket.ticket_no', read_only=True)
+    sku_code = serializers.CharField(source='sku.code', read_only=True)
+    sku_name = serializers.CharField(source='sku.product.title', read_only=True)
+    uom_symbol = serializers.CharField(source='settlement.uom.symbol', read_only=True)
+
+    class Meta:
+        model = SettlementLine
+        fields = [
+            'id', 'line_no', 'delivery_order', 'delivery_doc_no', 'weigh_ticket',
+            'ticket_no', 'sku', 'sku_code', 'sku_name', 'uom_symbol', 'qty',
+            'price', 'amount', 'quality_adjust', 'note',
+        ]
+        read_only_fields = fields
+
+
+class SettlementListSerializer(serializers.ModelSerializer):
+    contract_no = serializers.CharField(source='contract.doc_no', read_only=True)
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    uom_symbol = serializers.CharField(source='uom.symbol', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    invoice_no = serializers.CharField(source='invoice.doc_no', read_only=True)
+    doc_status_display = serializers.CharField(
+        source='get_doc_status_display', read_only=True,
+    )
+
+    class Meta:
+        model = Settlement
+        fields = [
+            'id', 'doc_no', 'doc_date', 'contract', 'contract_no', 'partner',
+            'partner_name', 'currency', 'currency_code', 'uom', 'uom_symbol',
+            'period', 'qty', 'avg_price', 'amount', 'quality_adjust',
+            'freight_adjust', 'freight_deduction', 'other_adjust', 'final_amount',
+            'over_tolerance', 'status', 'status_display', 'doc_status',
+            'doc_status_display', 'invoice', 'invoice_no', 'confirmed_at',
+            'invoiced_at', 'received_at', 'closed_at', 'note', 'created_at',
+        ]
+        read_only_fields = [
+            'doc_no', 'qty', 'avg_price', 'amount', 'quality_adjust',
+            'freight_adjust', 'freight_deduction', 'final_amount',
+            'over_tolerance', 'doc_status', 'invoice', 'confirmed_at',
+            'invoiced_at', 'received_at', 'closed_at', 'created_at',
+        ]
+
+
+class SettlementSerializer(SettlementListSerializer):
+    lines = SettlementLineSerializer(many=True, read_only=True)
+
+    class Meta(SettlementListSerializer.Meta):
+        fields = SettlementListSerializer.Meta.fields + ['lines', 'updated_at']
+
+
+class SettlementWriteSerializer(serializers.Serializer):
+    contract_id = serializers.IntegerField()
+    delivery_order_ids = serializers.ListField(
+        child=serializers.IntegerField(), allow_empty=False,
+    )
+    period = serializers.CharField(required=False, allow_blank=True)
+    doc_date = serializers.DateField(required=False, allow_null=True)
+    other_adjust = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, default=0,
+    )
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class SettlementUpdateSerializer(serializers.Serializer):
+    period = serializers.CharField(required=False, allow_blank=True)
+    doc_date = serializers.DateField(required=False)
+    other_adjust = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False,
+    )
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class FreightSettlementSerializer(serializers.ModelSerializer):
+    carrier_name = serializers.CharField(source='carrier.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    payable_code = serializers.CharField(source='payable.code', read_only=True)
+    transport_order_nos = serializers.SerializerMethodField()
+
+    class Meta:
+        model = FreightSettlement
+        fields = [
+            'id', 'doc_no', 'doc_date', 'carrier', 'carrier_name', 'currency',
+            'currency_code', 'period', 'amount', 'status', 'status_display',
+            'payable', 'payable_code', 'transport_orders', 'transport_order_nos',
+            'confirmed_at', 'paid_at', 'note', 'created_at', 'updated_at',
+        ]
+        read_only_fields = [
+            'doc_no', 'amount', 'payable', 'transport_orders',
+            'confirmed_at', 'paid_at', 'created_at', 'updated_at',
+        ]
+
+    def get_transport_order_nos(self, obj):
+        return list(obj.transport_orders.values_list('doc_no', flat=True))
+
+
+class FreightSettlementWriteSerializer(serializers.Serializer):
+    carrier_id = serializers.IntegerField()
+    transport_order_ids = serializers.ListField(
+        child=serializers.IntegerField(), allow_empty=False,
+    )
+    period = serializers.CharField(required=False, allow_blank=True)
+    doc_date = serializers.DateField(required=False, allow_null=True)
+    currency_id = serializers.IntegerField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+# ---------------------------------------------------------------------------
+# T4 竞拍
+# ---------------------------------------------------------------------------
+
+
+class AuctionResultSerializer(serializers.ModelSerializer):
+    winner_name = serializers.CharField(source='winner.name', read_only=True)
+    contract_no = serializers.CharField(source='contract.doc_no', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    lot_no = serializers.IntegerField(source='lot.line_no', read_only=True)
+
+    class Meta:
+        model = AuctionResult
+        fields = [
+            'id', 'lot', 'lot_no', 'winner', 'winner_name', 'deal_price',
+            'deal_qty', 'contract', 'contract_no', 'status', 'status_display',
+            'awarded_at',
+        ]
+
+
+class AuctionLotSerializer(serializers.ModelSerializer):
+    sku_code = serializers.CharField(source='sku.code', read_only=True)
+    sku_name = serializers.CharField(source='sku.product.title', read_only=True)
+    uom_symbol = serializers.CharField(source='uom.symbol', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    bids_count = serializers.SerializerMethodField()
+    current_price = serializers.SerializerMethodField()
+    deposit_due = serializers.SerializerMethodField()
+    result = AuctionResultSerializer(read_only=True)
+
+    class Meta:
+        model = AuctionLot
+        fields = [
+            'id', 'auction', 'line_no', 'sku', 'sku_code', 'sku_name', 'qty',
+            'uom', 'uom_symbol', 'qty_base', 'start_price', 'min_increment',
+            'buy_now_price', 'reserve_price', 'deposit_amount', 'deposit_due',
+            'status', 'status_display', 'bids_count', 'current_price', 'result',
+            'created_at', 'updated_at',
+        ]
+
+    def get_bids_count(self, obj):
+        return obj.bids.count()
+
+    def get_current_price(self, obj):
+        best = obj.bids.order_by('-price', 'created_at', 'id').first()
+        return str(best.price) if best is not None else str(obj.start_price)
+
+    def get_deposit_due(self, obj):
+        from . import services
+
+        return str(services.auction_lot_deposit(obj))
+
+
+class AuctionDepositSerializer(serializers.ModelSerializer):
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    lot_no = serializers.CharField(source='lot.line_no', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = AuctionDeposit
+        fields = [
+            'id', 'auction', 'lot', 'lot_no', 'partner', 'partner_name', 'amount',
+            'status', 'status_display', 'paid_at', 'refunded_at', 'note',
+            'created_at', 'updated_at',
+        ]
+
+
+class AuctionBidSerializer(serializers.ModelSerializer):
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = AuctionBid
+        fields = [
+            'id', 'lot', 'partner', 'partner_name', 'price', 'qty', 'deposit',
+            'status', 'status_display', 'created_by', 'created_at',
+        ]
+
+
+class AuctionListSerializer(serializers.ModelSerializer):
+    mode_display = serializers.CharField(source='get_mode_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    lot_count = serializers.SerializerMethodField()
+    sold_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Auction
+        fields = [
+            'id', 'code', 'title', 'mode', 'mode_display', 'start_at', 'end_at',
+            'currency', 'currency_code', 'deposit_ratio',
+            'extension_window_minutes', 'extension_minutes', 'status',
+            'status_display', 'lot_count', 'sold_count', 'note', 'published_at',
+            'closed_at', 'awarded_at', 'created_at', 'updated_at',
+        ]
+
+    def get_lot_count(self, obj):
+        return obj.lots.count()
+
+    def get_sold_count(self, obj):
+        return obj.lots.filter(status=AuctionLot.Status.SOLD).count()
+
+
+class AuctionSerializer(AuctionListSerializer):
+    lots = AuctionLotSerializer(many=True, read_only=True)
+    auction_deposits = AuctionDepositSerializer(many=True, read_only=True)
+
+    class Meta(AuctionListSerializer.Meta):
+        fields = AuctionListSerializer.Meta.fields + ['lots', 'auction_deposits']
+
+
+class AuctionWriteSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    mode = serializers.ChoiceField(choices=Auction.Mode.choices, required=False)
+    start_at = serializers.DateTimeField()
+    end_at = serializers.DateTimeField()
+    currency_id = serializers.IntegerField()
+    deposit_ratio = serializers.DecimalField(
+        max_digits=7, decimal_places=4, required=False, allow_null=True,
+    )
+    extension_window_minutes = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0,
+    )
+    extension_minutes = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0,
+    )
+    note = serializers.CharField(required=False, allow_blank=True)
+    lots = serializers.ListField(child=serializers.DictField(), allow_empty=False)
+
+
+class AuctionUpdateSerializer(serializers.Serializer):
+    title = serializers.CharField(required=False)
+    mode = serializers.ChoiceField(choices=Auction.Mode.choices, required=False)
+    start_at = serializers.DateTimeField(required=False)
+    end_at = serializers.DateTimeField(required=False)
+    currency_id = serializers.IntegerField(required=False)
+    deposit_ratio = serializers.DecimalField(
+        max_digits=7, decimal_places=4, required=False,
+    )
+    extension_window_minutes = serializers.IntegerField(
+        required=False, min_value=0,
+    )
+    extension_minutes = serializers.IntegerField(required=False, min_value=0)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class AuctionLotWriteSerializer(serializers.Serializer):
+    sku_id = serializers.IntegerField()
+    qty = serializers.DecimalField(max_digits=18, decimal_places=4)
+    uom_id = serializers.IntegerField(required=False, allow_null=True)
+    start_price = serializers.DecimalField(max_digits=18, decimal_places=6)
+    min_increment = serializers.DecimalField(
+        max_digits=18, decimal_places=6, required=False, allow_null=True,
+    )
+    buy_now_price = serializers.DecimalField(
+        max_digits=18, decimal_places=6, required=False, allow_null=True,
+    )
+    reserve_price = serializers.DecimalField(
+        max_digits=18, decimal_places=6, required=False, allow_null=True,
+    )
+    deposit_amount = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+    line_no = serializers.IntegerField(required=False, allow_null=True)
+
+
+class AuctionBidWriteSerializer(serializers.Serializer):
+    partner_id = serializers.IntegerField()
+    price = serializers.DecimalField(max_digits=18, decimal_places=6)
+    qty = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+
+
+class AuctionDepositWriteSerializer(serializers.Serializer):
+    lot_id = serializers.IntegerField()
+    partner_id = serializers.IntegerField()
+    amount = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class PriceAdjustmentLineSerializer(serializers.ModelSerializer):
+    delivery_doc_no = serializers.CharField(
+        source='delivery_order.doc_no', read_only=True,
+    )
+    sku_code = serializers.CharField(source='sku.code', read_only=True)
+    sku_name = serializers.CharField(source='sku.product.title', read_only=True)
+
+    class Meta:
+        model = PriceAdjustmentLine
+        fields = [
+            'id', 'line_no', 'settlement_line', 'delivery_order',
+            'delivery_doc_no', 'sku', 'sku_code', 'sku_name', 'qty',
+            'provisional_price', 'final_price', 'price_amount',
+            'quality_delta', 'amount', 'note',
+        ]
+        read_only_fields = fields
+
+
+class PriceAdjustmentListSerializer(serializers.ModelSerializer):
+    contract_no = serializers.CharField(source='contract.doc_no', read_only=True)
+    settlement_no = serializers.CharField(source='settlement.doc_no', read_only=True)
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    currency_code = serializers.CharField(source='currency.code', read_only=True)
+    uom_symbol = serializers.CharField(source='uom.symbol', read_only=True)
+    index_code = serializers.CharField(source='price_index.code', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    invoice_no = serializers.CharField(source='invoice.doc_no', read_only=True)
+    doc_status_display = serializers.CharField(
+        source='get_doc_status_display', read_only=True,
+    )
+
+    class Meta:
+        model = PriceAdjustment
+        fields = [
+            'id', 'doc_no', 'doc_date', 'contract', 'contract_no', 'settlement',
+            'settlement_no', 'partner', 'partner_name', 'currency',
+            'currency_code', 'uom', 'uom_symbol', 'price_index', 'index_code',
+            'period', 'window_start', 'window_end', 'qty', 'provisional_price',
+            'final_price', 'amount', 'status', 'status_display', 'doc_status',
+            'doc_status_display', 'invoice', 'invoice_no', 'confirmed_at',
+            'invoiced_at', 'closed_at', 'note', 'created_at',
+        ]
+        read_only_fields = [
+            'doc_no', 'contract', 'settlement', 'partner', 'currency', 'uom',
+            'price_index', 'period', 'window_start', 'window_end', 'qty',
+            'provisional_price', 'final_price', 'amount', 'doc_status',
+            'invoice', 'confirmed_at', 'invoiced_at', 'closed_at', 'created_at',
+        ]
+
+
+class PriceAdjustmentSerializer(PriceAdjustmentListSerializer):
+    lines = PriceAdjustmentLineSerializer(many=True, read_only=True)
+
+    class Meta(PriceAdjustmentListSerializer.Meta):
+        fields = PriceAdjustmentListSerializer.Meta.fields + ['lines', 'updated_at']
+
+
+class PriceAdjustmentWriteSerializer(serializers.Serializer):
+    settlement_id = serializers.IntegerField()
+    doc_date = serializers.DateField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class PriceAdjustmentUpdateSerializer(serializers.Serializer):
+    doc_date = serializers.DateField(required=False)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
+class GeneratePlansWriteSerializer(serializers.Serializer):
+    start_period = serializers.CharField(required=False, allow_blank=True)
+    end_period = serializers.CharField(required=False, allow_blank=True)
+    monthly_qty = serializers.DecimalField(
+        max_digits=18, decimal_places=4, required=False, allow_null=True,
+    )
+    note = serializers.CharField(required=False, allow_blank=True)

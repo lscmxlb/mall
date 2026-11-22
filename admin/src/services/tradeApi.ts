@@ -113,4 +113,91 @@ export const tradeApi = {
   createWeighTicket: (data: any) => apiClient.post('/trade/weigh-tickets/', data),
   weighTicketAction: (id: number, action: string) =>
     apiClient.post(`/trade/weigh-tickets/${id}/${action}/`),
+
+  // M6-3 质检标准 / 质检单
+  qualityStandards: (params?: Record<string, any>) =>
+    apiClient.get('/trade/quality-standards/', params),
+  createQualityStandard: (data: any) =>
+    apiClient.post('/trade/quality-standards/', data),
+  updateQualityStandard: (id: number, data: any) =>
+    apiClient.patch(`/trade/quality-standards/${id}/`, data),
+  deleteQualityStandard: (id: number) =>
+    apiClient.delete(`/trade/quality-standards/${id}/`),
+  qualityInspections: (params?: Record<string, any>) =>
+    apiClient.get('/trade/quality-inspections/', params),
+  qualityInspection: (id: number) =>
+    apiClient.get(`/trade/quality-inspections/${id}/`),
+  createQualityInspection: (data: any) =>
+    apiClient.post('/trade/quality-inspections/', data),
+  updateQualityInspection: (id: number, data: any) =>
+    apiClient.patch(`/trade/quality-inspections/${id}/`, data),
+  qualityInspectionAction: (id: number, action: string, data?: any) =>
+    apiClient.post(`/trade/quality-inspections/${id}/${action}/`, data || {}),
+
+  // M6-3 结算单 / 运费结算
+  settlements: (params?: Record<string, any>) =>
+    apiClient.get('/trade/settlements/', params),
+  settlement: (id: number) => apiClient.get(`/trade/settlements/${id}/`),
+  createSettlement: (data: any) => apiClient.post('/trade/settlements/', data),
+  updateSettlement: (id: number, data: any) =>
+    apiClient.patch(`/trade/settlements/${id}/`, data),
+  settlementAction: (id: number, action: string) =>
+    apiClient.post(`/trade/settlements/${id}/${action}/`),
+  freightSettlements: (params?: Record<string, any>) =>
+    apiClient.get('/trade/freight-settlements/', params),
+  freightSettlement: (id: number) =>
+    apiClient.get(`/trade/freight-settlements/${id}/`),
+  createFreightSettlement: (data: any) =>
+    apiClient.post('/trade/freight-settlements/', data),
+  freightSettlementAction: (id: number, action: string) =>
+    apiClient.post(`/trade/freight-settlements/${id}/${action}/`),
+
+  // M6-4 竞拍
+  auctions: (params?: Record<string, any>) =>
+    apiClient.get('/trade/auctions/', params),
+  auction: (id: number) => apiClient.get(`/trade/auctions/${id}/`),
+  createAuction: (data: any) => apiClient.post('/trade/auctions/', data),
+  updateAuction: (id: number, data: any) =>
+    apiClient.patch(`/trade/auctions/${id}/`, data),
+  deleteAuction: (id: number) => apiClient.delete(`/trade/auctions/${id}/`),
+  auctionAction: (id: number, action: string) =>
+    apiClient.post(`/trade/auctions/${id}/${action}/`, {}),
+  auctionLots: (id: number) => apiClient.get(`/trade/auctions/${id}/lots/`),
+  createAuctionLot: (id: number, data: any) =>
+    apiClient.post(`/trade/auctions/${id}/lots/`, data),
+  updateAuctionLot: (id: number, data: any) =>
+    apiClient.patch(`/trade/auction-lots/${id}/`, data),
+  deleteAuctionLot: (id: number) => apiClient.delete(`/trade/auction-lots/${id}/`),
+  auctionLotBids: (id: number) => apiClient.get(`/trade/auction-lots/${id}/bids/`),
+  placeBid: (lotId: number, data: any) =>
+    apiClient.post(`/trade/auction-lots/${lotId}/bids/`, data),
+  auctionDeposits: (id: number, params?: Record<string, any>) =>
+    apiClient.get(`/trade/auctions/${id}/deposits/`, params),
+  createAuctionDeposit: (id: number, data: any) =>
+    apiClient.post(`/trade/auctions/${id}/deposits/`, data),
+  auctionDepositAction: (id: number, action: string) =>
+    apiClient.post(`/trade/auction-deposits/${id}/${action}/`, {}),
+  auctionResults: (id: number) => apiClient.get(`/trade/auctions/${id}/results/`),
+
+  // M6-5 采样预览 / 长协执行 / 月度计划
+  samplingWindow: (contractId: number, params: Record<string, any>) =>
+    apiClient.get(`/trade/contracts/${contractId}/sampling-window/`, params),
+  contractExecution: (contractId: number) =>
+    apiClient.get(`/trade/contracts/${contractId}/execution/`),
+  generatePlans: (contractId: number, data: any) =>
+    apiClient.post(`/trade/contracts/${contractId}/generate-plans/`, data),
+
+  // M6-5 价格补差
+  priceAdjustments: (params?: Record<string, any>) =>
+    apiClient.get('/trade/adjustments/', params),
+  priceAdjustment: (id: number) => apiClient.get(`/trade/adjustments/${id}/`),
+  createPriceAdjustment: (data: any) => apiClient.post('/trade/adjustments/', data),
+  updatePriceAdjustment: (id: number, data: any) =>
+    apiClient.patch(`/trade/adjustments/${id}/`, data),
+  priceAdjustmentAction: (id: number, action: string) =>
+    apiClient.post(`/trade/adjustments/${id}/${action}/`),
+
+  // M6-5 经营报表
+  tradeReport: (kind: string, params?: Record<string, any>) =>
+    apiClient.get(`/trade/reports/${kind}/`, params),
 };

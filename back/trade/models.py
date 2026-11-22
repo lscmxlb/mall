@@ -174,6 +174,11 @@ class TradeContract(DocumentModel):
         BUYER = 'buyer', '需方承担'
         PLATFORM = 'platform', '平台承担（结算扣减）'
 
+    class SamplingBasis(models.TextChoices):
+        NATURAL = 'natural', '自然日'
+        WORKDAY = 'workday', '工作日'
+        DELIVERY = 'delivery', '提货日'
+
     # 合同不是会计凭证：完成时不发起补审、不过账；审批由 submit 主动发起。
     doc_type = 'trade_contract'
 
@@ -224,6 +229,11 @@ class TradeContract(DocumentModel):
     )
     premium = models.DecimalField(
         max_digits=18, decimal_places=6, default=0, verbose_name='升贴水',
+    )
+    sampling_basis = models.CharField(
+        max_length=10, choices=SamplingBasis.choices,
+        default=SamplingBasis.NATURAL, verbose_name='指数采样口径',
+        help_text='自然日=窗口内全部已确认行情；工作日=仅周一至周五；提货日=仅提货日行情',
     )
     payment_term = models.ForeignKey(
         'finance.PaymentTerm', null=True, blank=True, on_delete=models.SET_NULL,
@@ -1178,6 +1188,882 @@ class WeighTicket(models.Model):
             errors['tare_weight'] = '皮重不能大于毛重'
         if errors:
             raise ValidationError(errors)
+
+
+class QualityStandard(models.Model):
+    """质检指标模板（Spec §3.4 QualityStandard，QC 模板）：指标与奖罚规则 JSON 化。"""
+
+    objects = scoped_manager('created_by', None, 'org')
+
+    name = models.CharField(max_length=64, verbose_name='模板名称')
+    version = models.CharField(max_length=16, default='1.0', verbose_name='版本')
+    sku = models.ForeignKey(
+        'products.Sku', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_standards', verbose_name='适用物料',
+    )
+    category = models.ForeignKey(
+        'content.Category', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_standards', verbose_name='适用分类',
+    )
+    indicators = models.JSONField(
+        default=list, blank=True, verbose_name='指标配置',
+        help_text='[{code,name,unit,min,max,target,direction(higher/lower),'
+                  'penalty_rate,bonus_rate}]，奖罚率为百分比',
+    )
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_standards', verbose_name='所属组织',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_standards_created', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '质检标准'
+        verbose_name_plural = '质检标准'
+        ordering = ['name', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['name', 'version'], name='uniq_trade_quality_standard_version',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} v{self.version}'
+
+
+class QualityInspection(models.Model):
+    """化验/质检单（Spec §3.4 QualityInspection）：结论与质量调整额直接进结算。"""
+
+    class Conclusion(models.TextChoices):
+        PASS = 'pass', '合格'
+        DOWNGRADE = 'downgrade', '降级'
+        REJECT = 'reject', '拒收'
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', '待取样'
+        SAMPLED = 'sampled', '已取样'
+        TESTING = 'testing', '化验中'
+        CONFIRMED = 'confirmed', '已确认'
+        REJECTED = 'rejected', '已拒收'
+
+    doc_type = 'trade_quality'
+
+    objects = scoped_manager('created_by', 'department', 'org')
+
+    inspection_no = models.CharField(max_length=32, unique=True, verbose_name='质检单号')
+    delivery_order = models.ForeignKey(
+        DeliveryOrder, on_delete=models.PROTECT,
+        related_name='quality_inspections', verbose_name='提货单',
+    )
+    standard = models.ForeignKey(
+        QualityStandard, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='inspections', verbose_name='质检标准',
+    )
+    sample_no = models.CharField(max_length=32, blank=True, default='', verbose_name='样品号')
+    inspector = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_inspections', verbose_name='化验员',
+    )
+    inspected_at = models.DateTimeField(null=True, blank=True, verbose_name='化验时间')
+    results = models.JSONField(
+        default=list, blank=True, verbose_name='化验结果',
+        help_text='[{code,name,value}]，指标编码对应质检标准 indicators',
+    )
+    conclusion = models.CharField(
+        max_length=12, choices=Conclusion.choices, default=Conclusion.PASS,
+        verbose_name='结论',
+    )
+    adjust_amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='质量调整额',
+        help_text='正数加价、负数扣罚，由服务层按标准与结算数量计算',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.PENDING,
+        verbose_name='状态', db_index=True,
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_inspections', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_inspections', verbose_name='所属部门',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_quality_inspections_created', verbose_name='制单人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '质检单'
+        verbose_name_plural = '质检单'
+        ordering = ['-id']
+        indexes = [
+            models.Index(fields=['delivery_order']),
+            models.Index(fields=['status']),
+        ]
+
+    def __str__(self):
+        return f'{self.inspection_no}（{self.get_conclusion_display()}）'
+
+
+class Settlement(DocumentModel):
+    """大宗结算单（Spec §3.5 Settlement，TS）：实提量结算，开票驱动应收。"""
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        CONFIRMED = 'confirmed', '已确认'
+        INVOICED = 'invoiced', '已开票'
+        RECEIVED = 'received', '已收款'
+        CLOSED = 'closed', '已关闭'
+        VOIDED = 'voided', '已作废'
+
+    doc_type = 'trade_settlement'
+
+    objects = scoped_manager('created_by', 'department', 'org')
+
+    DOC_STATUS_MAP = {
+        Status.DRAFT: DocStatus.DRAFTED,
+        Status.CONFIRMED: DocStatus.IN_PROGRESS,
+        Status.INVOICED: DocStatus.COMPLETED,
+        Status.RECEIVED: DocStatus.COMPLETED,
+        Status.CLOSED: DocStatus.CLOSED,
+        Status.VOIDED: DocStatus.VOIDED,
+    }
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='结算单号')
+    doc_date = models.DateField(verbose_name='结算日期')
+    contract = models.ForeignKey(
+        TradeContract, on_delete=models.PROTECT,
+        related_name='settlements', verbose_name='合同',
+    )
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='trade_settlements', verbose_name='客户',
+    )
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='trade_settlements', verbose_name='币种',
+    )
+    conversion_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=1, verbose_name='折算汇率',
+    )
+    uom = models.ForeignKey(
+        'common_doc.UOM', on_delete=models.PROTECT,
+        related_name='trade_settlements', verbose_name='计量单位',
+    )
+    period = models.CharField(
+        max_length=32, blank=True, default='', verbose_name='结算期',
+        help_text='如 2026-12；同合同同期不重复',
+    )
+    qty = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='结算数量',
+    )
+    avg_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='结算均价',
+    )
+    amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='货款金额',
+    )
+    quality_adjust = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='质量调整',
+    )
+    freight_adjust = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='运费调整',
+        help_text='需方承担为正（加收），平台承担为负（扣减）',
+    )
+    other_adjust = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='其他调整',
+    )
+    final_amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='结算金额',
+    )
+    over_tolerance = models.BooleanField(default=False, verbose_name='超溢短装')
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.DRAFT,
+        verbose_name='状态', db_index=True,
+    )
+    invoice = models.ForeignKey(
+        'accounting.Invoice', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_settlements', verbose_name='销售发票',
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    invoiced_at = models.DateTimeField(null=True, blank=True, verbose_name='开票时间')
+    received_at = models.DateTimeField(null=True, blank=True, verbose_name='收款时间')
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name='关闭时间')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_settlements', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_settlements', verbose_name='所属部门',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_settlements_created', verbose_name='制单人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '大宗结算单'
+        verbose_name_plural = '大宗结算单'
+        ordering = ['-doc_date', '-id']
+        indexes = [
+            models.Index(fields=['status']),
+            models.Index(fields=['contract']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['contract', 'period'],
+                condition=~models.Q(status='voided'),
+                name='uniq_trade_settlement_contract_period',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.doc_no}（{self.partner.name}）'
+
+    @property
+    def is_editable(self):
+        return self.status == self.Status.DRAFT
+
+    @property
+    def freight_deduction(self):
+        return max(Decimal('0'), -Decimal(self.freight_adjust or 0))
+
+    def save(self, force_insert=False, force_update=False, using=None, update_fields=None):
+        self.doc_status = self.DOC_STATUS_MAP.get(self.status, DocStatus.DRAFTED)
+        if update_fields is not None and 'status' in update_fields \
+                and 'doc_status' not in update_fields:
+            update_fields = list(update_fields) + ['doc_status']
+        return super().save(
+            force_insert=force_insert, force_update=force_update,
+            using=using, update_fields=update_fields,
+        )
+
+
+class SettlementLine(models.Model):
+    """结算明细（Spec §3.5 SettlementLine）：按提货单/磅单追溯数量与单价。"""
+
+    settlement = models.ForeignKey(
+        Settlement, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='结算单',
+    )
+    line_no = models.PositiveIntegerField(verbose_name='行号')
+    delivery_order = models.ForeignKey(
+        DeliveryOrder, on_delete=models.PROTECT,
+        related_name='settlement_lines', verbose_name='提货单',
+    )
+    weigh_ticket = models.ForeignKey(
+        WeighTicket, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='settlement_lines', verbose_name='磅单',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT,
+        related_name='trade_settlement_lines', verbose_name='物料',
+    )
+    qty = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='结算数量',
+    )
+    price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='结算单价',
+    )
+    amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='金额',
+    )
+    quality_adjust = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='质量调整',
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+
+    class Meta:
+        verbose_name = '结算明细'
+        verbose_name_plural = '结算明细'
+        ordering = ['line_no', 'id']
+
+    def __str__(self):
+        return f'{self.settlement.doc_no}-{self.line_no}'
+
+
+class FreightSettlement(models.Model):
+    """承运商运费结算（Spec §3.3 FreightSettlement，FS）：确认后生成应付。"""
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        CONFIRMED = 'confirmed', '已确认'
+        PAID = 'paid', '已支付'
+        VOIDED = 'voided', '已作废'
+
+    objects = scoped_manager('created_by', 'department', 'org')
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='运费结算单号')
+    doc_date = models.DateField(verbose_name='结算日期')
+    carrier = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='trade_freight_settlements', verbose_name='承运商',
+    )
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='trade_freight_settlements', verbose_name='币种',
+    )
+    period = models.CharField(max_length=32, blank=True, default='', verbose_name='结算期')
+    amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='运费金额',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.DRAFT,
+        verbose_name='状态', db_index=True,
+    )
+    payable = models.ForeignKey(
+        'finance.Payable', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_freight_settlements', verbose_name='应付单',
+    )
+    transport_orders = models.ManyToManyField(
+        TransportOrder, related_name='freight_settlements', verbose_name='派车单',
+        blank=True,
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    paid_at = models.DateTimeField(null=True, blank=True, verbose_name='支付时间')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_freight_settlements', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_freight_settlements', verbose_name='所属部门',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_freight_settlements_created', verbose_name='制单人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '运费结算'
+        verbose_name_plural = '运费结算'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['carrier', 'period'],
+                condition=~models.Q(status='voided'),
+                name='uniq_trade_freight_carrier_period',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.doc_no}（{self.carrier.name}）'
+
+
+# ---------------------------------------------------------------------------
+# T4 竞拍（BULK_TRADE_SPEC §3.6）
+# ---------------------------------------------------------------------------
+
+
+class Auction(models.Model):
+    """竞拍场次（Spec §3.6 Auction）：英式增价或密封报价，成交转合同。"""
+
+    class Mode(models.TextChoices):
+        ENGLISH = 'english', '英式增价'
+        SEALED = 'sealed', '密封报价'
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        PUBLISHED = 'published', '已发布'
+        BIDDING = 'bidding', '竞价中'
+        CLOSED = 'closed', '已截标'
+        AWARDED = 'awarded', '已授标'
+        CANCELLED = 'cancelled', '已取消'
+
+    objects = scoped_manager('created_by', 'department', 'org')
+
+    code = models.CharField(max_length=32, unique=True, verbose_name='场次编号')
+    title = models.CharField(max_length=128, verbose_name='场次名称')
+    mode = models.CharField(
+        max_length=10, choices=Mode.choices, default=Mode.ENGLISH, verbose_name='竞价方式',
+    )
+    start_at = models.DateTimeField(verbose_name='开始时间')
+    end_at = models.DateTimeField(verbose_name='截止时间')
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='trade_auctions', verbose_name='币种',
+    )
+    deposit_ratio = models.DecimalField(
+        max_digits=7, decimal_places=4, default=10, verbose_name='保证金比例(%)',
+        help_text='按标的估值（数量×起拍价）计收，可被标的自定义金额覆盖',
+    )
+    extension_window_minutes = models.PositiveIntegerField(
+        default=3, verbose_name='延时触发窗口(分钟)',
+        help_text='英式竞价：截止前该窗口内出现新报价则顺延',
+    )
+    extension_minutes = models.PositiveIntegerField(
+        default=3, verbose_name='顺延时长(分钟)',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.DRAFT,
+        verbose_name='状态', db_index=True,
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_auctions', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_auctions', verbose_name='所属部门',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_auctions_created', verbose_name='创建人',
+    )
+    published_at = models.DateTimeField(null=True, blank=True, verbose_name='发布时间')
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name='截标时间')
+    awarded_at = models.DateTimeField(null=True, blank=True, verbose_name='授标时间')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '竞拍场次'
+        verbose_name_plural = '竞拍场次'
+        ordering = ['-start_at', '-id']
+        indexes = [models.Index(fields=['status'])]
+
+    def __str__(self):
+        return f'{self.code}（{self.title}）'
+
+    @property
+    def is_editable(self):
+        return self.status == self.Status.DRAFT
+
+    @property
+    def is_biddable(self):
+        return self.status in (self.Status.PUBLISHED, self.Status.BIDDING)
+
+
+class AuctionLot(models.Model):
+    """竞拍标的（Spec §3.6 AuctionLot）：一个 SKU × 整标数量。"""
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        ACTIVE = 'active', '竞价中'
+        SOLD = 'sold', '已成交'
+        UNSOLD = 'unsold', '流拍'
+        CANCELLED = 'cancelled', '已取消'
+
+    auction = models.ForeignKey(
+        Auction, on_delete=models.CASCADE,
+        related_name='lots', verbose_name='竞拍场次',
+    )
+    line_no = models.PositiveIntegerField(verbose_name='标的序号')
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT,
+        related_name='trade_auction_lots', verbose_name='物料',
+    )
+    qty = models.DecimalField(max_digits=18, decimal_places=4, verbose_name='数量')
+    uom = models.ForeignKey(
+        'common_doc.UOM', on_delete=models.PROTECT,
+        related_name='trade_auction_lots', verbose_name='单位',
+    )
+    qty_base = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='基本单位数量',
+    )
+    start_price = models.DecimalField(
+        max_digits=18, decimal_places=6, verbose_name='起拍价',
+    )
+    min_increment = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='最小加价幅度',
+    )
+    buy_now_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='一口价',
+        help_text='0 表示不设一口价',
+    )
+    reserve_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='保留价',
+        help_text='最高报价低于保留价则流拍；0 表示不设保留价',
+    )
+    deposit_amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='保证金金额',
+        help_text='留空按场次比例自动计算（数量×起拍价×比例）',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.DRAFT,
+        verbose_name='状态', db_index=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '竞拍标的'
+        verbose_name_plural = '竞拍标的'
+        ordering = ['line_no', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['auction', 'line_no'], name='uniq_trade_auction_lot_no',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.auction.code}-{self.line_no:02d}'
+
+    def clean(self):
+        errors = {}
+        if self.qty is not None and self.qty <= 0:
+            errors['qty'] = '数量必须大于 0'
+        if self.start_price is not None and self.start_price < 0:
+            errors['start_price'] = '起拍价不能为负'
+        if self.min_increment is not None and self.min_increment < 0:
+            errors['min_increment'] = '最小加价幅度不能为负'
+        if (self.buy_now_price and self.start_price
+                and self.buy_now_price < self.start_price):
+            errors['buy_now_price'] = '一口价不能低于起拍价'
+        if (self.reserve_price and self.start_price
+                and self.reserve_price < self.start_price):
+            errors['reserve_price'] = '保留价不能低于起拍价'
+        if errors:
+            raise ValidationError(errors)
+
+
+class AuctionDeposit(models.Model):
+    """竞拍保证金（Spec §2.3）：按标的估值比例缴纳，可退还/没收/转定金。"""
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', '待缴纳'
+        PAID = 'paid', '已缴纳'
+        REFUNDED = 'refunded', '已退还'
+        FORFEITED = 'forfeited', '已没收'
+        CONVERTED = 'converted', '已转定金'
+
+    auction = models.ForeignKey(
+        Auction, on_delete=models.CASCADE,
+        related_name='auction_deposits', verbose_name='竞拍场次',
+    )
+    lot = models.ForeignKey(
+        AuctionLot, on_delete=models.CASCADE,
+        related_name='deposits', verbose_name='竞拍标的',
+    )
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='trade_auction_deposits', verbose_name='客户',
+    )
+    amount = models.DecimalField(max_digits=18, decimal_places=4, verbose_name='金额')
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.PENDING,
+        verbose_name='状态', db_index=True,
+    )
+    paid_at = models.DateTimeField(null=True, blank=True, verbose_name='缴纳时间')
+    refunded_at = models.DateTimeField(null=True, blank=True, verbose_name='退还时间')
+    note = models.CharField(max_length=200, blank=True, default='', verbose_name='备注')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_auction_deposits_created', verbose_name='登记人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '竞拍保证金'
+        verbose_name_plural = '竞拍保证金'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['lot', 'partner'], name='uniq_trade_auction_deposit',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.lot} {self.partner.name} {self.amount}'
+
+    def clean(self):
+        if self.amount is not None and self.amount <= 0:
+            raise ValidationError({'amount': '保证金金额必须大于 0'})
+
+
+class AuctionBid(models.Model):
+    """出价（Spec §3.6 AuctionBid）：英式逐次加价，密封仅一次暗标。"""
+
+    class Status(models.TextChoices):
+        VALID = 'valid', '有效'
+        OUTBID = 'outbid', '已被超过'
+        WON = 'won', '已中标'
+        LOST = 'lost', '未中标'
+        WITHDRAWN = 'withdrawn', '已撤回'
+
+    lot = models.ForeignKey(
+        AuctionLot, on_delete=models.CASCADE,
+        related_name='bids', verbose_name='竞拍标的',
+    )
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='trade_auction_bids', verbose_name='客户',
+    )
+    price = models.DecimalField(max_digits=18, decimal_places=6, verbose_name='报价')
+    qty = models.DecimalField(max_digits=18, decimal_places=4, verbose_name='数量')
+    deposit = models.ForeignKey(
+        AuctionDeposit, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='bids', verbose_name='保证金',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.VALID,
+        verbose_name='状态', db_index=True,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_auction_bids_created', verbose_name='报价人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '竞拍出价'
+        verbose_name_plural = '竞拍出价'
+        ordering = ['-price', 'created_at', 'id']
+        indexes = [models.Index(fields=['lot', 'status'])]
+
+    def __str__(self):
+        return f'{self.lot} {self.partner.name} {self.price}'
+
+    def clean(self):
+        errors = {}
+        if self.price is not None and self.price <= 0:
+            errors['price'] = '报价必须大于 0'
+        if self.qty is not None and self.qty <= 0:
+            errors['qty'] = '报价数量必须大于 0'
+        if errors:
+            raise ValidationError(errors)
+
+
+class AuctionResult(models.Model):
+    """成交结果（Spec §3.6 AuctionResult）：授标后生成竞拍成交合同。"""
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', '待授标'
+        AWARDED = 'awarded', '已授标'
+        FORFEITED = 'forfeited', '已违约'
+        CANCELLED = 'cancelled', '已取消'
+
+    lot = models.OneToOneField(
+        AuctionLot, on_delete=models.CASCADE,
+        related_name='result', verbose_name='竞拍标的',
+    )
+    winner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='trade_auction_wins', verbose_name='中标客户',
+    )
+    deal_price = models.DecimalField(max_digits=18, decimal_places=6, verbose_name='成交价')
+    deal_qty = models.DecimalField(max_digits=18, decimal_places=4, verbose_name='成交数量')
+    contract = models.ForeignKey(
+        TradeContract, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='auction_results', verbose_name='成交合同',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.PENDING,
+        verbose_name='状态', db_index=True,
+    )
+    awarded_at = models.DateTimeField(null=True, blank=True, verbose_name='授标时间')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_auction_results_created', verbose_name='创建人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '竞拍结果'
+        verbose_name_plural = '竞拍结果'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'{self.lot} → {self.winner.name}'
+
+
+class PriceAdjustment(DocumentModel):
+    """暂定价补差单（Spec §5.2 pending，PA）：结算后指数发布，按差价补开发票。"""
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', '草稿'
+        CONFIRMED = 'confirmed', '已确认'
+        INVOICED = 'invoiced', '已开票'
+        CLOSED = 'closed', '已关闭'
+        VOIDED = 'voided', '已作废'
+
+    doc_type = 'trade_adjustment'
+
+    objects = scoped_manager('created_by', 'department', 'org')
+
+    DOC_STATUS_MAP = {
+        Status.DRAFT: DocStatus.DRAFTED,
+        Status.CONFIRMED: DocStatus.IN_PROGRESS,
+        Status.INVOICED: DocStatus.COMPLETED,
+        Status.CLOSED: DocStatus.CLOSED,
+        Status.VOIDED: DocStatus.VOIDED,
+    }
+
+    doc_no = models.CharField(max_length=32, unique=True, verbose_name='补差单号')
+    doc_date = models.DateField(verbose_name='业务日期')
+    contract = models.ForeignKey(
+        TradeContract, on_delete=models.PROTECT,
+        related_name='price_adjustments', verbose_name='合同',
+    )
+    settlement = models.ForeignKey(
+        'trade.Settlement', on_delete=models.PROTECT,
+        related_name='price_adjustments', verbose_name='原结算单',
+    )
+    partner = models.ForeignKey(
+        'partners.BusinessPartner', on_delete=models.PROTECT,
+        related_name='trade_price_adjustments', verbose_name='客户',
+    )
+    currency = models.ForeignKey(
+        'common_doc.Currency', on_delete=models.PROTECT,
+        related_name='trade_price_adjustments', verbose_name='币种',
+    )
+    conversion_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=1, verbose_name='折算汇率',
+    )
+    uom = models.ForeignKey(
+        'common_doc.UOM', on_delete=models.PROTECT,
+        related_name='trade_price_adjustments', verbose_name='计量单位',
+    )
+    price_index = models.ForeignKey(
+        PriceIndex, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='price_adjustments', verbose_name='基准价指数',
+    )
+    period = models.CharField(max_length=32, blank=True, default='', verbose_name='结算期')
+    window_start = models.DateField(null=True, blank=True, verbose_name='采样开始日')
+    window_end = models.DateField(null=True, blank=True, verbose_name='采样结束日')
+    qty = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='补差数量',
+    )
+    provisional_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='暂定均价',
+    )
+    final_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='最终均价',
+    )
+    amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='补差金额',
+        help_text='正数补收、负数冲减；含质量奖罚随单价变动部分',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.DRAFT,
+        verbose_name='状态', db_index=True,
+    )
+    invoice = models.ForeignKey(
+        'accounting.Invoice', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_price_adjustments', verbose_name='补差/红字发票',
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
+    invoiced_at = models.DateTimeField(null=True, blank=True, verbose_name='开票时间')
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name='关闭时间')
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+    org = models.ForeignKey(
+        'roles.Org', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_price_adjustments', verbose_name='所属组织',
+    )
+    department = models.ForeignKey(
+        'roles.Department', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_price_adjustments', verbose_name='所属部门',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_price_adjustments_created', verbose_name='制单人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '价格补差单'
+        verbose_name_plural = '价格补差单'
+        ordering = ['-doc_date', '-id']
+        indexes = [
+            models.Index(fields=['status']),
+            models.Index(fields=['contract']),
+            models.Index(fields=['settlement']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['settlement'],
+                condition=~models.Q(status='voided'),
+                name='uniq_trade_adjustment_settlement',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.doc_no}（{self.period or self.doc_date}）'
+
+    @property
+    def is_editable(self):
+        return self.status == self.Status.DRAFT
+
+    def save(self, force_insert=False, force_update=False, using=None, update_fields=None):
+        self.doc_status = self.DOC_STATUS_MAP.get(self.status, DocStatus.DRAFTED)
+        if update_fields is not None and 'status' in update_fields \
+                and 'doc_status' not in update_fields:
+            update_fields = list(update_fields) + ['doc_status']
+        return super().save(
+            force_insert=force_insert, force_update=force_update,
+            using=using, update_fields=update_fields,
+        )
+
+
+class PriceAdjustmentLine(models.Model):
+    """补差明细：逐结算行记录暂定价/终价、差价与质量调整差额。"""
+
+    adjustment = models.ForeignKey(
+        PriceAdjustment, on_delete=models.CASCADE,
+        related_name='lines', verbose_name='补差单',
+    )
+    line_no = models.PositiveIntegerField(verbose_name='行号')
+    settlement_line = models.ForeignKey(
+        SettlementLine, on_delete=models.PROTECT,
+        related_name='adjustment_lines', verbose_name='结算明细',
+    )
+    delivery_order = models.ForeignKey(
+        DeliveryOrder, on_delete=models.PROTECT,
+        related_name='price_adjustment_lines', verbose_name='提货单',
+    )
+    sku = models.ForeignKey(
+        'products.Sku', on_delete=models.PROTECT,
+        related_name='trade_price_adjustment_lines', verbose_name='物料',
+    )
+    qty = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='数量',
+    )
+    provisional_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='暂定单价',
+    )
+    final_price = models.DecimalField(
+        max_digits=18, decimal_places=6, default=0, verbose_name='最终单价',
+    )
+    price_amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='差价金额',
+    )
+    quality_delta = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='质量调整差额',
+    )
+    amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='补差金额',
+    )
+    note = models.CharField(max_length=300, blank=True, default='', verbose_name='备注')
+
+    class Meta:
+        verbose_name = '价格补差明细'
+        verbose_name_plural = '价格补差明细'
+        ordering = ['line_no', 'id']
+
+    def __str__(self):
+        return f'{self.adjustment.doc_no}-{self.line_no}'
 
 
 # 业务状态 → 统一单据七态的同步表（供服务层使用）
