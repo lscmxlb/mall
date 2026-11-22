@@ -4,6 +4,7 @@ import { message } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
 import { productApi, mediaUrl, type Product, type ProductImage, type Sku } from '../api/product';
 import { cartApi } from '../api/cart';
+import { couponApi } from '../api/coupon';
 import { useAuth } from '../hooks/useAuth';
 import { refreshCartCount } from '../hooks/useCartCount';
 
@@ -16,6 +17,7 @@ export default function ProductDetailPage() {
   const [images, setImages] = useState<ProductImage[]>([]);
   const [selectedSkuId, setSelectedSkuId] = useState<number | null>(null);
   const [quantity, setQuantity] = useState(1);
+  const [couponCount, setCouponCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -39,6 +41,24 @@ export default function ProductDetailPage() {
       setLoading(false);
     });
   }, [id]);
+
+  // 领券入口：仅登录态拉取可领券数量，失败静默
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setCouponCount(0);
+      return;
+    }
+    let cancelled = false;
+    couponApi
+      .getList()
+      .then((data) => {
+        if (!cancelled) setCouponCount(data.count || data.results?.length || 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
 
   const activeSkus = (product?.skus || []).filter((s: Sku) => s.is_active);
   const selectedSku = activeSkus.find((s: Sku) => s.id === selectedSkuId) || null;
@@ -135,6 +155,14 @@ export default function ProductDetailPage() {
           <div className="h5-product-summary">{product.summary}</div>
         )}
       </div>
+
+      {/* 领券入口 */}
+      {couponCount > 0 && (
+        <div className="h5-product-coupon" onClick={() => navigate('/h5/coupons')}>
+          <span>🎫 {couponCount} 张优惠券可领</span>
+          <span style={{ color: '#f50' }}>去领取 ›</span>
+        </div>
+      )}
 
       {/* SKU Selector */}
       {needSelectSku && (

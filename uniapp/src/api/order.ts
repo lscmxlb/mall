@@ -3,6 +3,7 @@ import { t } from '@/i18n';
 
 export interface OrderItem {
   id: number;
+  product?: { id: number; title?: string } | null;
   sku?: number;
   sku_code?: string;
   specs_snapshot?: { type?: string; value?: string }[];
@@ -11,6 +12,25 @@ export interface OrderItem {
   total_price: string;
   product_name: string;
   product_image?: string | null;
+}
+
+/** 当前用户在该订单上的评价摘要（订单详情返回） */
+export interface OrderReviewBrief {
+  id: number;
+  status: string;
+  status_display: string;
+  rating: number;
+}
+
+/** 当前用户在该订单上的最新售后摘要（订单详情返回） */
+export interface OrderAftersaleBrief {
+  id: number;
+  type: string;
+  type_display: string;
+  amount: string;
+  status: string;
+  status_display: string;
+  created_at: string;
 }
 
 export interface OrderReceiver {
@@ -53,12 +73,35 @@ export interface Order {
   shipping_address?: string;
   items?: OrderItem[];
   contract?: OrderContract | null;
+  review?: OrderReviewBrief | null;
+  aftersale?: OrderAftersaleBrief | null;
 }
 
 export interface PayChannel {
   code: string;
   name: string;
   enabled: boolean;
+}
+
+export interface PreviewCoupon {
+  id: number;
+  name: string;
+  type: string;
+  discount: number;
+}
+
+/** 订单可用券（预览返回，amount 已按当前订单试算） */
+export interface CouponCandidate {
+  id: number;
+  name: string;
+  type: 'discount' | 'percentage' | 'free_shipping';
+  value: string | number;
+  discount: number;
+  final_amount: number;
+  min_order_amount: number;
+  max_discount?: number | null;
+  description?: string;
+  end_at: string;
 }
 
 export interface OrderPreview {
@@ -75,6 +118,9 @@ export interface OrderPreview {
   total_amount: number;
   discount_amount: number;
   final_amount: number;
+  coupon?: PreviewCoupon | { error: string } | null;
+  coupon_candidates?: CouponCandidate[];
+  auto_coupon_id?: number | null;
 }
 
 export interface CreateOrderPayload {
@@ -91,6 +137,7 @@ export interface CreateOrderPayload {
     postal_code?: string;
   };
   items: { product_id: number; sku_id?: number | null; quantity: number }[];
+  coupon_user_id?: number | null;
 }
 
 export interface OrderListResult {
@@ -139,6 +186,7 @@ export const orderApi = {
   /** 订单预览（金额与库存校验，不创建） */
   preview: (data: {
     items: { product_id: number; sku_id?: number | null; quantity: number }[];
+    coupon_user_id?: number | null;
   }) => http.post<OrderPreview>('/api/orders/preview/', data),
 
   /** 订单列表（可按状态筛选） */

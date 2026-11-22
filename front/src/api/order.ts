@@ -43,6 +43,19 @@ export interface Order {
   items?: OrderItem[];
 }
 
+export interface CouponCandidate {
+  id: number;
+  name: string;
+  type: 'discount' | 'percentage' | 'free_shipping';
+  value: string | number;
+  discount: number;
+  final_amount: number;
+  min_order_amount: number;
+  max_discount?: number | null;
+  description?: string;
+  end_at: string;
+}
+
 export interface OrderPreview {
   items: {
     product_id: number;
@@ -58,6 +71,8 @@ export interface OrderPreview {
   discount_amount: number;
   final_amount: number;
   coupon?: { id: number; name: string; type: string; discount: number };
+  coupon_candidates?: CouponCandidate[];
+  auto_coupon_id?: number | null;
 }
 
 export interface CreateOrderPayload {

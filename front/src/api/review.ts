@@ -25,17 +25,28 @@ export interface AftersaleItem {
 
 export const reviewApi = {
   // Get reviews for a product
-  getList: (params?: { product_id?: number; page?: number; page_size?: number }) =>
+  getList: (params?: { product?: number; page?: number; page_size?: number }) =>
     h5Api.get<{ count: number; results: Review[] }>('/api/reviews/', params),
 
-  // Submit review
+  // Submit review（后端字段：order/product 为 ID，images 为 MediaFile id）
   create: (data: {
-    order_id: number;
-    product_id: number;
+    order: number;
+    product: number;
     rating: number;
     content: string;
     images?: number[];
   }) => h5Api.post('/api/reviews/create/', data),
+
+  // 商品评价摘要（均分/总数/最新评价）
+  getProductSummary: (productId: number) =>
+    h5Api.get<{
+      product_id: number;
+      avg_rating: number;
+      total_reviews: number;
+      rating_distribution: Record<string, number>;
+      with_image_count: number;
+      recent: Review[];
+    }>(`/api/reviews/product/${productId}/summary/`),
 
   // Like review
   like: (id: number) => h5Api.post(`/api/reviews/${id}/like/`),

@@ -84,14 +84,56 @@
       </view>
     </view>
 
+    <!-- 售后信息 -->
+    <view v-if="order.aftersale" class="section">
+      <view class="section-title">{{ $t("售后信息") }}</view>
+      <view class="info-row" @click="goAftersale">
+        <text class="info-label">{{ order.aftersale.type_display }}</text>
+        <text class="info-value link-value">{{ order.aftersale.status_display }} ›</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">{{ $t("退款金额") }}</text>
+        <text class="info-value">¥{{ Number(order.aftersale.amount).toFixed(2) }}</text>
+      </view>
+    </view>
+
+    <!-- 我的评价 -->
+    <view v-if="order.review" class="section">
+      <view class="section-title">{{ $t("我的评价") }}</view>
+      <view class="info-row">
+        <text class="info-label">{{ $t("评分") }}</text>
+        <text class="info-value">{{ order.review.rating }} {{ $t("星") }}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">{{ $t("评价状态") }}</text>
+        <text class="info-value">{{ order.review.status_display }}</text>
+      </view>
+    </view>
+
     <!-- 操作栏 -->
-    <view v-if="order.status === 'pending' || order.status === 'shipped'" class="bottom-bar">
+    <view v-if="showBottomBar" class="bottom-bar">
       <template v-if="order.status === 'pending'">
         <view class="bottom-btn outline" @click="handleCancel">{{ $t("取消订单") }}</view>
         <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handlePay">{{ $t("去支付") }}</view>
       </template>
       <template v-else>
-        <view class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">{{ $t("确认收货") }}</view>
+        <view v-if="order.aftersale" class="bottom-btn outline" @click="goAftersale">
+          {{ $t("售后进度") }}
+        </view>
+        <view v-if="canApplyAftersale" class="bottom-btn outline" @click="goApplyAftersale">
+          {{ order.aftersale ? $t("再次申请") : $t("申请售后") }}
+        </view>
+        <view v-if="order.status === 'shipped'" class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">
+          {{ $t("确认收货") }}
+        </view>
+        <template v-else-if="order.status === 'delivered'">
+          <view v-if="!order.review" class="bottom-btn primary" @click="goReview">
+            {{ $t("去评价") }}
+          </view>
+          <view v-else class="bottom-btn outline" @click="goMyReviews">
+            {{ $t("已评价") }}
+          </view>
+        </template>
       </template>
     </view>
   </view>
@@ -172,6 +214,43 @@ const canSignContract = computed(() => {
   const c = order.value?.contract;
   return !!c?.sign_url && (c.status === 'created' || c.status === 'signing');
 });
+
+const showBottomBar = computed(() =>
+  ['pending', 'confirmed', 'shipped', 'delivered'].includes(order.value?.status || ''),
+);
+
+const hasActiveAftersale = computed(() => {
+  const status = order.value?.aftersale?.status;
+  return !!status && ['pending', 'waiting_return', 'reviewing'].includes(status);
+});
+
+const canApplyAftersale = computed(() => {
+  const status = order.value?.status;
+  if (!['confirmed', 'shipped', 'delivered'].includes(status || '')) return false;
+  return !hasActiveAftersale.value;
+});
+
+function goAftersale() {
+  const id = order.value?.aftersale?.id;
+  if (!id) return;
+  uni.navigateTo({ url: `/pages/aftersale/detail?id=${id}` });
+}
+
+function goApplyAftersale() {
+  const id = order.value?.id;
+  if (!id) return;
+  uni.navigateTo({ url: `/pages/aftersale/apply?id=${id}` });
+}
+
+function goReview() {
+  const id = order.value?.id;
+  if (!id) return;
+  uni.navigateTo({ url: `/pages/review/create?id=${id}` });
+}
+
+function goMyReviews() {
+  uni.navigateTo({ url: '/pages/review/mine' });
+}
 
 function handleSignContract() {
   const url = order.value?.contract?.sign_url;
@@ -369,6 +448,9 @@ function handleConfirm() {
   color: #666;
 }
 .discount {
+  color: #ff5000;
+}
+.link-value {
   color: #ff5000;
 }
 .amount {

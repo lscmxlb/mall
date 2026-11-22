@@ -69,6 +69,100 @@
 			}
 		},
 		{
+			"path": "pages/coupon/center",
+			"style": {
+				"navigationBarTitleText": "领券中心",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/coupon/mine",
+			"style": {
+				"navigationBarTitleText": "我的优惠券",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/aftersale/apply",
+			"style": {
+				"navigationBarTitleText": "申请售后"
+			}
+		},
+		{
+			"path": "pages/aftersale/list",
+			"style": {
+				"navigationBarTitleText": "我的售后",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/aftersale/detail",
+			"style": {
+				"navigationBarTitleText": "售后详情"
+			}
+		},
+		{
+			"path": "pages/review/create",
+			"style": {
+				"navigationBarTitleText": "发表评价"
+			}
+		},
+		{
+			"path": "pages/review/mine",
+			"style": {
+				"navigationBarTitleText": "我的评价",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/review/product",
+			"style": {
+				"navigationBarTitleText": "商品评价",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/erp/login",
+			"style": {
+				"navigationBarTitleText": "商家工作台"
+			}
+		},
+		{
+			"path": "pages/erp/index",
+			"style": {
+				"navigationBarTitleText": "移动工作台",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/notifications",
+			"style": {
+				"navigationBarTitleText": "消息中心",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/scan",
+			"style": {
+				"navigationBarTitleText": "扫码识别",
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/profile",
+			"style": {
+				"navigationBarTitleText": "我的工作台",
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
 			"path": "pages/address/list",
 			"style": {
 				"navigationBarTitleText": "收货地址"

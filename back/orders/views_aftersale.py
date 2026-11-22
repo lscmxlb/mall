@@ -5,9 +5,43 @@ from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from rest_framework.response import Response
 from rest_framework import status
 from django.db.models import Q
+from decimal import Decimal, InvalidOperation
 import json
 
 from orders.models import Order, OrderAftersale, OrderAftersaleStatusHistory
+
+MAX_AFTERSALE_IMAGES = 9
+
+
+def _parse_images(raw):
+    """凭证图片统一为 URL 列表；非法格式抛 ValueError。"""
+    if raw in (None, ''):
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            raw = [item.strip() for item in raw.split(',') if item.strip()]
+    if not isinstance(raw, list):
+        raise ValueError('凭证图片格式不正确')
+    images = [str(item).strip() for item in raw if str(item).strip()]
+    if len(images) > MAX_AFTERSALE_IMAGES:
+        raise ValueError(f'凭证图片最多 {MAX_AFTERSALE_IMAGES} 张')
+    return images
+
+
+def _order_items(order):
+    """订单商品摘要（拆单主单聚合子单商品）。"""
+    subs = sorted(order.sub_orders.all(), key=lambda s: s.id)
+    items = [item for sub in subs for item in sub.items.all()] if subs else list(order.items.all())
+    return [
+        {
+            'product_name': item.product_name,
+            'quantity': item.quantity,
+            'unit_price': str(item.unit_price),
+        }
+        for item in items
+    ]
 
 
 def _record_aftersale_status(aftersale, from_status, to_status, user, reason=''):
@@ -37,6 +71,10 @@ def aftersale_apply(request):
     if not order_id or not aftersale_type or not amount:
         return Response({'error': '请完整填写售后信息'}, status=400)
 
+    valid_types = dict(OrderAftersale.TYPE_CHOICES)
+    if aftersale_type not in valid_types:
+        return Response({'error': '无效的售后类型'}, status=400)
+
     try:
         order = Order.objects.get(id=order_id, user=user)
     except Order.DoesNotExist:
@@ -45,24 +83,39 @@ def aftersale_apply(request):
     if order.status not in ('confirmed', 'shipped', 'delivered'):
         return Response({'error': '当前订单状态不允许申请售后'}, status=400)
 
+    try:
+        refund_amount = Decimal(str(amount))
+    except (InvalidOperation, TypeError, ValueError):
+        return Response({'error': '退款金额格式不正确'}, status=400)
+    if refund_amount <= 0:
+        return Response({'error': '退款金额需大于 0'}, status=400)
+    if refund_amount > Decimal(str(order.final_amount)):
+        return Response({'error': '退款金额不能超过订单实付金额'}, status=400)
+
+    reason = (reason or '').strip()
+    if not reason:
+        return Response({'error': '请填写申请原因'}, status=400)
+
     # 检查是否已有进行中的售后
     existing = OrderAftersale.objects.filter(order=order, status__in=['pending', 'waiting_return', 'reviewing']).exists()
     if existing:
         return Response({'error': '该订单已有进行中的售后申请'}, status=400)
 
-    images = request.data.get('images', '[]')
-    if isinstance(images, list):
-        images = json.dumps(images)
+    try:
+        images = _parse_images(request.data.get('images', []))
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=400)
 
     aftersale = OrderAftersale.objects.create(
         order=order,
         user=user,
         type=aftersale_type,
-        amount=amount,
-        reason=reason or '',
-        images=images,
+        amount=refund_amount,
+        reason=reason,
+        images=json.dumps(images, ensure_ascii=False),
         status='pending',
     )
+    _record_aftersale_status(aftersale, '', 'pending', user, '用户提交售后申请')
 
     return Response({
         'message': '售后申请已提交',
@@ -108,6 +161,8 @@ def aftersale_list(request):
             'id': item.id,
             'order_id': item.order.id,
             'order_number': item.order.order_number,
+            'order_status': item.order.status,
+            'final_amount': str(item.order.final_amount),
             'user': item.user.username,
             'user_name': getattr(item.user, 'name', item.user.username),
             'type': item.type,
@@ -116,6 +171,7 @@ def aftersale_list(request):
             'reason': item.reason,
             'status': item.status,
             'status_display': item.get_status_display(),
+            'can_cancel': item.status == 'pending',
             'created_at': item.created_at.strftime('%Y-%m-%d %H:%M:%S'),
         })
 
@@ -142,6 +198,10 @@ def aftersale_detail(request, pk):
         return Response({'error': '无权查看'}, status=403)
 
     status_histories = OrderAftersaleStatusHistory.objects.filter(aftersale=aftersale).select_related('operator')
+    try:
+        images = _parse_images(aftersale.images)
+    except ValueError:
+        images = []
 
     return Response({
         'id': aftersale.id,
@@ -149,8 +209,10 @@ def aftersale_detail(request, pk):
             'id': aftersale.order.id,
             'order_number': aftersale.order.order_number,
             'status': aftersale.order.status,
+            'status_display': aftersale.order.get_status_display(),
             'final_amount': str(aftersale.order.final_amount),
             'created_at': aftersale.order.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+            'items': _order_items(aftersale.order),
         },
         'user': aftersale.user.username,
         'user_name': getattr(aftersale.user, 'name', aftersale.user.username),
@@ -158,9 +220,12 @@ def aftersale_detail(request, pk):
         'type_display': aftersale.get_type_display(),
         'amount': str(aftersale.amount),
         'reason': aftersale.reason,
-        'images': aftersale.images,
+        'images': images,
         'status': aftersale.status,
         'status_display': aftersale.get_status_display(),
+        'refund_method': aftersale.refund_method,
+        'refund_method_text': aftersale.refund_method_text,
+        'can_cancel': aftersale.status == 'pending',
         'handled_by': aftersale.handled_by.username if aftersale.handled_by else None,
         'handled_at': aftersale.handled_at.strftime('%Y-%m-%d %H:%M:%S') if aftersale.handled_at else None,
         'created_at': aftersale.created_at.strftime('%Y-%m-%d %H:%M:%S'),

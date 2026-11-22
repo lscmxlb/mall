@@ -34,6 +34,7 @@ def index(request):
             "warehouse": "/api/warehouse/",
             "express": "/api/express/",
             "notifications": "/api/notifications/",
+            "mobile": "/api/mobile/",
             "diy": "/api/diy/",
             "form": "/api/form/",
             "plugins": "/api/service-plugins/market/",
@@ -137,6 +138,8 @@ urlpatterns = [
     path('api/alerts/', include('alerting.urls')),
     # M4-14 数据导入导出
     path('api/impexp/', include('impexp.urls')),
+    # M5-3 移动 ERP 基座（uniapp 登录态/工作台/扫码）
+    path('api/mobile/', include('mobile_erp.urls')),
     # 插件层（D25）：外部回调等租户平面入口
     path('api/service-plugins/', include('service_plugins.urls')),
     # Platform console (control plane)

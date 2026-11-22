@@ -32,6 +32,42 @@
         </view>
       </view>
 
+      <!-- 领券入口（登录后且存在可领券时展示） -->
+      <view v-if="couponCount > 0" class="card coupon-strip" @click="goCouponCenter">
+        <view class="coupon-strip-left">
+          <text class="coupon-strip-icon">🎫</text>
+          <text class="coupon-strip-text">{{ couponCount }} {{ $t("张优惠券可领") }}</text>
+        </view>
+        <text class="coupon-strip-link">{{ $t("去领取") }} ›</text>
+      </view>
+
+      <!-- 评价摘要 -->
+      <view class="card review-card" @click="goReviews">
+        <view class="review-head">
+          <text class="card-title">{{ $t("商品评价") }}（{{ reviewSummary?.total_reviews || 0 }}）</text>
+          <text class="coupon-strip-link">{{ $t("查看全部") }} ›</text>
+        </view>
+        <template v-if="reviewSummary && reviewSummary.total_reviews > 0">
+          <view class="review-score-row">
+            <text class="review-score">{{ reviewSummary.avg_rating.toFixed(1) }}</text>
+            <view class="review-stars">
+              <text
+                v-for="star in 5"
+                :key="star"
+                class="review-star"
+                :class="{ active: star <= Math.round(reviewSummary.avg_rating) }"
+              >★</text>
+            </view>
+            <text class="review-extra">{{ reviewSummary.with_image_count }} {{ $t("条带图") }}</text>
+          </view>
+          <view v-for="item in reviewSummary.recent" :key="item.id" class="review-line">
+            <text class="review-line-user">{{ item.user_name }}：</text>
+            <text class="review-line-text">{{ item.content || $t("用户未填写评价内容") }}</text>
+          </view>
+        </template>
+        <text v-else class="review-empty">{{ $t("暂无评价，购买后可发表评价") }}</text>
+      </view>
+
       <!-- SKU 选择 -->
       <view v-if="activeSkus.length" class="card sku-card">
         <text class="card-title">{{ $t("选择规格") }}</text>
@@ -96,7 +132,9 @@ import { computed, ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import { formatPrice, mediaUrl, productApi, type Product, type Sku } from '@/api/product';
 import { cartApi } from '@/api/cart';
-import { requireLogin } from '@/store/auth';
+import { couponApi } from '@/api/coupon';
+import { reviewApi, type ProductReviewSummary } from '@/api/review';
+import { authState, requireLogin } from '@/store/auth';
 import { refreshCartBadge } from '@/store/cart';
 import { t } from '@/i18n';
 
@@ -106,6 +144,9 @@ const selectedSkuId = ref<number | null>(null);
 const quantity = ref(1);
 const loading = ref(true);
 const adding = ref(false);
+const couponCount = ref(0);
+const reviewSummary = ref<ProductReviewSummary | null>(null);
+let productId = 0;
 
 onLoad((options) => {
   const id = Number(options?.id);
@@ -113,8 +154,37 @@ onLoad((options) => {
     loading.value = false;
     return;
   }
+  productId = id;
   loadDetail(id);
+  loadCoupons();
+  loadReviewSummary(id);
 });
+
+/** 评价摘要：公开接口，失败静默（不影响商品浏览） */
+async function loadReviewSummary(id: number) {
+  try {
+    reviewSummary.value = await reviewApi.productSummary(id);
+  } catch {
+    reviewSummary.value = null;
+  }
+}
+
+function goReviews() {
+  if (!productId) return;
+  const title = product.value?.title ? `&title=${encodeURIComponent(product.value.title)}` : '';
+  uni.navigateTo({ url: `/pages/review/product?product_id=${productId}${title}` });
+}
+
+/** 领券入口：仅登录态拉取，失败静默（不影响商品浏览） */
+async function loadCoupons() {
+  if (!authState.token) return;
+  try {
+    const res = await couponApi.available();
+    couponCount.value = res.count || 0;
+  } catch {
+    couponCount.value = 0;
+  }
+}
 
 const activeSkus = computed<Sku[]>(() => (product.value?.skus || []).filter((s) => s.is_active));
 const selectedSku = computed<Sku | null>(
@@ -202,6 +272,10 @@ function goCart() {
   uni.switchTab({ url: '/pages/cart/index' });
 }
 
+function goCouponCenter() {
+  uni.navigateTo({ url: '/pages/coupon/center' });
+}
+
 async function handleAddToCart() {
   if (!product.value || adding.value) return;
   if (soldOut.value) return;
@@ -245,6 +319,81 @@ async function handleAddToCart() {
   padding: 24rpx;
   background: #fff;
   border-radius: 16rpx;
+}
+.coupon-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.coupon-strip-left {
+  display: flex;
+  align-items: center;
+}
+.coupon-strip-icon {
+  font-size: 32rpx;
+  margin-right: 12rpx;
+}
+.coupon-strip-text {
+  font-size: 26rpx;
+  color: #333;
+}
+.coupon-strip-link {
+  font-size: 24rpx;
+  color: #ff5000;
+}
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.review-head .card-title {
+  margin-bottom: 0;
+}
+.review-score-row {
+  display: flex;
+  align-items: center;
+  margin-top: 16rpx;
+}
+.review-score {
+  font-size: 40rpx;
+  font-weight: 700;
+  color: #ff5000;
+  line-height: 1;
+}
+.review-stars {
+  display: flex;
+  margin-left: 14rpx;
+}
+.review-star {
+  font-size: 26rpx;
+  color: #ddd;
+  margin-right: 4rpx;
+}
+.review-star.active {
+  color: #ffb400;
+}
+.review-extra {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: #999;
+}
+.review-line {
+  margin-top: 14rpx;
+  font-size: 24rpx;
+  line-height: 36rpx;
+  color: #666;
+}
+.review-line-user {
+  color: #999;
+}
+.review-line-text {
+  color: #666;
+}
+.review-empty {
+  display: block;
+  margin-top: 16rpx;
+  font-size: 24rpx;
+  color: #bbb;
 }
 .price-row {
   display: flex;

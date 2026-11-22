@@ -47,6 +47,23 @@
         />
       </view>
 
+      <!-- 优惠券 -->
+      <view class="section coupon-section" @click="chooseCoupon">
+        <view class="coupon-line">
+          <text class="section-title coupon-title">{{ $t("优惠券") }}</text>
+          <view class="coupon-value-wrap">
+            <text v-if="selectedCandidate" class="coupon-selected">
+              {{ selectedCandidate.name }} -¥{{ selectedCandidate.discount.toFixed(2) }}
+            </text>
+            <text v-else-if="candidates.length" class="coupon-available">
+              {{ candidates.length }} {{ $t("张可用") }}
+            </text>
+            <text v-else class="coupon-none">{{ $t("暂无可用") }}</text>
+            <text class="coupon-arrow">›</text>
+          </view>
+        </view>
+      </view>
+
       <!-- 支付方式 -->
       <view class="section">
         <view class="section-title">{{ $t("支付方式") }}</view>
@@ -94,7 +111,7 @@ import { refreshCartBadge } from '@/store/cart';
 import { pickedAddress } from '@/store/address';
 import { cartApi, cartItemPrice, type CartItem } from '@/api/cart';
 import { addressApi, fullAddress, type UserAddress } from '@/api/address';
-import { orderApi, type OrderPreview } from '@/api/order';
+import { orderApi, type CouponCandidate, type OrderPreview } from '@/api/order';
 import { formatPrice, mediaUrl } from '@/api/product';
 import { t } from '@/i18n';
 
@@ -105,6 +122,11 @@ const preview = ref<OrderPreview | null>(null);
 const notes = ref('');
 const submitting = ref(false);
 const ready = ref(false);
+const candidates = ref<CouponCandidate[]>([]);
+const selectedCouponId = ref<number | null>(null);
+const selectedCandidate = ref<CouponCandidate | null>(null);
+const autoApplied = ref(false);
+let userTouchedCoupon = false;
 
 let selectedIds: number[] = [];
 let loadedOnce = false;
@@ -165,19 +187,68 @@ async function loadData() {
   }
 }
 
-async function loadPreview() {
+async function loadPreview(couponUserId: number | null = selectedCouponId.value) {
   try {
-    preview.value = await orderApi.preview({
+    const payload: {
+      items: { product_id: number; sku_id?: number | null; quantity: number }[];
+      coupon_user_id?: number;
+    } = {
       items: items.value.map((i) => ({
         product_id: i.product_id,
         sku_id: i.sku_id,
         quantity: i.quantity,
       })),
-    });
+    };
+    if (couponUserId) payload.coupon_user_id = couponUserId;
+    const result = await orderApi.preview(payload);
+    preview.value = result;
+    candidates.value = result.coupon_candidates || [];
+    selectedCandidate.value =
+      candidates.value.find((item) => item.id === couponUserId) || null;
+
+    // 首次预览：自动匹配最优券并二次试算（用户手动改选后不再覆盖）
+    if (
+      !autoApplied.value &&
+      !userTouchedCoupon &&
+      !couponUserId &&
+      result.auto_coupon_id
+    ) {
+      autoApplied.value = true;
+      selectedCouponId.value = result.auto_coupon_id;
+      await loadPreview(result.auto_coupon_id);
+    }
   } catch (e) {
     preview.value = null;
+    candidates.value = [];
+    selectedCandidate.value = null;
     uni.showToast({ title: (e as Error).message, icon: 'none' });
   }
+}
+
+function chooseCoupon() {
+  if (!candidates.value.length) {
+    uni.showToast({ title: t('暂无可用优惠券'), icon: 'none' });
+    return;
+  }
+  const options = candidates.value.map(
+    (item) => `${item.name}（-¥${item.discount.toFixed(2)}）`,
+  );
+  uni.showActionSheet({
+    itemList: ['不使用优惠券', ...options],
+    success: (res) => {
+      userTouchedCoupon = true;
+      if (res.tapIndex === 0) {
+        selectedCouponId.value = null;
+        selectedCandidate.value = null;
+        loadPreview(null);
+        return;
+      }
+      const target = candidates.value[res.tapIndex - 1];
+      if (!target) return;
+      selectedCouponId.value = target.id;
+      loadPreview(target.id);
+    },
+  });
 }
 
 function specText(item: CartItem): string {
@@ -209,6 +280,7 @@ async function submit() {
       order_type: 'product',
       payment_method: 'wechat',
       notes: notes.value || undefined,
+      coupon_user_id: selectedCouponId.value || undefined,
       receiver: {
         name: addr.name,
         phone: addr.phone,
@@ -344,6 +416,37 @@ async function submit() {
   min-height: 120rpx;
   font-size: 26rpx;
   line-height: 1.5;
+}
+.coupon-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.coupon-title {
+  margin-bottom: 0;
+}
+.coupon-value-wrap {
+  display: flex;
+  align-items: center;
+}
+.coupon-selected {
+  font-size: 26rpx;
+  color: #ff5000;
+  margin-right: 8rpx;
+}
+.coupon-available {
+  font-size: 26rpx;
+  color: #ff5000;
+  margin-right: 8rpx;
+}
+.coupon-none {
+  font-size: 26rpx;
+  color: #999;
+  margin-right: 8rpx;
+}
+.coupon-arrow {
+  font-size: 30rpx;
+  color: #bbb;
 }
 .pay-row {
   display: flex;

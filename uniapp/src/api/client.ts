@@ -116,3 +116,53 @@ export const http = {
   del: <T = any>(url: string, data?: Record<string, any>, options: Partial<RequestOptions> = {}) =>
     request<T>({ url, method: 'DELETE', data, ...options }),
 };
+
+/** 已上传的媒体文件（评价图片需回传 id，售后凭证回传 url） */
+export interface UploadedMedia {
+  id: number;
+  url: string;
+  title?: string;
+  file_type?: string;
+  storage?: string;
+}
+
+/**
+ * 上传媒体文件（multipart：file/title/file_type）。
+ * 评价用 fileType=image，返回的 id 用于评价图片关联。
+ */
+export function uploadMedia(
+  filePath: string,
+  options: { title?: string; fileType?: string } = {},
+): Promise<UploadedMedia> {
+  const token = getToken();
+  return new Promise<UploadedMedia>((resolve, reject) => {
+    uni.uploadFile({
+      url: `${API_BASE_URL}/api/content/media/`,
+      filePath,
+      name: 'file',
+      formData: {
+        file_type: options.fileType || 'image',
+        title: options.title || '商城上传',
+      },
+      header: token ? { Authorization: `Token ${token}` } : {},
+      success: (res) => {
+        let data: any = res.data;
+        try {
+          data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+        } catch {
+          data = null;
+        }
+        const statusCode = res.statusCode || 0;
+        if (statusCode >= 200 && statusCode < 300 && data && data.id) {
+          resolve(data as UploadedMedia);
+          return;
+        }
+        if (statusCode === 401) handleUnauthorized();
+        reject(new Error(extractErrorMessage(data, statusCode)));
+      },
+      fail: (err) => {
+        reject(new Error(err.errMsg || '上传失败，请稍后再试'));
+      },
+    });
+  });
+}

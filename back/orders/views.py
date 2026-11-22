@@ -120,14 +120,14 @@ def order_detail(request, pk):
     """订单详情（拆单主单聚合子单商品与状态）"""
     try:
         order = Order.objects.select_related('merchant', 'channel', 'mall').prefetch_related(
-            'items__product', 'items__sku', 'payments', 'refunds',
+            'items__product', 'items__sku', 'payments', 'refunds', 'reviews', 'aftersales',
             'sub_orders__merchant', 'sub_orders__items__product', 'sub_orders__items__sku',
         ).get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)
     if not _can_read_order(request.user, order):
         return Response({'error': '订单不存在'}, status=404)
-    return Response(OrderDetailSerializer(order).data)
+    return Response(OrderDetailSerializer(order, context={'request': request}).data)
 
 
 @api_view(['POST'])
@@ -213,32 +213,52 @@ def order_preview(request):
     if errors:
         return Response({'errors': errors}, status=400)
 
-    # 计算优惠券折扣
+    # 计算优惠券折扣（显式选择则校验；未选择时返回当前金额可用的券供前端自动匹配）
+    from coupon.models import CouponUser
+    from coupon.services import evaluate_coupon, list_usable_coupons
+
     discount_amount = 0
     coupon_info = None
+    candidates = list_usable_coupons(request.user, total_amount)
+    # 自动匹配只取实际抵扣 > 0 的最优券（包邮券接入运费模型前不自动占用）
+    auto_coupon_id = next(
+        (item['id'] for item in candidates if item['discount'] > 0), None,
+    )
     if coupon_user_id:
         try:
-            from coupon.models import CouponUser
-            cu = CouponUser.objects.get(id=coupon_user_id, user=request.user, status='unused')
-            coupon = cu.coupon
-            if coupon.min_order_amount > 0 and total_amount < float(coupon.min_order_amount):
-                coupon_info = {'error': f'订单金额需满¥{coupon.min_order_amount}'}
-            else:
-                if coupon.type == 'discount':
-                    discount_amount = float(coupon.value)
-                elif coupon.type == 'percentage':
-                    discount_amount = total_amount * float(coupon.value)
-                    if coupon.max_discount and discount_amount > float(coupon.max_discount):
-                        discount_amount = float(coupon.max_discount)
-                discount_amount = round(discount_amount, 2)
-                coupon_info = {
-                    'id': cu.id,
-                    'name': coupon.name,
-                    'type': coupon.type,
-                    'discount': discount_amount,
-                }
+            cu = CouponUser.objects.select_related('coupon').get(
+                id=coupon_user_id, user=request.user,
+            )
+            info = evaluate_coupon(cu, total_amount)
+            discount_amount = float(info['discount'])
+            coupon_info = {
+                'id': info['id'],
+                'name': info['name'],
+                'type': info['type'],
+                'discount': discount_amount,
+            }
         except CouponUser.DoesNotExist:
             coupon_info = {'error': '优惠券不可用'}
+        except ValueError as exc:
+            coupon_info = {'error': str(exc)}
+
+    coupon_candidates = [
+        {
+            'id': item['id'],
+            'name': item['name'],
+            'type': item['type'],
+            'value': str(item['value']),
+            'max_discount': (
+                str(item['max_discount']) if item['max_discount'] is not None else None
+            ),
+            'discount': float(item['discount']),
+            'final_amount': float(item['final_amount']),
+            'min_order_amount': float(item['min_order_amount']),
+            'description': item['description'],
+            'end_at': item['end_at'].isoformat(),
+        }
+        for item in candidates
+    ]
 
     final_amount = round(total_amount - discount_amount, 2)
 
@@ -248,6 +268,8 @@ def order_preview(request):
         'discount_amount': discount_amount,
         'final_amount': final_amount,
         'coupon': coupon_info,
+        'coupon_candidates': coupon_candidates,
+        'auto_coupon_id': auto_coupon_id,
     })
 
 

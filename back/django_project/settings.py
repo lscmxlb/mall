@@ -111,6 +111,8 @@ INSTALLED_APPS = [
     'alerting',
     # M4-14 数据导入导出
     'impexp',
+    # M5-3 移动 ERP 基座
+    'mobile_erp',
     # 插件层（控制平面，D25）
     'service_plugins',
     # M0 基础设施（D26 统一单据框架 / D30 Celery 调度）

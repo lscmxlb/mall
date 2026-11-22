@@ -14,12 +14,17 @@ urlpatterns = [
     # 商户回复
     path('<int:pk>/reply/', views.review_reply, name='review_reply'),
 
+    # 审核（管理端）
+    path('<int:pk>/moderate/', views.review_moderate, name='review_moderate'),
+
     # 点赞
     path('<int:pk>/like/', views.review_like_toggle, name='review_like_toggle'),
 
     # 统计
     path('merchant/<int:merchant_id>/stats/', views.merchant_review_stats, name='merchant_review_stats'),
+    path('product/<int:product_id>/summary/', views.product_review_summary, name='product_review_summary'),
 
-    # 用户评价
+    # 评价（C 端）
+    path('mine/', views.my_reviews, name='my_reviews'),
     path('user/<int:user_id>/', views.user_reviews, name='user_reviews'),
 ]

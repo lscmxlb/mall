@@ -115,6 +115,45 @@ class AftersaleAPITest(TestCase):
         }, content_type='application/json')
         self.assertEqual(resp.status_code, 400)
 
+    def test_apply_amount_exceeds_order(self):
+        """退款金额不得超过实付金额"""
+        self._auth_user()
+        resp = self.client.post('/api/aftersale/apply/', {
+            'order_id': self.order.id, 'type': 'only_refund', 'amount': 301, 'reason': 'test'
+        }, content_type='application/json')
+        self.assertEqual(resp.status_code, 400)
+
+    def test_apply_invalid_type(self):
+        """非法售后类型"""
+        self._auth_user()
+        resp = self.client.post('/api/aftersale/apply/', {
+            'order_id': self.order.id, 'type': 'exchange', 'amount': 100, 'reason': 'test'
+        }, content_type='application/json')
+        self.assertEqual(resp.status_code, 400)
+
+    def test_apply_images_roundtrip(self):
+        """凭证图片列表在申请与详情间保持一致"""
+        self._auth_user()
+        resp = self.client.post('/api/aftersale/apply/', {
+            'order_id': self.order.id, 'type': 'return_refund', 'amount': 100,
+            'reason': '破损', 'images': ['https://img.example.com/1.jpg', 'https://img.example.com/2.jpg'],
+        }, content_type='application/json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        detail = self.client.get(f"/api/aftersale/{resp.json()['id']}/")
+        self.assertEqual(detail.status_code, 200)
+        body = detail.json()
+        self.assertEqual(body['images'], ['https://img.example.com/1.jpg', 'https://img.example.com/2.jpg'])
+        self.assertTrue(body['can_cancel'])
+        self.assertEqual(body['status_history'][0]['to_status'], 'pending')
+
+    def test_apply_too_many_images(self):
+        self._auth_user()
+        resp = self.client.post('/api/aftersale/apply/', {
+            'order_id': self.order.id, 'type': 'only_refund', 'amount': 100,
+            'reason': 'test', 'images': [f'https://img.example.com/{i}.jpg' for i in range(10)],
+        }, content_type='application/json')
+        self.assertEqual(resp.status_code, 400)
+
     def test_aftersale_list_user_scope(self):
         """用户只能看自己的售后"""
         user2 = User.objects.create_user(username='buyer2', password='pass123', first_name='买家2')

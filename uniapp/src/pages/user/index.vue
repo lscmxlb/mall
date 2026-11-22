@@ -46,27 +46,40 @@ import { applyTabbarConfig } from '@/store/appnav';
 interface ProfileMenu {
   key: string;
   label: string;
-  action: 'orders' | 'addresses' | 'nav';
+  action: 'orders' | 'addresses' | 'coupons' | 'myCoupons' | 'aftersale' | 'reviews' | 'erp' | 'nav';
   nav?: AppNavItem;
 }
 
 const centerNavs = ref<AppNavItem[]>([]);
-const defaultMenus: ProfileMenu[] = [
-  { key: 'orders', label: '', action: 'orders' },
-  { key: 'addresses', label: '', action: 'addresses' },
+const erpMenu: ProfileMenu = { key: 'erp', label: '商家工作台', action: 'erp' };
+const couponMenus: ProfileMenu[] = [
+  { key: 'coupons', label: '领券中心', action: 'coupons' },
+  { key: 'myCoupons', label: '我的优惠券', action: 'myCoupons' },
+];
+const serviceMenus: ProfileMenu[] = [
+  { key: 'aftersale', label: '我的售后', action: 'aftersale' },
+  { key: 'reviews', label: '我的评价', action: 'reviews' },
 ];
 const profileMenus = computed<ProfileMenu[]>(() => {
   if (centerNavs.value.length) {
-    return centerNavs.value.map((nav) => ({
-      key: `nav-${nav.id}`,
-      label: t(nav.nav_name || nav.name || ''),
-      action: 'nav',
-      nav,
-    }));
+    return [
+      { ...erpMenu, label: t(erpMenu.label) },
+      ...centerNavs.value.map((nav) => ({
+        key: `nav-${nav.id}`,
+        label: t(nav.nav_name || nav.name || ''),
+        action: 'nav' as const,
+        nav,
+      })),
+      ...couponMenus.map((item) => ({ ...item, label: t(item.label) })),
+      ...serviceMenus.map((item) => ({ ...item, label: t(item.label) })),
+    ];
   }
   return [
-    { ...defaultMenus[0], label: t('我的订单') },
-    { ...defaultMenus[1], label: t('收货地址') },
+    { ...erpMenu, label: t(erpMenu.label) },
+    { key: 'orders', label: t('我的订单'), action: 'orders' },
+    { key: 'addresses', label: t('收货地址'), action: 'addresses' },
+    ...couponMenus.map((item) => ({ ...item, label: t(item.label) })),
+    ...serviceMenus.map((item) => ({ ...item, label: t(item.label) })),
   ];
 });
 
@@ -93,12 +106,32 @@ async function loadCenterNavs() {
 }
 
 function onMenu(item: ProfileMenu) {
+  if (item.action === 'erp') {
+    goErp();
+    return;
+  }
   if (item.action === 'orders') {
     goOrders();
     return;
   }
   if (item.action === 'addresses') {
     goAddresses();
+    return;
+  }
+  if (item.action === 'coupons') {
+    goCouponCenter();
+    return;
+  }
+  if (item.action === 'myCoupons') {
+    goMyCoupons();
+    return;
+  }
+  if (item.action === 'aftersale') {
+    goAftersales();
+    return;
+  }
+  if (item.action === 'reviews') {
+    goReviews();
     return;
   }
   const nav = item.nav;
@@ -143,6 +176,10 @@ function goLogin() {
   uni.navigateTo({ url: '/pages/auth/login' });
 }
 
+function goErp() {
+  uni.navigateTo({ url: '/pages/erp/index' });
+}
+
 function goOrders() {
   if (!requireLogin()) return;
   uni.navigateTo({ url: '/pages/order/list' });
@@ -151,6 +188,26 @@ function goOrders() {
 function goAddresses() {
   if (!requireLogin()) return;
   uni.navigateTo({ url: '/pages/address/list' });
+}
+
+function goCouponCenter() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/coupon/center' });
+}
+
+function goMyCoupons() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/coupon/mine' });
+}
+
+function goAftersales() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/aftersale/list' });
+}
+
+function goReviews() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/review/mine' });
 }
 
 function todo(name: string) {

@@ -114,6 +114,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     contract = serializers.SerializerMethodField()
     receiver = serializers.SerializerMethodField()
     shipping_address = serializers.SerializerMethodField()
+    review = serializers.SerializerMethodField()
+    aftersale = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -126,6 +128,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'appointment_time', 'service_address', 'latitude', 'longitude', 'distance',
             'receiver', 'shipping_address',
             'items', 'sub_orders', 'payments', 'refunds', 'contract',
+            'review', 'aftersale',
             'created_at', 'updated_at',
         ]
 
@@ -188,6 +191,43 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         """兼容旧前端：商城渠道返回收货地全串"""
         mall = getattr(obj, 'mall', None)
         return mall.full_address if mall else ''
+
+    def get_review(self, obj):
+        """当前用户对该订单的评价（供 C 端订单页显示去评价/已评价）。"""
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if user is None or not getattr(user, 'is_authenticated', False):
+            return None
+        review = obj.reviews.filter(user=user).order_by('-created_at').first()
+        if review is None:
+            return None
+        return {
+            'id': review.id,
+            'status': review.status,
+            'status_display': review.get_status_display(),
+            'rating': review.rating,
+        }
+
+    def get_aftersale(self, obj):
+        """订单最新一条售后（供 C 端订单页显示售后入口/进度）。"""
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        qs = obj.aftersales.all()
+        if user is not None and getattr(user, 'is_authenticated', False) \
+                and not (user.is_staff or user.is_superuser):
+            qs = qs.filter(user=user)
+        aftersale = qs.order_by('-created_at').first()
+        if aftersale is None:
+            return None
+        return {
+            'id': aftersale.id,
+            'type': aftersale.type,
+            'type_display': aftersale.get_type_display(),
+            'amount': str(aftersale.amount),
+            'status': aftersale.status,
+            'status_display': aftersale.get_status_display(),
+            'created_at': aftersale.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+        }
 
 
 class OrderCreateSerializer(serializers.ModelSerializer):

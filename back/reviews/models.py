@@ -15,7 +15,7 @@ class Review(models.Model):
         related_name='reviews', verbose_name='关联订单'
     )
     merchant = models.ForeignKey(
-        'merchants.Merchant', on_delete=models.CASCADE,
+        'merchants.Merchant', on_delete=models.CASCADE, null=True, blank=True,
         related_name='reviews', verbose_name='商户'
     )
     product = models.ForeignKey(
@@ -47,7 +47,8 @@ class Review(models.Model):
         ]
 
     def __str__(self):
-        return f'{self.user.username} -> {self.merchant.name} ({self.rating}星)'
+        merchant_name = self.merchant.name if self.merchant else '自营'
+        return f'{self.user.username} -> {merchant_name} ({self.rating}星)'
 
 
 class ReviewLike(models.Model):

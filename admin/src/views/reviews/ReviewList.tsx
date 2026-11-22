@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Popconfirm, message, Tag, Input, Select, Avatar } from 'antd';
-import { DeleteOutlined, EyeOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EyeOutlined, CheckCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { reviewApi } from '../../services/reviewApi';
 
@@ -43,6 +43,16 @@ const ReviewList: React.FC = () => {
     }
   };
 
+  const handleModerate = async (id: number, status: string) => {
+    try {
+      await reviewApi.moderate(id, status);
+      message.success(status === 'published' ? '已通过并展示' : status === 'hidden' ? '已隐藏' : '已退回待审');
+      fetchData(pagination.current, pagination.pageSize);
+    } catch {
+      message.error('审核操作失败');
+    }
+  };
+
   const renderStars = (rating: number) => '★'.repeat(rating) + '☆'.repeat(5 - rating);
 
   const columns = [
@@ -61,6 +71,12 @@ const ReviewList: React.FC = () => {
       key: 'action',
       render: (_: any, r: any) => (
         <Space>
+          {r.status !== 'published' && (
+            <Button type="link" size="small" icon={<CheckCircleOutlined />} onClick={() => handleModerate(r.id, 'published')}>通过</Button>
+          )}
+          {r.status !== 'hidden' && (
+            <Button type="link" size="small" icon={<StopOutlined />} onClick={() => handleModerate(r.id, 'hidden')}>隐藏</Button>
+          )}
           <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => navigate(`/reviews/${r.id}`)}>详情</Button>
           <Popconfirm title="确定删除？" onConfirm={() => handleDelete(r.id)}>
             <Button type="link" size="small" icon={<DeleteOutlined />} danger>删除</Button>

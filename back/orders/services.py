@@ -232,21 +232,18 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
         })
 
     discount_amount = Decimal('0')
+    coupon_user = None
     if coupon_user_id:
-        try:
-            from coupon.models import CouponUser
-            cu = CouponUser.objects.get(id=coupon_user_id, user=user, status='unused')
-            coupon = cu.coupon
-            if not (coupon.min_order_amount > 0 and total_amount < coupon.min_order_amount):
-                if coupon.type == 'discount':
-                    discount_amount = Decimal(str(coupon.value))
-                elif coupon.type == 'percentage':
-                    discount_amount = total_amount * Decimal(str(coupon.value))
-                    if coupon.max_discount and discount_amount > coupon.max_discount:
-                        discount_amount = coupon.max_discount
-                discount_amount = discount_amount.quantize(Decimal('0.01'))
-        except Exception:
-            logger.warning('优惠券 %s 校验失败，忽略', coupon_user_id, exc_info=True)
+        from coupon.models import CouponUser
+        from coupon.services import evaluate_coupon
+
+        coupon_user = CouponUser.objects.select_related('coupon').filter(
+            id=coupon_user_id, user=user,
+        ).first()
+        if coupon_user is None:
+            raise ValueError('优惠券不可用')
+        info = evaluate_coupon(coupon_user, total_amount)
+        discount_amount = info['discount']
 
     groups = _group_items_by_merchant(item_snapshots)
     split = len(groups) > 1
@@ -271,6 +268,10 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             **extra_fields,
         )
         _create_mall_receiver(order, channel_code, receiver)
+        if coupon_user is not None:
+            from coupon.services import consume_coupon
+
+            consume_coupon(coupon_user, order, total_amount)
 
         warehouse = _default_warehouse()
         if split:
@@ -397,6 +398,9 @@ def cancel_order(order, *, operator=None, reason=''):
                 transition_order(target, 'cancelled', operator=operator,
                                  reason=f'主订单 {order.order_number} 取消')
         transition_order(order, 'cancelled', operator=operator, reason=reason or '取消订单')
+        from coupon.services import restore_order_coupon
+
+        restore_order_coupon(order)
 
     return order
 
@@ -420,6 +424,9 @@ def refund_order(order, *, operator=None, reason=''):
             if target.pk != order.pk and target.status in ('confirmed', 'shipped', 'delivered'):
                 transition_order(target, 'refunded', operator=operator, reason=reason or '退款完成')
         transition_order(order, 'refunded', operator=operator, reason=reason or '退款完成')
+        from coupon.services import restore_order_coupon
+
+        restore_order_coupon(order)
         try:
             from .posting import reverse_mall_order
 

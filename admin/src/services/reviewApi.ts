@@ -8,8 +8,10 @@ export const reviewApi = {
   delete: (id: number) => apiClient.delete(`/reviews/${id}/delete/`),
   reply: (id: number, data: any) => apiClient.put(`/reviews/${id}/reply/`, data),
   like: (id: number) => apiClient.post(`/reviews/${id}/like/`),
+  moderate: (id: number, status: string) => apiClient.post(`/reviews/${id}/moderate/`, { status }),
 
   // Stats
   merchantStats: (merchantId: number) => apiClient.get(`/reviews/merchant/${merchantId}/stats/`),
+  productSummary: (productId: number) => apiClient.get(`/reviews/product/${productId}/summary/`),
   userReviews: (userId: number, params?: Record<string, any>) => apiClient.get(`/reviews/user/${userId}/`, params),
 };

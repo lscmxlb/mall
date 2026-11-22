@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Button, TextArea, Loading, Toast } from 'antd-mobile';
+import React, { useState, useEffect, useRef } from 'react';
+import { ActionSheet, Button, TextArea, Loading, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { message } from 'antd';
-import { orderApi, type OrderPreview } from '../api/order';
+import { orderApi, type CouponCandidate, type OrderPreview } from '../api/order';
 import { userApi, type UserAddress } from '../api/user';
 import { cartApi, type CartItem } from '../api/cart';
-import { couponApi, type Coupon } from '../api/coupon';
 import { mediaUrl } from '../api/client';
 import { refreshCartCount } from '../hooks/useCartCount';
 
@@ -17,37 +16,77 @@ export default function CheckoutPage() {
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('wechat');
-  const [myCoupons, setMyCoupons] = useState<Coupon[]>([]);
-  const [selectedCoupon, setSelectedCoupon] = useState<Coupon | null>(null);
+  const [couponCandidates, setCouponCandidates] = useState<CouponCandidate[]>([]);
+  const [selectedCoupon, setSelectedCoupon] = useState<CouponCandidate | null>(null);
+  const [couponVisible, setCouponVisible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const autoCouponApplied = useRef(false);
+
+  const buildItems = (items: CartItem[]) =>
+    items.map((i: CartItem) => ({
+      product_id: i.product_id,
+      sku_id: i.sku_id,
+      quantity: i.quantity,
+    }));
 
   useEffect(() => {
     Promise.all([
       userApi.getAddresses().catch(() => ({ results: [] })),
       cartApi.getList({ page: 1, page_size: 50 }).catch(() => ({ results: [] })),
-      couponApi.getMyCoupons({ status: 'unused' }).catch(() => ({ results: [] })),
-    ]).then(([addrs, cart, coupons]) => {
+    ]).then(async ([addrs, cart]) => {
       const addrList = addrs.results || [];
       setAddresses(addrList);
       const defaultAddr = addrList.find((a: UserAddress) => a.is_default) || addrList[0] || null;
       setSelectedAddress(defaultAddr);
-      const cartItems = cart.results || [];
-      setCartItems(cartItems);
+      const items = cart.results || [];
+      setCartItems(items);
 
-      // Preview order
-      if (cartItems.length > 0) {
-        orderApi.preview({
-          items: cartItems.map((i: CartItem) => ({ product_id: i.product_id, sku_id: i.sku_id, quantity: i.quantity })),
-        })
-          .then((p) => setPreview(p))
-          .catch(() => {});
+      // 预览：自动匹配最优券并二次试算（与 uniapp 同规则，金额联动）
+      if (items.length > 0) {
+        try {
+          const p = await orderApi.preview({ items: buildItems(items) });
+          setPreview(p);
+          const candidates = p.coupon_candidates || [];
+          setCouponCandidates(candidates);
+          if (!autoCouponApplied.current && p.auto_coupon_id) {
+            autoCouponApplied.current = true;
+            const best = candidates.find((c) => c.id === p.auto_coupon_id) || null;
+            const priced = await orderApi.preview({
+              items: buildItems(items),
+              coupon_user_id: p.auto_coupon_id,
+            });
+            setPreview(priced);
+            setCouponCandidates(priced.coupon_candidates || []);
+            setSelectedCoupon(
+              (priced.coupon_candidates || []).find((c) => c.id === p.auto_coupon_id) || best,
+            );
+          }
+        } catch {
+          // 预览失败保留空态，不阻塞页面
+        }
       }
 
-      setMyCoupons(coupons.results || []);
       setLoading(false);
     });
   }, []);
+
+  const selectCoupon = async (couponId: number | null) => {
+    const target = couponId
+      ? couponCandidates.find((c) => c.id === couponId) || null
+      : null;
+    setSelectedCoupon(target);
+    try {
+      const p = await orderApi.preview({
+        items: buildItems(cartItems),
+        ...(couponId ? { coupon_user_id: couponId } : {}),
+      });
+      setPreview(p);
+      setCouponCandidates(p.coupon_candidates || []);
+    } catch (err: any) {
+      message.error(err?.message || '优惠券试算失败');
+    }
+  };
 
   const handleSubmit = async () => {
     if (!selectedAddress) {
@@ -156,28 +195,39 @@ export default function CheckoutPage() {
       </div>
 
       {/* Coupon */}
-      {myCoupons.length > 0 && (
-        <div className="h5-checkout-section">
-          <div className="h5-checkout-section-title">优惠券</div>
-          <div
-            className="h5-checkout-coupon"
-            onClick={() => {
-              if (selectedCoupon) {
-                setSelectedCoupon(null);
-              } else if (myCoupons.length > 0) {
-                setSelectedCoupon(myCoupons[0]);
-              }
-            }}
-          >
-            {selectedCoupon ? (
-              <span>{selectedCoupon.name} (-¥{selectedCoupon.value || selectedCoupon.discount || 0})</span>
-            ) : (
-              <span>{myCoupons.length} 张可用优惠券 ›</span>
-            )}
-            <span className="h5-checkout-arrow">›</span>
-          </div>
+      <div className="h5-checkout-section">
+        <div className="h5-checkout-section-title">优惠券</div>
+        <div className="h5-checkout-coupon" onClick={() => couponCandidates.length && setCouponVisible(true)}>
+          {selectedCoupon ? (
+            <span>
+              {selectedCoupon.name} (-¥{selectedCoupon.discount.toFixed(2)})
+            </span>
+          ) : couponCandidates.length > 0 ? (
+            <span>{couponCandidates.length} 张可用优惠券 ›</span>
+          ) : (
+            <span style={{ color: '#999' }}>暂无可用优惠券</span>
+          )}
+          <span className="h5-checkout-arrow">›</span>
         </div>
-      )}
+      </div>
+
+      <ActionSheet
+        visible={couponVisible}
+        actions={[
+          { text: '不使用优惠券', key: 'none' },
+          ...couponCandidates.map((c) => ({
+            text: `${c.name}（-¥${c.discount.toFixed(2)}）`,
+            key: String(c.id),
+          })),
+        ]}
+        cancelText="取消"
+        onClose={() => setCouponVisible(false)}
+        onAction={(action) => {
+          setCouponVisible(false);
+          const id = action.key === 'none' ? null : Number(action.key);
+          void selectCoupon(id);
+        }}
+      />
 
       {/* Payment method */}
       <div className="h5-checkout-section">
