@@ -122,6 +122,8 @@ INSTALLED_APPS = [
     'accounting',
     # M3 采购销售单据链（Compiere 复刻，spec §7）
     'pricing',
+    # M6-1 大宗供应链交易 T1（BULK_TRADE_SPEC）
+    'trade',
 ]
 
 MIDDLEWARE = [
@@ -181,6 +183,11 @@ TENANT_ROUTING_ENABLED = not TESTING
 # 历史数据仍可查询。默认开启，部署侧通过 AUCTION_ENABLED=false 关闭。
 AUCTION_ENABLED = os.environ.get(
     'AUCTION_ENABLED', 'true').strip().lower() in ('1', 'true', 'yes', 'on')
+
+# M6-2 地磅设备回调共享令牌：设备/中间件通过 X-Weigh-Token 请求头提交磅单。
+# 留空表示只允许已登录且具备 trade:weigh:manage 的账号调用。
+TRADE_WEIGH_CALLBACK_TOKEN = os.environ.get(
+    'TRADE_WEIGH_CALLBACK_TOKEN', '').strip()
 
 # 外部服务确定性 mock 开关（微信支付预下单 / 小程序 code2session / 短信验证码）。
 # 历史实现把这三处 mock 直接挂在 DEBUG 上，dev 测试机因此只能保持 DEBUG=True，

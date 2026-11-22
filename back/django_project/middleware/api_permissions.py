@@ -220,6 +220,7 @@ class GlobalAPIPermissionMiddleware:
             '/api/reviews/',  # Product reviews (public read)
             '/api/interaction/search/hot/',  # Hot search terms (public)
             '/api/service-plugins/callback/',  # 插件层外部回调（租户域名校验 + 适配器验签）
+            '/api/trade/weighbridge/callback/',  # M6-2 地磅回调（视图内校验 X-Weigh-Token）
             '/console/api/auth/login/',  # 平台控制台登录（其余 /console/ 一律 Token）
         )
         return any(path.startswith(p) for p in public_paths)

@@ -249,7 +249,7 @@ class WeighbridgeAdapter(Protocol):
 - 菜单段：`6000` 大宗交易（合同/提货/过磅/质检/物流/结算/竞拍/指数）。
 - 权限键：`trade:contract:*`、`trade:delivery:*`、`trade:weigh:*`、`trade:quality:*`、`trade:logistics:*`、`trade:settlement:*`、`trade:auction:*`、`trade:index:*`。
 - 编号规则（`core.NumberRule`）：合同 `TC`、提货单 `TD`、磅单 `WT`、结算单 `TS`、竞拍 `AU`、派车 `TO`。
-- API 前缀：`/api/trade/`；设备回调 `/api/trade/weighbridge/callback/`（独立鉴权）。
+- API 前缀：`/api/trade/`；设备回调 `/api/trade/weighbridge/callback/`，鉴权为环境变量 `TRADE_WEIGH_CALLBACK_TOKEN` 对应的 `X-Weigh-Token` 请求头（`hmac.compare_digest` 比较），或已登录且具备 `trade:weigh:manage` 的账号；回调路径已加入全局 API 中间件公开白名单。
 
 ---
 
@@ -260,9 +260,9 @@ class WeighbridgeAdapter(Protocol):
 | 合同 | `GET/POST /api/trade/contracts/`、`GET/PUT /contracts/<id>/`、`POST /contracts/<id>/submit|approve|activate|terminate/`、`GET/POST /contracts/<id>/lines/` |
 | 价格 | `GET/POST /api/trade/indexes/`、`GET/POST /indexes/<id>/quotes/`、`POST /contracts/<id>/lock-price/` |
 | 付款 | `GET/POST /contracts/<id>/payment-nodes/`、`GET/POST /contracts/<id>/deposits/`、`GET/POST /credit-limits/` |
-| 提货 | `GET/POST /delivery-plans/`、`GET/POST /delivery-orders/`、`POST /delivery-orders/<id>/dispatch|weigh-in|weigh-out|sign|settle/` |
-| 物流 | `GET/POST /transport-orders/`、`GET/POST /vehicles/`、`GET/POST /drivers/`、`GET/POST /freight-settlements/` |
-| 过磅 | `GET/POST /weigh-tickets/`、`POST /weigh-tickets/<id>/confirm|void/`、`POST /weighbridge/callback/` |
+| 提货 | `GET/POST /delivery-plans/`、`GET/PATCH/DELETE /delivery-plans/<id>/`、`POST /delivery-plans/<id>/confirm\|cancel/`、`GET/POST /delivery-orders/`、`GET/PATCH/DELETE /delivery-orders/<id>/`、`POST /delivery-orders/<id>/dispatch\|load\|sign\|close\|cancel/`、`POST /delivery-orders/<id>/weigh-in\|weigh-out/` |
+| 物流 | `GET/POST /transport-orders/`、`GET /transport-orders/<id>/`、`POST /transport-orders/<id>/load\|depart\|deliver\|settle\|cancel/`、`GET/POST /vehicles/`、`GET/PATCH/DELETE /vehicles/<id>/`、`GET/POST /drivers/`、`GET/PATCH/DELETE /drivers/<id>/`、`GET/POST /freight-settlements/`（T3） |
+| 过磅 | `GET/POST /weigh-tickets/`、`POST /weigh-tickets/<id>/confirm\|void/`、`GET/POST /weigh-devices/`、`GET/PATCH/DELETE /weigh-devices/<id>/`、`POST /weighbridge/callback/`（令牌/权限）、`POST /weighbridge/poll/`（适配器轮询） |
 | 质检 | `GET/POST /quality-standards/`、`GET/POST /quality-inspections/`、`POST /quality-inspections/<id>/confirm/` |
 | 结算 | `GET/POST /settlements/`、`POST /settlements/<id>/confirm|invoice|close/` |
 | 竞拍 | `GET/POST /auctions/`、`GET/POST /auctions/<id>/lots/`、`POST /lots/<id>/bid/`、`POST /auctions/<id>/close|award/` |
@@ -292,6 +292,27 @@ class WeighbridgeAdapter(Protocol):
 | T4 | 竞拍场次/标的/保证金/出价/成交转合同 | T1 |
 | T5 | 长协执行、指数采样窗口、暂定价补差、报表 | T1–T3 |
 | T6 | 设备联调、E2E、迁移、权限菜单、验收与文档 | T1–T5 |
+
+### T1 交付状态（2026-11-22，已完成）
+
+- **范围**：`trade` app 骨架（租户平面注册、`/api/trade/` 挂载）、合同与合同行、价格指数/行情/锁价、客户协议价、付款节点/定金/授信；T2 提货与过磅未开工。
+- **合同**：`TradeContract`（TC 取号，现货/长协/竞拍三型，draft→审批中→active/executing→completed/closed/terminated），`DocumentModel` + 统一引擎钩子驱动完成/关闭/作废；提交走 `workflow.request_approval('trade_contract')`，策略命中转审批中、免审直通生效，驳回回草稿；`before_complete` 限已生效/执行中，完成/关闭回写时间戳与业务状态。`TradeContractLine` 行级定价与质量条款，可覆盖合同溢短装/最小提货量/提货倍数。
+- **定价**：`PriceIndex`/`PriceQuote`（指数×报价日唯一，draft/confirmed/voided）+ 采样窗口均价；固定/浮动（指数均价+升贴水）/暂定/锁价四种模式，行级优先于合同级；锁价 `PriceLock` 逐日留痕，锁价后不再随指数变动；一客一价 `CustomerPriceAgreement` 按客户×SKU×币种×生效日唯一，取价优先级为锁价 > 协议价 > 指数/固定价。
+- **付款与授信**：`TradePaymentNode` 多节点（签约/发货前/到货/验收/月度/开票后，比例或金额 + 账期天数 + 到期日，比例合计 ≤100%）；`Deposit` 定金收取/抵扣/退还状态机；`CreditLimit` 客户×币种授信，可用额 = 额度 − 已用，下单/生效前校验，生效与完成回写占用、终止释放。
+- **API/权限/菜单**：`/api/trade/` 下合同 CRUD 与 submit/activate/execute/complete/close/terminate、行、价格试算/锁价、付款节点、定金、指数/行情/采样、协议价、授信、`meta/` 共用下拉；权限键 `trade:contract|payment|index|agreement|credit:*`；`roles.0051` 种 7000 段四菜单（合同台账/价格指数/客户协议价/授信额度）与按钮授权；`core.0029` 种 `trade_contract` 编号规则（TC + 日期 + 4 位流水）。
+- **前端**：admin 新增合同台账（列表/筛选/建单编辑含行编辑器/详情抽屉含明细·付款节点·定金·锁价·价格试算页签与状态动作）、价格指数（含行情抽屉与采样均价）、客户协议价、授信额度四页，路由 `/trade/*` 与菜单一致。
+- **验证**：`trade/tests.py` 31 项全绿（定价四种模式/协议价回退/采样与锁价/行覆盖、生命周期提交审批与拒绝、信用校验与占用回写、付款节点与定金状态机、API 401/403/全链/`meta` 权限）；`check` 0 issues、`makemigrations --check` 干净；四租户 `migrate_all_tenants` 已应用 `trade.0001`；admin `npm run build`（tsc + vite）通过。
+
+### T2 交付状态（2026-11-22，已完成）
+
+- **范围**：提货计划、提货单、车辆/司机档案、派车单、地磅设备与磅单；提货签收驱动 M2 销售出库；运费结算（`FreightSettlement`）、质检与结算单仍留 T3。
+- **提货计划**：`DeliveryPlan` 按合同×计划期唯一，计划量累计受合同总量 ×(1+溢短装) 约束，仅 `active/executing` 合同可建；状态 `planned → confirmed → executing → completed`，可 `cancelled`；确认/取消/改删均由服务层校验，已有提货单的计划不可取消，已确认或已有提货单的计划不可删除。提货单派车后自动把计划推进到执行中，签收累计实提量达到计划量时自动完成。
+- **提货单**：`DeliveryOrder`（TD 取号）继承 `DocumentModel`，业务状态 `planned → dispatched → weighing_in → loading → weighing_out → signed → settled → closed`、异常 `cancelled`，并映射 `doc_status`。建单校验 SKU 在合同行内、累计提货量不超合同允许范围、最小提货量/提货倍数；UOM 可覆盖并按商品换算为整数基本数量。公路/铁路/水运派车前必须存在有效派车单，客户自提可直接派车；签收要求已完成出场过磅，`after_complete` 钩子调用 `warehouse.services_docs.create_inout` 生成并完成 `SALES_ISSUE`，`source_doc=trade_delivery:<单号>`；仅 `planned` 可编辑/删除。
+- **物流**：`Vehicle`（车牌唯一）、`Driver`（证件号脱敏）挂在供应商/Both 类型承运商下；`TransportOrder`（TO 取号）校验车辆/司机归属同一承运商且启用，运费金额 = 计划提货量 × 运费单价（4 位小数），运费承担默认继承合同；状态 `dispatched → loaded → in_transit → delivered → settled`，可 `cancelled`（已送达/已结算不可取消），动作 `load/depart/deliver/settle/cancel`。
+- **过磅**：`WeighbridgeDevice` 注册编码/协议（serial/tcp/http/sdk）/接入地址/适配器/仓库/启停；`WeighTicket`（WT 取号）净重 = 毛重 − 皮重，统一入口 `ingest_weigh_ticket` 同时服务人工补录、设备回调与适配器轮询。只给毛重 → `weighed_in` 并推进提货单；再给皮重 → `weighed_out` 并回写实提量与基本数量；`confirm` 仅限已出场磅单；`void` 在提货单已签收后拒绝，作废最后一张磅单时回退实提量与提货单状态。设备回调按车牌匹配有效派车单或显式提货单，适配器未注册时轮询明确报“未接入地磅系统”。
+- **API/权限/菜单**：`/api/trade/` 下提货计划与提货单 CRUD、`dispatch/load/sign/close/cancel`、`weigh-in/weigh-out`；车辆/司机 CRUD、派车单创建与 `load/depart/deliver/settle/cancel`；磅单录入与 `confirm/void`、地磅设备 CRUD、`weighbridge/callback/`、`weighbridge/poll/`。权限键 `trade:delivery:view|create|update|delete|status|plan|weigh`、`trade:logistics:view|manage|dispatch`、`trade:weigh:view|manage|device`；`roles.0052` 种 7050 提货管理、7060 物流管理、7070 过磅管理及按钮授权；`core.0030` 种 `trade_transport`（TO）与 `trade_weigh`（WT）编号规则；`meta/` 增补承运商、仓库、车辆、司机、地磅设备与四组状态/来源字典。
+- **前端**：admin 新增提货管理（提货单/提货计划双页签；提货单详情抽屉含派车、装货、进出场过磅、签收、关闭、取消动作及派车单/磅单子表）、物流管理（派车单/车辆/司机）、过磅管理（磅单/地磅设备）三页，路由 `/trade/deliveries`、`/trade/logistics`、`/trade/weigh` 与菜单一致；侧边栏补 `ContainerOutlined`、`SafetyCertificateOutlined` 图标映射。
+- **验证**：`trade/tests_t2.py` 31 项全绿，`trade` 累计 **71 项 OK**（T1 40 + T2 31）；`check` 0 issues、`makemigrations --check` 无漂移；admin `npm run build`（tsc + vite）通过；全量标签回归 **1279 项 OK**（退出码 0，含 `trade` 71 项）。
 
 ---
 

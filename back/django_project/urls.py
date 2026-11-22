@@ -46,6 +46,7 @@ def index(request):
             "pricing": "/api/pricing/",
             "procurement": "/api/procurement/",
             "sales": "/api/sales/",
+            "trade": "/api/trade/",
             "service-plugins": "/api/service-plugins/",
         }
     })
@@ -115,6 +116,8 @@ urlpatterns = [
     # M3 采购申请与询价
     path('api/procurement/', include('procurement.urls')),
     path('api/sales/', include('sales.urls')),
+    # M6-1 大宗交易 T1
+    path('api/trade/', include('trade.urls')),
     # Phase 3 URLs
     path('api/production/', include('production.urls')),
     # M4-2 项目 + 工时费用

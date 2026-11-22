@@ -13,7 +13,7 @@ import {
   PrinterOutlined, FilePdfOutlined, UserAddOutlined, ScheduleOutlined, BarsOutlined,
   ShareAltOutlined,
   SolutionOutlined, CustomerServiceOutlined, BookOutlined, ReadOutlined,
-  AlertOutlined, WarningOutlined,
+  AlertOutlined, WarningOutlined, ContainerOutlined, SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { rbacApi, MenuNode } from '../../services/rbacApi';
@@ -71,6 +71,8 @@ const ICONS: Record<string, React.ReactNode> = {
   CustomerServiceOutlined: <CustomerServiceOutlined />,
   BookOutlined: <BookOutlined />,
   ReadOutlined: <ReadOutlined />,
+  ContainerOutlined: <ContainerOutlined />,
+  SafetyCertificateOutlined: <SafetyCertificateOutlined />,
 };
 
 const dirKey = (node: MenuNode) => `dir-${node.id}`;

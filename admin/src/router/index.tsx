@@ -188,6 +188,16 @@ import CampaignManagement from '../views/sales/CampaignManagement';
 import ChannelManagement from '../views/sales/ChannelManagement';
 import InvoiceScheduleManagement from '../views/sales/InvoiceScheduleManagement';
 
+// M6-1 大宗交易
+import ContractManagement from '../views/trade/ContractManagement';
+import PriceIndexManagement from '../views/trade/PriceIndexManagement';
+import TradeAgreementManagement from '../views/trade/TradeAgreementManagement';
+import TradeCreditLimitManagement from '../views/trade/TradeCreditLimitManagement';
+// M6-2 大宗交易 T2
+import TradeDeliveryManagement from '../views/trade/DeliveryManagement';
+import LogisticsManagement from '../views/trade/LogisticsManagement';
+import WeighManagement from '../views/trade/WeighManagement';
+
 // 平台控制台（D12，独立于租户后台 /platform/*）
 import PlatformLogin from '../platform/PlatformLogin';
 import PlatformLayout from '../platform/PlatformLayout';
@@ -408,6 +418,15 @@ const router = createBrowserRouter([
       { path: 'sales/campaigns', element: <CampaignManagement /> },
       { path: 'sales/channels', element: <ChannelManagement /> },
       { path: 'sales/invoice-schedules', element: <InvoiceScheduleManagement /> },
+      // M6-1 大宗交易
+      { path: 'trade/contracts', element: <ContractManagement /> },
+      { path: 'trade/indexes', element: <PriceIndexManagement /> },
+      { path: 'trade/agreements', element: <TradeAgreementManagement /> },
+      { path: 'trade/credit-limits', element: <TradeCreditLimitManagement /> },
+      // M6-2 大宗交易 T2
+      { path: 'trade/deliveries', element: <TradeDeliveryManagement /> },
+      { path: 'trade/logistics', element: <LogisticsManagement /> },
+      { path: 'trade/weigh', element: <WeighManagement /> },
       // BUG-008：未注册路径要有兜底页，不能再露出 React Router 原始报错或白屏
       { path: '*', element: <NotFound /> },
     ],
