@@ -111,6 +111,10 @@
 
     <!-- 底部操作栏 -->
     <view class="action-bar">
+      <view class="action-fav" @click="toggleFavorite">
+        <text class="action-cart-icon">{{ isFavorite ? '💛' : '🤍' }}</text>
+        <text class="action-cart-label">{{ isFavorite ? $t("已收藏") : $t("收藏") }}</text>
+      </view>
       <view class="action-cart" @click="goCart">
         <text class="action-cart-icon">🛒</text>
         <text class="action-cart-label">{{ $t("购物车") }}</text>
@@ -129,10 +133,11 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { onLoad } from '@dcloudio/uni-app';
+import { onLoad, onShow } from '@dcloudio/uni-app';
 import { formatPrice, mediaUrl, productApi, type Product, type Sku } from '@/api/product';
 import { cartApi } from '@/api/cart';
 import { couponApi } from '@/api/coupon';
+import { favoriteApi } from '@/api/favorite';
 import { reviewApi, type ProductReviewSummary } from '@/api/review';
 import { authState, requireLogin } from '@/store/auth';
 import { refreshCartBadge } from '@/store/cart';
@@ -146,6 +151,8 @@ const loading = ref(true);
 const adding = ref(false);
 const couponCount = ref(0);
 const reviewSummary = ref<ProductReviewSummary | null>(null);
+const isFavorite = ref(false);
+const favoriteLoading = ref(false);
 let productId = 0;
 
 onLoad((options) => {
@@ -158,7 +165,44 @@ onLoad((options) => {
   loadDetail(id);
   loadCoupons();
   loadReviewSummary(id);
+  loadFavorite();
 });
+
+onShow(() => {
+  // 从登录页返回后刷新收藏状态
+  if (authState.token && productId) loadFavorite();
+});
+
+/** 收藏状态：后端仅提供收藏列表，按商品 ID 匹配 */
+async function loadFavorite() {
+  if (!authState.token || !productId) {
+    isFavorite.value = false;
+    return;
+  }
+  try {
+    const res = await favoriteApi.list();
+    isFavorite.value = (res.results || []).some((item) => item.product_id === productId);
+  } catch {
+    isFavorite.value = false;
+  }
+}
+
+async function toggleFavorite() {
+  if (!product.value || favoriteLoading.value) return;
+  if (!requireLogin()) return;
+  favoriteLoading.value = true;
+  try {
+    const res = await favoriteApi.toggle(product.value.id);
+    isFavorite.value = res.action === 'added';
+    uni.showToast({
+      title: isFavorite.value ? t('已加入收藏') : t('已取消收藏'),
+      icon: 'none',
+    });
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || t('操作失败'), icon: 'none' });
+  }
+  favoriteLoading.value = false;
+}
 
 /** 评价摘要：公开接口，失败静默（不影响商品浏览） */
 async function loadReviewSummary(id: number) {
@@ -533,6 +577,12 @@ async function handleAddToCart() {
 }
 .action-bar-holder {
   height: 120rpx;
+}
+.action-fav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-right: 32rpx;
 }
 .action-cart {
   display: flex;

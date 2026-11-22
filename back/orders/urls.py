@@ -14,6 +14,9 @@ urlpatterns = [
     path('<int:pk>/confirm/', views.order_confirm, name='order_confirm'),
     path('<int:pk>/complete/', views.order_complete, name='order_complete'),
     path('<int:pk>/cancel/', views.order_cancel, name='order_cancel'),
+    # 门店自提
+    path('<int:pk>/store/ready/', views.store_order_ready, name='store_order_ready'),
+    path('<int:pk>/store/pickup/', views.store_order_pickup, name='store_order_pickup'),
 
     # 兼容旧路由
     path('<int:pk>/update/', views.order_update, name='order_update'),

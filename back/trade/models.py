@@ -1520,7 +1520,25 @@ class FreightSettlement(models.Model):
     )
     period = models.CharField(max_length=32, blank=True, default='', verbose_name='结算期')
     amount = models.DecimalField(
-        max_digits=18, decimal_places=4, default=0, verbose_name='运费金额',
+        max_digits=18, decimal_places=4, default=0, verbose_name='运费金额（含税）',
+    )
+    tax_rate = models.DecimalField(
+        max_digits=6, decimal_places=4, default=9, verbose_name='税率（%）',
+        help_text='运输服务增值税率，默认 9%',
+    )
+    is_tax_inclusive = models.BooleanField(
+        default=True, verbose_name='派车运费含税',
+        help_text='勾选表示派车单运费为含税价，确认时拆分不含税金额与进项税额',
+    )
+    net_amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='不含税运费',
+    )
+    tax_amount = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0, verbose_name='进项税额',
+    )
+    conversion_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=1, verbose_name='折算汇率',
+        help_text='结算币种 → 本位币；本位币固定为 1',
     )
     status = models.CharField(
         max_length=12, choices=Status.choices, default=Status.DRAFT,
@@ -1529,6 +1547,16 @@ class FreightSettlement(models.Model):
     payable = models.ForeignKey(
         'finance.Payable', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='trade_freight_settlements', verbose_name='应付单',
+    )
+    journal = models.ForeignKey(
+        'accounting.Journal', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='trade_freight_settlements', verbose_name='运费凭证',
+    )
+    carrier_invoice_no = models.CharField(
+        max_length=64, blank=True, default='', verbose_name='承运商发票号',
+    )
+    invoice_received_at = models.DateTimeField(
+        null=True, blank=True, verbose_name='收票时间',
     )
     transport_orders = models.ManyToManyField(
         TransportOrder, related_name='freight_settlements', verbose_name='派车单',

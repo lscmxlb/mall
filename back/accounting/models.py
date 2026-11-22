@@ -158,6 +158,7 @@ class SchemaDefaultAccount(models.Model):
         DEPRECIATION_EXPENSE = 'depreciation_expense', '折旧费用'
         DISPOSAL_GAIN_LOSS = 'disposal_gain_loss', '资产处置损益（6115）'
         SALARY_EXPENSE = 'salary_expense', '工资费用（管理费用）'
+        FREIGHT_EXPENSE = 'freight_expense', '销售费用—运输费（6403）'
 
     schema = models.ForeignKey(
         AcctSchema, on_delete=models.CASCADE,

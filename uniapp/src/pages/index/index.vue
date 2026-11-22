@@ -73,6 +73,7 @@ import ProductCard from '@/components/ProductCard.vue';
 import { mediaUrl, productApi, type Product } from '@/api/product';
 import { http } from '@/api/client';
 import { refreshCartBadge } from '@/store/cart';
+import { openSiteLink } from '@/utils/siteLink';
 import { t } from '@/i18n';
 import { appnavApi, type AppNavItem } from '@/api/appnav';
 
@@ -230,12 +231,7 @@ function goMore() {
 }
 
 function navigateToLink(link: string) {
-  const tabPages = ['/pages/index/index', '/pages/category/index', '/pages/cart/index', '/pages/user/index'];
-  if (tabPages.includes(link.split('?')[0])) {
-    uni.switchTab({ url: link.split('?')[0] });
-  } else {
-    uni.navigateTo({ url: link });
-  }
+  openSiteLink(link);
 }
 </script>
 

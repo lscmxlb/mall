@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from rest_framework.test import APIClient
 
-from accounting.models import Invoice
+from accounting.models import Invoice, Journal
 from common_doc.doc_status import DocStatus
 from finance.models import Payable, Receivable
 from partners.models import BusinessPartner
@@ -70,6 +70,39 @@ class QualityStandardTest(TradeT3Base):
                 name='动力煤质检标准', version='1.0',
                 indicators=[], operator=self.admin,
             )
+
+    def test_presets_expose_coal_and_grain_indicators(self):
+        presets = services.list_quality_template_presets()
+        self.assertEqual([p['key'] for p in presets], ['coal_power', 'agri_grain'])
+        coal = services.get_quality_template_preset('coal_power')
+        self.assertEqual(
+            [row['code'] for row in coal['indicators']],
+            ['qnet_ar', 'ash', 'sulfur', 'moisture'],
+        )
+        grain = services.get_quality_template_preset('agri_grain')
+        self.assertEqual(
+            [row['code'] for row in grain['indicators']],
+            ['moisture', 'impurity', 'bulk_density'],
+        )
+        with self.assertRaisesMessage(ValueError, '未知的质检模板'):
+            services.get_quality_template_preset('unknown')
+
+    def test_create_standard_from_preset(self):
+        standard = services.create_quality_standard_from_preset(
+            'coal_power', version='2026.1', operator=self.admin,
+        )
+        self.assertEqual(standard.name, '动力煤（行业模板）')
+        self.assertEqual(standard.version, '2026.1')
+        self.assertEqual(len(standard.indicators), 4)
+        ash = next(row for row in standard.indicators if row['code'] == 'ash')
+        self.assertEqual(ash['direction'], 'lower')
+        self.assertEqual(ash['penalty_rate'], '3')
+        self.assertIn('行业常用区间', standard.note)
+        grain = services.create_quality_standard_from_preset(
+            'agri_grain', operator=self.admin,
+        )
+        self.assertEqual(len(grain.indicators), 3)
+        self.assertNotEqual(grain.pk, standard.pk)
 
     def test_validate_rejects_bad_indicator(self):
         with self.assertRaisesMessage(ValueError, '方向'):
@@ -374,6 +407,117 @@ class FreightSettlementTest(TradeT3Base):
             )
 
 
+class FreightTaxTest(TradeT3Base):
+    def make_freight(self, period='2026-11', rate=Decimal('10'), **kwargs):
+        _order, transport = self.signed_order(
+            planned_qty=Decimal('100'), with_transport=True, rate=rate,
+        )
+        transport = self.advance_transport(transport)
+        return services.create_freight_settlement(
+            self.carrier, [transport], period=period,
+            doc_date=date(2026, 11, 20), operator=self.admin, **kwargs,
+        )
+
+    def test_split_inclusive_exclusive_and_zero_rate(self):
+        self.assertEqual(
+            services.split_freight_tax('1000', '9', True),
+            (Decimal('917.4312'), Decimal('82.5688'), Decimal('1000.0000')),
+        )
+        self.assertEqual(
+            services.split_freight_tax('1000', '9', False),
+            (Decimal('1000.0000'), Decimal('90.0000'), Decimal('1090.0000')),
+        )
+        self.assertEqual(
+            services.split_freight_tax('1000', '0', True),
+            (Decimal('1000.0000'), Decimal('0'), Decimal('1000.0000')),
+        )
+        with self.assertRaisesMessage(ValueError, '不能为负'):
+            services.split_freight_tax('-1', '9', True)
+        with self.assertRaisesMessage(ValueError, '0–100'):
+            services.split_freight_tax('100', '101', True)
+
+    def test_confirm_posts_net_input_tax_and_gross_payable(self):
+        settlement = self.make_freight()
+        self.assertEqual(settlement.amount, Decimal('1000.0000'))
+        self.assertEqual(settlement.net_amount, Decimal('917.4312'))
+        self.assertEqual(settlement.tax_amount, Decimal('82.5688'))
+        self.assertEqual(settlement.tax_rate, Decimal('9.0000'))
+        self.assertTrue(settlement.is_tax_inclusive)
+        settlement = services.confirm_freight_settlement(
+            settlement, operator=self.admin,
+        )
+        journal = Journal._base_manager.get(pk=settlement.journal_id)
+        self.assertEqual(journal.description, f'[运费] 大宗运费结算 {settlement.doc_no}（承运商A）')
+        lines = list(journal.lines.select_related('account').order_by('line_no'))
+        self.assertEqual([line.account.code for line in lines],
+                         ['6403', '22210101', '220201'])
+        self.assertEqual(lines[0].debit, Decimal('917.43'))
+        self.assertEqual(lines[1].debit, Decimal('82.57'))
+        self.assertEqual(lines[2].credit, Decimal('1000.00'))
+        payable = Payable._base_manager.get(pk=settlement.payable_id)
+        self.assertEqual(payable.amount, Decimal('1000.00'))
+
+    def test_exclusive_rate_creates_tax_on_top(self):
+        settlement = self.make_freight(
+            tax_rate=Decimal('13'), is_tax_inclusive=False,
+        )
+        self.assertEqual(settlement.net_amount, Decimal('1000.0000'))
+        self.assertEqual(settlement.tax_amount, Decimal('130.0000'))
+        self.assertEqual(settlement.amount, Decimal('1130.0000'))
+        settlement = services.confirm_freight_settlement(settlement)
+        payable = Payable._base_manager.get(pk=settlement.payable_id)
+        self.assertEqual(payable.amount, Decimal('1130.00'))
+
+    def test_zero_rate_posts_two_lines(self):
+        settlement = self.make_freight(tax_rate=Decimal('0'))
+        self.assertEqual(settlement.tax_amount, Decimal('0'))
+        settlement = services.confirm_freight_settlement(settlement)
+        journal = Journal._base_manager.get(pk=settlement.journal_id)
+        self.assertEqual(journal.lines.count(), 2)
+        self.assertEqual(
+            journal.lines.filter(account__code='22210101').count(), 0,
+        )
+
+    def test_void_reverses_freight_journal(self):
+        settlement = self.make_freight()
+        settlement = services.confirm_freight_settlement(settlement)
+        journal = Journal._base_manager.get(pk=settlement.journal_id)
+        payable_id = settlement.payable_id
+        settlement = services.void_freight_settlement(settlement)
+        self.assertEqual(settlement.status, FreightSettlement.Status.VOIDED)
+        journal.refresh_from_db()
+        self.assertEqual(journal.doc_status, DocStatus.REVERSED)
+        self.assertFalse(Payable._base_manager.filter(pk=payable_id).exists())
+
+    def test_record_carrier_invoice(self):
+        settlement = self.make_freight()
+        with self.assertRaisesMessage(ValueError, '已确认/已支付'):
+            services.record_freight_invoice(settlement, invoice_no='YSD-1')
+        settlement = services.confirm_freight_settlement(settlement)
+        settlement = services.record_freight_invoice(
+            settlement, invoice_no='YSD-2026-11', operator=self.admin,
+        )
+        self.assertEqual(settlement.carrier_invoice_no, 'YSD-2026-11')
+        self.assertIsNotNone(settlement.invoice_received_at)
+        with self.assertRaisesMessage(ValueError, '不能为空'):
+            services.record_freight_invoice(settlement, invoice_no='   ')
+
+        second_contract = self.make_contract()
+        services.submit_contract(second_contract, operator=self.admin)
+        _order2, transport2 = self.signed_order(
+            planned_qty=Decimal('50'), contract=second_contract,
+            with_transport=True,
+        )
+        transport2 = self.advance_transport(transport2)
+        other = services.create_freight_settlement(
+            self.carrier, [transport2], period='2026-12',
+            doc_date=date(2026, 11, 20), operator=self.admin,
+        )
+        other = services.confirm_freight_settlement(other)
+        with self.assertRaisesMessage(ValueError, '已被其他运费结算登记'):
+            services.record_freight_invoice(other, invoice_no='YSD-2026-11')
+
+
 class TradeT3ApiTest(TradeT3Base):
     def setUp(self):
         self.client = APIClient()
@@ -394,6 +538,30 @@ class TradeT3ApiTest(TradeT3Base):
             '/api/trade/settlements/', '/api/trade/freight-settlements/',
         ):
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_quality_preset_api(self):
+        self.assertEqual(
+            self.client.get('/api/trade/quality-standards/presets/').status_code,
+            401,
+        )
+        self.auth()
+        response = self.client.get('/api/trade/quality-standards/presets/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [row['key'] for row in response.data['results']],
+            ['coal_power', 'agri_grain'],
+        )
+        created = self.client.post('/api/trade/quality-standards/from-preset/', {
+            'preset_key': 'agri_grain', 'version': '2026.1',
+        }, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data['name'], '农产品（谷物模板）')
+        self.assertEqual(len(created.data['indicators']), 3)
+        self.assertEqual(created.data['version'], '2026.1')
+        bad = self.client.post('/api/trade/quality-standards/from-preset/', {
+            'preset_key': 'unknown',
+        }, format='json')
+        self.assertEqual(bad.status_code, 400, bad.data)
 
     def test_authenticated_list_views_work(self):
         """回归：T2 提货单列表曾因序列化器漏导入而在鉴权后 500。"""
@@ -481,10 +649,13 @@ class TradeT3ApiTest(TradeT3Base):
         created = self.client.post('/api/trade/freight-settlements/', {
             'carrier_id': self.carrier.pk,
             'transport_order_ids': [transport.pk], 'period': '2026-11',
+            'tax_rate': '9', 'is_tax_inclusive': True,
         }, format='json')
         self.assertEqual(created.status_code, 201, created.data)
         settlement_id = created.data['id']
         self.assertEqual(created.data['amount'], '1000.0000')
+        self.assertEqual(created.data['net_amount'], '917.4312')
+        self.assertEqual(created.data['tax_amount'], '82.5688')
         self.assertEqual(created.data['transport_order_nos'], [transport.doc_no])
 
         confirmed = self.client.post(
@@ -493,6 +664,15 @@ class TradeT3ApiTest(TradeT3Base):
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data['status'], 'confirmed')
         self.assertTrue(confirmed.data['payable_code'])
+        self.assertTrue(confirmed.data['journal_no'])
+
+        invoiced = self.client.post(
+            f'/api/trade/freight-settlements/{settlement_id}/invoice/',
+            {'invoice_no': 'YSD-API-01'}, format='json',
+        )
+        self.assertEqual(invoiced.status_code, 200, invoiced.data)
+        self.assertEqual(invoiced.data['carrier_invoice_no'], 'YSD-API-01')
+        self.assertTrue(invoiced.data['invoice_received_at'])
 
         paid = self.client.post(
             f'/api/trade/freight-settlements/{settlement_id}/pay/',

@@ -228,6 +228,52 @@
 			}
 		},
 		{
+			"path": "pages/favorite/list",
+			"style": {
+				"navigationBarTitleText": "我的收藏",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/message/list",
+			"style": {
+				"navigationBarTitleText": "消息中心",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/diy/index",
+			"style": {
+				"navigationBarTitleText": "页面",
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/store/list",
+			"style": {
+				"navigationBarTitleText": "门店自提",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/store/detail",
+			"style": {
+				"navigationBarTitleText": "门店详情",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/store/checkout",
+			"style": {
+				"navigationBarTitleText": "门店自提",
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
 			"path": "pages/webview/index",
 			"style": {
 				"navigationBarTitleText": "合同签署"

@@ -95,6 +95,10 @@ urlpatterns = [
     # 质检标准 / 质检单
     path('quality-standards/', views.quality_standard_list,
          name='trade_quality_standard_list'),
+    path('quality-standards/presets/', views.quality_standard_presets,
+         name='trade_quality_standard_presets'),
+    path('quality-standards/from-preset/', views.quality_standard_from_preset,
+         name='trade_quality_standard_from_preset'),
     path('quality-standards/<int:pk>/', views.quality_standard_detail,
          name='trade_quality_standard_detail'),
     path('quality-inspections/', views.quality_inspection_list,

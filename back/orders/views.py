@@ -16,8 +16,8 @@ from .serializers import (
     RefundListSerializer, RefundDetailSerializer, RefundCreateSerializer,
 )
 from .services import (
-    STATUS_TRANSITIONS, cancel_order, complete_order, pay_order, product_image_url,
-    refund_order, transition_order,
+    STATUS_TRANSITIONS, cancel_order, complete_order, mark_store_order_ready,
+    pay_order, pickup_store_order, product_image_url, refund_order, transition_order,
 )
 
 
@@ -119,7 +119,7 @@ def order_list(request):
 def order_detail(request, pk):
     """订单详情（拆单主单聚合子单商品与状态）"""
     try:
-        order = Order.objects.select_related('merchant', 'channel', 'mall').prefetch_related(
+        order = Order.objects.select_related('merchant', 'channel', 'mall', 'store__store').prefetch_related(
             'items__product', 'items__sku', 'payments', 'refunds', 'reviews', 'aftersales',
             'sub_orders__merchant', 'sub_orders__items__product', 'sub_orders__items__sku',
         ).get(pk=pk)
@@ -152,9 +152,20 @@ def order_preview(request):
     from warehouse.services import available_stock
     items_data = request.data.get('items', [])
     coupon_user_id = request.data.get('coupon_user_id')
+    channel_code = request.data.get('channel_code') or 'mall'
+    store = None
 
     if not items_data:
         return Response({'error': '请至少选择一件商品'}, status=400)
+
+    if channel_code == 'store':
+        from store.models import Store
+
+        store = Store.objects.filter(pk=request.data.get('store_id')).first()
+        if store is None:
+            return Response({'error': '自提门店不存在'}, status=400)
+        if store.status != 'open' or not store.is_pickup_point:
+            return Response({'error': f'门店「{store.name}」当前不可自提'}, status=400)
 
     total_amount = 0
     items_preview = []
@@ -177,6 +188,12 @@ def order_preview(request):
 
         if product.status != 'published':
             errors.append(f'商品「{product.title}」已下架')
+            continue
+
+        if channel_code == 'store' and not product.store_listings.filter(
+            store=store, status='on_sale',
+        ).exists():
+            errors.append(f'商品「{product.title}」未在该门店上架')
             continue
 
         sku = None
@@ -366,6 +383,58 @@ def order_cancel(request, pk):
         return Response({'error': str(e)}, status=400)
 
     return Response({'message': '订单已取消', 'status': 'cancelled'})
+
+
+# ========== 门店自提（D16） ==========
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def store_order_ready(request, pk):
+    """门店备货完成：订单进入待自提（返回自提码）。"""
+    try:
+        order = Order.objects.select_related('store__store').get(pk=pk)
+    except Order.DoesNotExist:
+        return Response({'error': '订单不存在'}, status=404)
+
+    try:
+        ext = mark_store_order_ready(
+            order, operator=request.user, remark=request.data.get('remark', ''),
+        )
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
+
+    return Response({
+        'message': '备货完成，等待顾客自提',
+        'status': order.status,
+        'pickup_code': ext.pickup_code,
+        'pickup_status': ext.pickup_status,
+    })
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAdminUser])
+def store_order_pickup(request, pk):
+    """到店自提核销：订单完成（自提单 delivered）。"""
+    try:
+        order = Order.objects.select_related('store__store').get(pk=pk)
+    except Order.DoesNotExist:
+        return Response({'error': '订单不存在'}, status=404)
+
+    try:
+        ext = pickup_store_order(
+            order, operator=request.user, remark=request.data.get('remark', ''),
+        )
+    except ValueError as e:
+        return Response({'error': str(e)}, status=400)
+
+    return Response({
+        'message': '自提核销成功',
+        'status': order.status,
+        'pickup_code': ext.pickup_code,
+        'pickup_status': ext.pickup_status,
+    })
 
 
 # ========== 支付 ==========

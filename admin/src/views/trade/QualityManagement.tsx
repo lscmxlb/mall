@@ -1,8 +1,8 @@
 // M6-3 质量管理：质检单（化验/扣罚）与质检标准（指标奖罚模板）
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Button, Checkbox, Descriptions, Drawer, Form, Input, InputNumber, Modal,
-  Popconfirm, Select, Space, Switch, Table, Tabs, Tag, message,
+  Button, Checkbox, Descriptions, Drawer, Dropdown, Form, Input, InputNumber,
+  Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, message,
 } from 'antd';
 import {
   CheckCircleOutlined, DeleteOutlined, EditOutlined, EyeOutlined, MinusCircleOutlined,
@@ -65,6 +65,7 @@ const QualityManagement: React.FC = () => {
   const [standardOpen, setStandardOpen] = useState(false);
   const [editingStandard, setEditingStandard] = useState<any>(null);
   const [standardForm] = Form.useForm();
+  const [presets, setPresets] = useState<any[]>([]);
 
   const standardOptions = useMemo(
     () => (meta.quality_standards || []).map((s: any) => ({
@@ -131,10 +132,20 @@ const QualityManagement: React.FC = () => {
     }
   };
 
+  const loadPresets = async () => {
+    try {
+      const res = await tradeApi.qualityStandardPresets();
+      setPresets(res.data?.results || []);
+    } catch {
+      setPresets([]);
+    }
+  };
+
   useEffect(() => {
     loadBase();
     loadInspections(1);
     loadStandards(1);
+    loadPresets();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -247,6 +258,26 @@ const QualityManagement: React.FC = () => {
         code: 'ash', name: '灰分', unit: '%', direction: 'lower',
         min: 0, max: 0, target: 0, penalty_rate: 0, bonus_rate: 0,
       }],
+    });
+    setStandardOpen(true);
+  };
+
+  const openStandardFromPreset = (preset: any) => {
+    setEditingStandard(null);
+    standardForm.resetFields();
+    standardForm.setFieldsValue({
+      name: preset.name,
+      version: '1.0',
+      is_active: true,
+      note: preset.description || '',
+      indicators: (preset.indicators || []).map((row: any) => ({
+        ...row,
+        min: row.min === null ? undefined : Number(row.min),
+        max: row.max === null ? undefined : Number(row.max),
+        target: row.target === null ? undefined : Number(row.target),
+        penalty_rate: Number(row.penalty_rate || 0),
+        bonus_rate: Number(row.bonus_rate || 0),
+      })),
     });
     setStandardOpen(true);
   };
@@ -465,6 +496,20 @@ const QualityManagement: React.FC = () => {
           onSearch={() => loadStandards(1)}
         />
         <Button icon={<ReloadOutlined />} onClick={() => loadStandards(standardPage)}>刷新</Button>
+        <Permission required="trade:quality:manage">
+          <Dropdown
+            menu={{
+              items: presets.map((preset) => ({
+                key: preset.key,
+                label: `${preset.name} · ${preset.description || ''}`,
+                onClick: () => openStandardFromPreset(preset),
+              })),
+              disabled: !presets.length,
+            }}
+          >
+            <Button disabled={!presets.length}>行业模板</Button>
+          </Dropdown>
+        </Permission>
         <Permission required="trade:quality:manage">
           <Button type="primary" icon={<PlusOutlined />} onClick={openStandardCreate}>新建质检标准</Button>
         </Permission>

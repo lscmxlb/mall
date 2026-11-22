@@ -117,8 +117,12 @@ export const tradeApi = {
   // M6-3 质检标准 / 质检单
   qualityStandards: (params?: Record<string, any>) =>
     apiClient.get('/trade/quality-standards/', params),
+  qualityStandardPresets: () =>
+    apiClient.get('/trade/quality-standards/presets/'),
   createQualityStandard: (data: any) =>
     apiClient.post('/trade/quality-standards/', data),
+  createQualityStandardFromPreset: (data: any) =>
+    apiClient.post('/trade/quality-standards/from-preset/', data),
   updateQualityStandard: (id: number, data: any) =>
     apiClient.patch(`/trade/quality-standards/${id}/`, data),
   deleteQualityStandard: (id: number) =>
@@ -149,8 +153,8 @@ export const tradeApi = {
     apiClient.get(`/trade/freight-settlements/${id}/`),
   createFreightSettlement: (data: any) =>
     apiClient.post('/trade/freight-settlements/', data),
-  freightSettlementAction: (id: number, action: string) =>
-    apiClient.post(`/trade/freight-settlements/${id}/${action}/`),
+  freightSettlementAction: (id: number, action: string, data?: any) =>
+    apiClient.post(`/trade/freight-settlements/${id}/${action}/`, data || {}),
 
   // M6-4 竞拍
   auctions: (params?: Record<string, any>) =>

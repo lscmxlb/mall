@@ -1,7 +1,7 @@
 """商城 listing 服务（D11）：listing 生命周期唯一入口。"""
 from django.utils import timezone
 
-from .models import DouyinListing, MallListing
+from .models import DouyinListing, MallListing, StoreListing
 
 
 def ensure_mall_listing(product):
@@ -52,4 +52,32 @@ def ensure_douyin_listing(product):
     except DouyinListing.DoesNotExist:
         pass
     listing, _ = DouyinListing.objects.get_or_create(product=product)
+    return listing
+
+
+def ensure_store_listing(store, product):
+    """返回门店渠道 listing；不存在则创建（幂等，默认未上架）。"""
+    listing, _ = StoreListing.objects.get_or_create(
+        store=store, product=product, defaults={'status': 'off_sale'},
+    )
+    return listing
+
+
+def set_store_listing_status(store, product, status):
+    """门店商品上架/下架（幂等）；上架先决条件：商品已发布。返回 listing。"""
+    if status not in ('on_sale', 'off_sale'):
+        raise ValueError(f'无效的门店状态：{status}')
+    listing = ensure_store_listing(store, product)
+    if status == 'on_sale':
+        if product.status != 'published':
+            raise ValueError('商品未发布，不能上架到门店')
+        if listing.status != 'on_sale':
+            listing.status = 'on_sale'
+            listing.on_sale_at = timezone.now()
+            listing.save(update_fields=['status', 'on_sale_at', 'updated_at'])
+    else:
+        if listing.status != 'off_sale':
+            listing.status = 'off_sale'
+            listing.off_sale_at = timezone.now()
+            listing.save(update_fields=['status', 'off_sale_at', 'updated_at'])
     return listing

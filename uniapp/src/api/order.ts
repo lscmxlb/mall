@@ -57,12 +57,31 @@ export interface OrderContract {
   created_at: string;
 }
 
+export interface OrderStore {
+  store_id: number;
+  store_name: string;
+  store_code: string;
+  phone: string;
+  business_hours: string;
+  address: string;
+  pickup_code: string;
+  pickup_status: 'pending' | 'ready' | 'picked_up' | 'cancelled' | string;
+  pickup_status_display: string;
+  contact_name: string;
+  contact_phone: string;
+  remark?: string;
+  ready_at?: string | null;
+  picked_up_at?: string | null;
+}
+
 export interface Order {
   id: number;
   order_number: string;
   status: string;
   status_display?: string;
   order_type: string;
+  channel_code?: string;
+  channel_name?: string;
   total_amount: string;
   discount_amount?: string;
   final_amount: string;
@@ -71,6 +90,7 @@ export interface Order {
   notes?: string;
   receiver?: OrderReceiver | null;
   shipping_address?: string;
+  store?: OrderStore | null;
   items?: OrderItem[];
   contract?: OrderContract | null;
   review?: OrderReviewBrief | null;
@@ -127,7 +147,8 @@ export interface CreateOrderPayload {
   order_type?: string;
   payment_method: string;
   notes?: string;
-  receiver: {
+  /** 商城渠道必填；门店渠道可不传 */
+  receiver?: {
     name: string;
     phone: string;
     province: string;
@@ -138,6 +159,12 @@ export interface CreateOrderPayload {
   };
   items: { product_id: number; sku_id?: number | null; quantity: number }[];
   coupon_user_id?: number | null;
+  /** mall=商城（默认）/ store=门店自提 */
+  channel_code?: 'mall' | 'store';
+  store_id?: number;
+  contact_name?: string;
+  contact_phone?: string;
+  pickup_remark?: string;
 }
 
 export interface OrderListResult {

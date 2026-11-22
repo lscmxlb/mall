@@ -100,6 +100,7 @@ from .serializers import (
     QualityInspectionUpdateSerializer,
     QualityInspectionWriteSerializer,
     QualityStandardSerializer,
+    QualityStandardFromPresetSerializer,
     QualityStandardWriteSerializer,
     SettlementLineSerializer,
     SettlementListSerializer,
@@ -1785,6 +1786,40 @@ def quality_standard_list(request):
     )
 
 
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_standard_presets(request):
+    return Response({'results': services.list_quality_template_presets()})
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('trade:quality:view')
+def quality_standard_from_preset(request):
+    if not _has(request, 'trade:quality:manage'):
+        return _error('权限不足：trade:quality:manage', status.HTTP_403_FORBIDDEN)
+    serializer = QualityStandardFromPresetSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    data = serializer.validated_data
+    try:
+        standard = services.create_quality_standard_from_preset(
+            data['preset_key'],
+            name=data.get('name') or '', version=data.get('version') or '1.0',
+            sku=_get(Sku, data['sku_id'], '物料') if data.get('sku_id') else None,
+            category=_get(Category, data['category_id'], '分类')
+            if data.get('category_id') else None,
+            is_active=data.get('is_active', True), note=data.get('note') or '',
+            operator=request.user,
+        )
+    except ValueError as exc:
+        return _error(exc)
+    return Response(
+        QualityStandardSerializer(standard).data, status=status.HTTP_201_CREATED,
+    )
+
+
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @require_permission('trade:quality:view')
@@ -2095,6 +2130,8 @@ def freight_settlement_list(request):
             period=data.get('period') or '', doc_date=data.get('doc_date'),
             currency=_get(Currency, data['currency_id'], '币种')
             if data.get('currency_id') else None,
+            tax_rate=data.get('tax_rate'), is_tax_inclusive=data.get('is_tax_inclusive'),
+            conversion_rate=data.get('conversion_rate'),
             note=data.get('note') or '', operator=request.user,
         )
     except ValueError as exc:
@@ -2121,13 +2158,16 @@ def freight_settlement_action(request, pk, action):
     settlement = FreightSettlement.objects.filter(pk=pk).first()
     if settlement is None:
         return _error('运费结算不存在', status.HTTP_404_NOT_FOUND)
-    if action not in ('confirm', 'pay', 'paid', 'void'):
+    if action not in ('confirm', 'pay', 'paid', 'void', 'invoice'):
         return _error(f'未知运费结算动作：{action}')
     if not _has(request, 'trade:freight:manage'):
         return _error('权限不足：trade:freight:manage', status.HTTP_403_FORBIDDEN)
+    payload = request.data if isinstance(request.data, dict) else {}
     try:
         settlement = services.apply_freight_action(
             settlement, action, operator=request.user,
+            invoice_no=payload.get('invoice_no'),
+            invoice_received_at=payload.get('invoice_received_at'),
         )
     except ValueError as exc:
         return _error(exc)

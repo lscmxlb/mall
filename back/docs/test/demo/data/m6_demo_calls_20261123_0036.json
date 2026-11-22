@@ -1,0 +1,1644 @@
+[
+ {
+  "step": "0.1 大宗元数据",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/trade/meta/",
+  "request": null,
+  "status": 200,
+  "response": {
+   "partners": [
+    {
+     "id": 142,
+     "code": "BP000149",
+     "name": "POS 散客",
+     "type": "customer"
+    }
+   ],
+   "carriers": [
+    {
+     "id": 133,
+     "code": "BP000133",
+     "name": "华东日用原料供应",
+     "type": "supplier"
+    },
+    {
+     "id": 134,
+     "code": "BP000134",
+     "name": "深圳智造电器工厂",
+     "type": "supplier"
+    }
+   ],
+   "currencies": [
+    {
+     "id": 1,
+     "code": "CNY",
+     "name": "人民币",
+     "is_base": true
+    },
+    {
+     "id": 3,
+     "code": "EUR",
+     "name": "欧元",
+     "is_base": false
+    },
+    {
+     "id": 2,
+     "code": "USD",
+     "name": "美元",
+     "is_base": false
+    }
+   ],
+   "uoms": [
+    {
+     "id": 2,
+     "name": "箱",
+     "symbol": "box",
+     "precision": 0,
+     "is_base": false
+    },
+    {
+     "id": 4,
+     "name": "克",
+     "symbol": "g",
+     "precision": 0,
+     "is_base": false
+    },
+    {
+     "id": 3,
+     "name": "千克",
+     "symbol": "kg",
+     "precision": 3,
+     "is_base": true
+    },
+    {
+     "id": 1,
+     "name": "件",
+     "symbol": "pcs",
+     "precision": 0,
+     "is_base": true
+    }
+   ],
+   "skus": [
+    {
+     "id": 500,
+     "code": "SKU000413",
+     "name": "PET 喷壶瓶 500ml（包材）",
+     "price": "3.20",
+     "uom_id": 1
+    },
+    {
+     "id": 499,
+     "code": "SKU000412",
+     "name": "柠檬香精原液（原料）",
+     "price": "15.50",
+     "uom_id": 1
+    },
+    {
+     "id": 498,
+     "code": "SKU000411",
+     "name": "柠檬清洁喷雾 500ml",
+     "price": "49.90",
+     "uom_id": 1
+    },
+    {
+     "id": 497,
+     "code": "SKU000410",
+     "name": "全棉贡缎四件套 1.8m",
+     "price": "399.00",
+     "uom_id": 1
+    },
+    {
+     "id": 496,
+     "code": "SKU000409",
+     "name": "手工陶瓷手冲咖啡壶套装",
+     "price": "129.00",
+     "uom_id": 1
+    },
+    {
+     "id": 495,
+     "code": "SKU000408",
+     "name": "云集每日坚果礼盒 750g",
+     "price": "89.90",
+     "uom_id": 1
+    },
+    {
+     "id": 494,
+     "code": "SKU000407",
+     "name": "星耀智能空气炸锅 3L",
+     "price": "299.00",
+     "uom_id": 1
+    },
+    {
+     "id": 493,
+     "code": "SKU000406",
+     "name": "星耀智能扫地机器人 X1",
+     "price": "899.00",
+     "uom_id": 1
+    },
+    {
+     "id": 23,
+     "code": "SKU000023",
+     "name": "P1-5 E2E 商品 v2",
+     "price": "99.90",
+     "uom_id": 1
+    },
+    {
+     "id": 22,
+     "code": "SKU000022",
+     "name": "P1-5 E2E 商品 v2",
+     "price": "99.90",
+     "uom_id": 1
+    }
+   ],
+   "indexes": [],
+   "payment_terms": [],
+   "warehouses": [
+    {
+     "id": 1,
+     "code": "E2E-WH",
+     "name": "E2E仓",
+     "type": "self",
+     "is_default": false
+    },
+    {
+     "id": 14,
+     "code": "WH-MAIN",
+     "name": "主仓库",
+     "type": "self",
+     "is_default": true
+    }
+   ],
+   "vehicles": [],
+   "drivers": [],
+   "weigh_devices": [],
+   "quality_standards": [],
+   "contract_types": [
+    {
+     "value": "spot",
+     "label": "现货"
+    },
+    {
+     "value": "long_term",
+     "label": "年度长协"
+    },
+    {
+     "value": "auction",
+     "label": "竞拍成交"
+    }
+   ],
+   "pricing_modes": [
+    {
+     "value": "fixed",
+     "label": "固定价"
+    },
+    {
+     "value": "floating",
+     "label": "基准价+升贴水"
+    },
+    {
+     "value": "pending",
+     "label": "暂定价"
+    },
+    {
+     "value": "locked",
+     "label": "锁价"
+    }
+   ],
+   "delivery_modes": [
+    {
+     "value": "road",
+     "label": "公路"
+    },
+    {
+     "value": "rail",
+     "label": "铁路"
+    },
+    {
+     "value": "water",
+     "label": "水运"
+    },
+    {
+     "value": "pickup",
+     "label": "客户自提"
+    }
+   ],
+   "freight_bearers": [
+    {
+     "value": "supplier",
+     "label": "供方承担"
+    },
+    {
+     "value": "buyer",
+     "label": "需方承担"
+    },
+    {
+     "value": "platform",
+     "label": "平台承担（结算扣减）"
+    }
+   ],
+   "plan_statuses": [
+    {
+     "value": "planned",
+     "label": "已计划"
+    },
+    {
+     "value": "confirmed",
+     "label": "已确认"
+    },
+    {
+     "value": "executing",
+     "label": "执行中"
+    },
+    {
+     "value": "completed",
+     "label": "已完成"
+    },
+    {
+     "value": "cancelled",
+     "label": "已取消"
+    }
+   ],
+   "delivery_statuses": [
+    {
+     "value": "planned",
+     "label": "已计划"
+    },
+    {
+     "value": "dispatched",
+     "label": "已派车"
+    },
+    {
+     "value": "weighing_in",
+     "label": "进场过磅"
+    },
+    {
+     "value": "loading",
+     "label": "装货中"
+    },
+    {
+     "value": "weighing_out",
+     "label": "出场过磅"
+    },
+    {
+     "value": "signed",
+     "label": "已签收"
+    },
+    {
+     "value": "settled",
+     "label": "已结算"
+    },
+    {
+     "value": "closed",
+     "label": "已关闭"
+    },
+    {
+     "value": "cancelled",
+     "label": "已取消"
+    }
+   ],
+   "transport_statuses": [
+    {
+     "value": "dispatched",
+     "label": "已派车"
+    },
+    {
+     "value": "loaded",
+     "label": "已装货"
+    },
+    {
+     "value": "in_transit",
+     "label": "在途"
+    },
+    {
+     "value": "delivered",
+     "label": "已送达"
+    },
+    {
+     "value": "settled",
+     "label": "已结算"
+    },
+    {
+     "value": "cancelled",
+     "label": "已取消"
+    }
+   ],
+   "weigh_statuses": [
+    {
+     "value": "pending",
+     "label": "待称重"
+    },
+    {
+     "value": "weighed_in",
+     "label": "已进场地磅"
+    },
+    {
+     "value": "weighed_out",
+     "label": "已出场过磅"
+    },
+    {
+     "value": "confirmed",
+     "label": "已确认"
+    },
+    {
+     "value": "voided",
+     "label": "已作废"
+    }
+   ],
+   "weigh_sources": [
+    {
+     "value": "device",
+     "label": "设备采集"
+    },
+    {
+     "value": "manual",
+     "label": "人工补录"
+    }
+   ],
+   "payment_triggers": [
+    {
+     "value": "sign",
+     "label": "签约"
+    },
+    {
+     "value": "before_delivery",
+     "label": "发货前"
+    },
+    {
+     "value": "arrival",
+     "label": "到货"
+    },
+    {
+     "value": "acceptance",
+     "label": "验收"
+    },
+    {
+     "value": "monthly",
+     "label": "月度"
+    },
+    {
+     "value": "after_invoice",
+     "label": "开票后"
+    }
+   ],
+   "quality_conclusions": [
+    {
+     "value": "pass",
+     "label": "合格"
+    },
+    {
+     "value": "downgrade",
+     "label": "降级"
+    },
+    {
+     "value": "reject",
+     "label": "拒收"
+    }
+   ],
+   "quality_statuses": [
+    {
+     "value": "pending",
+     "label": "待取样"
+    },
+    {
+     "value": "sampled",
+     "label": "已取样"
+    },
+    {
+     "value": "testing",
+     "label": "化验中"
+    },
+    {
+     "value": "confirmed",
+     "label": "已确认"
+    },
+    {
+     "value": "rejected",
+     "label": "已拒收"
+    }
+   ],
+   "settlement_statuses": [
+    {
+     "value": "draft",
+     "label": "草稿"
+    },
+    {
+     "value": "confirmed",
+     "label": "已确认"
+    },
+    {
+     "value": "invoiced",
+     "label": "已开票"
+    },
+    {
+     "value": "received",
+     "label": "已收款"
+    },
+    {
+     "value": "closed",
+     "label": "已关闭"
+    },
+    {
+     "value": "voided",
+     "label": "已作废"
+    }
+   ],
+   "freight_statuses": [
+    {
+     "value": "draft",
+     "label": "草稿"
+    },
+    {
+     "value": "confirmed",
+     "label": "已确认"
+    },
+    {
+     "value": "paid",
+     "label": "已支付"
+    },
+    {
+     "value": "voided",
+     "label": "已作废"
+    }
+   ],
+   "auction_modes": [
+    {
+     "value": "english",
+     "label": "英式增价"
+    },
+    {
+     "value": "sealed",
+     "label": "密封报价"
+    }
+   ],
+   "auction_statuses": [
+    {
+     "value": "draft",
+     "label": "草稿"
+    },
+    {
+     "value": "published",
+     "label": "已发布"
+    },
+    {
+     "value": "bidding",
+     "label": "竞价中"
+    },
+    {
+     "value": "closed",
+     "label": "已截标"
+    },
+    {
+     "value": "awarded",
+     "label": "已授标"
+    },
+    {
+     "value": "cancelled",
+     "label": "已取消"
+    }
+   ],
+   "auction_lot_statuses": [
+    {
+     "value": "draft",
+     "label": "草稿"
+    },
+    {
+     "value": "active",
+     "label": "竞价中"
+    },
+    {
+     "value": "sold",
+     "label": "已成交"
+    },
+    {
+     "value": "unsold",
+     "label": "流拍"
+    },
+    {
+     "value": "cancelled",
+     "label": "已取消"
+    }
+   ],
+   "auction_bid_statuses": [
+    {
+     "value": "valid",
+     "label": "有效"
+    },
+    {
+     "value": "outbid",
+     "label": "已被超过"
+    },
+    {
+     "value": "won",
+     "label": "已中标"
+    },
+    {
+     "value": "lost",
+     "label": "未中标"
+    },
+    {
+     "value": "withdrawn",
+     "label": "已撤回"
+    }
+   ],
+   "auction_deposit_statuses": [
+    {
+     "value": "pending",
+     "label": "待缴纳"
+    },
+    {
+     "value": "paid",
+     "label": "已缴纳"
+    },
+    {
+     "value": "refunded",
+     "label": "已退还"
+    },
+    {
+     "value": "forfeited",
+     "label": "已没收"
+    },
+    {
+     "value": "converted",
+     "label": "已转定金"
+    }
+   ],
+   "auction_result_statuses": [
+    {
+     "value": "pending",
+     "label": "待授标"
+    },
+    {
+     "value": "awarded",
+     "label": "已授标"
+    },
+    {
+     "value": "forfeited",
+     "label": "已违约"
+    },
+    {
+     "value": "cancelled",
+     "label": "已取消"
+    }
+   ],
+   "sampling_bases": [
+    {
+     "value": "natural",
+     "label": "自然日"
+    },
+    {
+     "value": "workday",
+     "label": "工作日"
+    },
+    {
+     "value": "delivery",
+     "label": "提货日"
+    }
+   ],
+   "adjustment_statuses": [
+    {
+     "value": "draft",
+     "label": "草稿"
+    },
+    {
+     "value": "confirmed",
+     "label": "已确认"
+    },
+    {
+     "value": "invoiced",
+     "label": "已开票"
+    },
+    {
+     "value": "closed",
+     "label": "已关闭"
+    },
+    {
+     "value": "voided",
+     "label": "已作废"
+    }
+   ]
+  }
+ },
+ {
+  "step": "1.1 建单位吨",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/common/uoms/create/",
+  "request": {
+   "name": "吨",
+   "symbol": "t",
+   "precision": 4,
+   "is_base": true
+  },
+  "status": 201,
+  "response": {
+   "id": 5,
+   "name": "吨",
+   "symbol": "t",
+   "precision": 4,
+   "is_base": true,
+   "is_active": true,
+   "created_at": "2026-11-23T00:36:32.287402+08:00",
+   "updated_at": "2026-11-23T00:36:32.287414+08:00"
+  }
+ },
+ {
+  "step": "1.2 往来单位列表",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/partners/?page_size=200",
+  "request": null,
+  "status": 200,
+  "response": {
+   "count": 3,
+   "page": 1,
+   "page_size": 200,
+   "results": [
+    {
+     "id": 142,
+     "type": "customer",
+     "type_display": "客户",
+     "code": "BP000149",
+     "name": "POS 散客",
+     "tax_no": "",
+     "contact_person": "",
+     "phone": "",
+     "address": "",
+     "credit_days": 30,
+     "bank_name": "",
+     "bank_account": "",
+     "is_active": true,
+     "note": "",
+     "created_at": "2026-11-16T23:57:06.695339+08:00",
+     "updated_at": "2026-11-16T23:57:06.695364+08:00"
+    },
+    {
+     "id": 134,
+     "type": "supplier",
+     "type_display": "供应商",
+     "code": "BP000134",
+     "name": "深圳智造电器工厂",
+     "tax_no": "",
+     "contact_person": "刘工",
+     "phone": "0755-66660002",
+     "address": "深圳市宝安区制造大道 66 号",
+     "credit_days": 15,
+     "bank_name": "",
+     "bank_account": "",
+     "is_active": true,
+     "note": "",
+     "created_at": "2026-10-06T13:25:38.782000+08:00",
+     "updated_at": "2026-10-06T13:25:38.782000+08:00"
+    },
+    {
+     "id": 133,
+     "type": "supplier",
+     "type_display": "供应商",
+     "code": "BP000133",
+     "name": "华东日用原料供应",
+     "tax_no": "",
+     "contact_person": "张华",
+     "phone": "0571-88880001",
+     "address": "杭州市余杭区工业园 8 号",
+     "credit_days": 30,
+     "bank_name": "",
+     "bank_account": "",
+     "is_active": true,
+     "note": "",
+     "created_at": "2026-10-06T13:25:38.781000+08:00",
+     "updated_at": "2026-10-06T13:25:38.781000+08:00"
+    }
+   ]
+  }
+ },
+ {
+  "step": "1.3 建客户",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/partners/create/",
+  "request": {
+   "name": "演示煤炭集团（北方焦化）",
+   "type": "customer",
+   "code": "DEMO-COAL-CUST",
+   "contact_person": "刘经理",
+   "phone": "13900000001"
+  },
+  "status": 201,
+  "response": {
+   "id": 143,
+   "type": "customer",
+   "type_display": "客户",
+   "code": "DEMO-COAL-CUST",
+   "name": "演示煤炭集团（北方焦化）",
+   "tax_no": "",
+   "contact_person": "刘经理",
+   "phone": "13900000001",
+   "address": "",
+   "credit_days": 30,
+   "bank_name": "",
+   "bank_account": "",
+   "is_active": true,
+   "note": "",
+   "created_at": "2026-11-23T00:36:34.050482+08:00",
+   "updated_at": "2026-11-23T00:36:34.050499+08:00"
+  }
+ },
+ {
+  "step": "1.4 建承运商",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/partners/create/",
+  "request": {
+   "name": "演示煤炭顺达物流运输",
+   "type": "supplier",
+   "code": "DEMO-COAL-CARR",
+   "contact_person": "陈队长",
+   "phone": "13900000002"
+  },
+  "status": 201,
+  "response": {
+   "id": 144,
+   "type": "supplier",
+   "type_display": "供应商",
+   "code": "DEMO-COAL-CARR",
+   "name": "演示煤炭顺达物流运输",
+   "tax_no": "",
+   "contact_person": "陈队长",
+   "phone": "13900000002",
+   "address": "",
+   "credit_days": 30,
+   "bank_name": "",
+   "bank_account": "",
+   "is_active": true,
+   "note": "",
+   "created_at": "2026-11-23T00:36:34.923065+08:00",
+   "updated_at": "2026-11-23T00:36:34.923078+08:00"
+  }
+ },
+ {
+  "step": "1.5 商品列表",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/products/?page_size=200",
+  "request": null,
+  "status": 200,
+  "response": {
+   "count": 10,
+   "page": 1,
+   "page_size": 200,
+   "results": [
+    {
+     "id": 265,
+     "title": "PET 喷壶瓶 500ml（包材）",
+     "slug": "pet-500ml",
+     "summary": "清洁喷雾包装瓶",
+     "content": "PET 喷壶瓶 500ml（包材）——种子数据商品详情。",
+     "status": "draft",
+     "published_at": null,
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.770000+08:00",
+     "updated_at": "2026-10-06T13:24:41.770000+08:00",
+     "categories": [
+      {
+       "id": 31,
+       "name": "原材料",
+       "slug": "cat-820677b3",
+       "description": "",
+       "parent": null
+      }
+     ],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "raw",
+     "material_type_display": "原材料",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "off_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 500,
+       "code": "SKU000413",
+       "price": "3.20",
+       "original_price": null,
+       "cost": "3.20",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 231,
+       "is_active": true
+      }
+     ],
+     "price_min": "3.20",
+     "price_max": "3.20",
+     "stock": 231
+    },
+    {
+     "id": 264,
+     "title": "柠檬香精原液（原料）",
+     "slug": "item-67b2b64bde",
+     "summary": "清洁喷雾核心原料",
+     "content": "柠檬香精原液（原料）——种子数据商品详情。",
+     "status": "draft",
+     "published_at": null,
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.767000+08:00",
+     "updated_at": "2026-10-06T13:24:41.767000+08:00",
+     "categories": [
+      {
+       "id": 31,
+       "name": "原材料",
+       "slug": "cat-820677b3",
+       "description": "",
+       "parent": null
+      }
+     ],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "raw",
+     "material_type_display": "原材料",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "off_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 499,
+       "code": "SKU000412",
+       "price": "15.50",
+       "original_price": null,
+       "cost": "15.50",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 183,
+       "is_active": true
+      }
+     ],
+     "price_min": "15.50",
+     "price_max": "15.50",
+     "stock": 183
+    },
+    {
+     "id": 263,
+     "title": "柠檬清洁喷雾 500ml",
+     "slug": "500ml",
+     "summary": "自产：柠檬香氛多效清洁喷雾",
+     "content": "柠檬清洁喷雾 500ml——种子数据商品详情。",
+     "status": "published",
+     "published_at": "2026-10-06T13:24:41.764000+08:00",
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.761000+08:00",
+     "updated_at": "2026-10-06T13:24:41.764000+08:00",
+     "categories": [
+      {
+       "id": 27,
+       "name": "清洁用品",
+       "slug": "cat-91b1a6e4",
+       "description": "",
+       "parent": 26
+      }
+     ],
+     "tags": [
+      {
+       "id": 1,
+       "name": "全球销量第一",
+       "slug": "tag-d641d66a"
+      },
+      {
+       "id": 2,
+       "name": "柠檬香氛",
+       "slug": "tag-e43cf3e6"
+      }
+     ],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "on_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 498,
+       "code": "SKU000411",
+       "price": "49.90",
+       "original_price": "59.90",
+       "cost": "30.44",
+       "weight": null,
+       "barcode": "",
+       "specs": [
+        {
+         "id": 1,
+         "name": "柠檬"
+        }
+       ],
+       "spec_display": "柠檬",
+       "stock": 80,
+       "is_active": true
+      }
+     ],
+     "price_min": "49.90",
+     "price_max": "49.90",
+     "stock": 80
+    },
+    {
+     "id": 262,
+     "title": "全棉贡缎四件套 1.8m",
+     "slug": "18m",
+     "summary": "100% 长绒棉贡缎，亲肤透气",
+     "content": "全棉贡缎四件套 1.8m——种子数据商品详情。",
+     "status": "published",
+     "published_at": "2026-10-06T13:24:41.759000+08:00",
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.756000+08:00",
+     "updated_at": "2026-10-06T13:24:41.759000+08:00",
+     "categories": [
+      {
+       "id": 26,
+       "name": "家居生活",
+       "slug": "cat-1aac7432",
+       "description": "",
+       "parent": null
+      }
+     ],
+     "tags": [
+      {
+       "id": 3,
+       "name": "100% 长绒棉",
+       "slug": "100"
+      },
+      {
+       "id": 4,
+       "name": "亲肤透气",
+       "slug": "tag-c94230b5"
+      }
+     ],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": true,
+     "listing_status": "on_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 497,
+       "code": "SKU000410",
+       "price": "399.00",
+       "original_price": "499.00",
+       "cost": "260.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [
+        {
+         "id": 2,
+         "name": "1.8m"
+        }
+       ],
+       "spec_display": "1.8m",
+       "stock": 40,
+       "is_active": true
+      }
+     ],
+     "price_min": "399.00",
+     "price_max": "399.00",
+     "stock": 40
+    },
+    {
+     "id": 261,
+     "title": "手工陶瓷手冲咖啡壶套装",
+     "slug": "item-bce0d2635a",
+     "summary": "匠心手作，全套含滤杯与分享壶",
+     "content": "手工陶瓷手冲咖啡壶套装——种子数据商品详情。",
+     "status": "published",
+     "published_at": "2026-10-06T13:24:41.754000+08:00",
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.751000+08:00",
+     "updated_at": "2026-10-06T13:24:41.754000+08:00",
+     "categories": [
+      {
+       "id": 28,
+       "name": "厨房用品",
+       "slug": "cat-491e7c4c",
+       "description": "",
+       "parent": 26
+      }
+     ],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "on_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 496,
+       "code": "SKU000409",
+       "price": "129.00",
+       "original_price": "169.00",
+       "cost": "88.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 59,
+       "is_active": true
+      }
+     ],
+     "price_min": "129.00",
+     "price_max": "129.00",
+     "stock": 59
+    },
+    {
+     "id": 260,
+     "title": "云集每日坚果礼盒 750g",
+     "slug": "750g",
+     "summary": "7 种坚果科学配比，每日一包",
+     "content": "云集每日坚果礼盒 750g——种子数据商品详情。",
+     "status": "published",
+     "published_at": "2026-10-06T13:24:41.749000+08:00",
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.740000+08:00",
+     "updated_at": "2026-10-06T13:24:41.749000+08:00",
+     "categories": [
+      {
+       "id": 30,
+       "name": "休闲零食",
+       "slug": "cat-ddcc8c57",
+       "description": "",
+       "parent": 29
+      }
+     ],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": true,
+     "listing_status": "on_sale",
+     "merchant_id": 100,
+     "merchant_name": "云集食品",
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 495,
+       "code": "SKU000408",
+       "price": "89.90",
+       "original_price": "119.00",
+       "cost": "52.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 192,
+       "is_active": true
+      }
+     ],
+     "price_min": "89.90",
+     "price_max": "89.90",
+     "stock": 192
+    },
+    {
+     "id": 259,
+     "title": "星耀智能空气炸锅 3L",
+     "slug": "3l",
+     "summary": "360° 热风循环，无油低脂更健康",
+     "content": "星耀智能空气炸锅 3L——种子数据商品详情。",
+     "status": "published",
+     "published_at": "2026-10-06T13:24:41.738000+08:00",
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.735000+08:00",
+     "updated_at": "2026-10-06T13:24:41.738000+08:00",
+     "categories": [
+      {
+       "id": 28,
+       "name": "厨房用品",
+       "slug": "cat-491e7c4c",
+       "description": "",
+       "parent": 26
+      }
+     ],
+     "tags": [
+      {
+       "id": 5,
+       "name": "360°热风循环",
+       "slug": "360"
+      }
+     ],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "on_sale",
+     "merchant_id": 99,
+     "merchant_name": "星耀优选",
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 494,
+       "code": "SKU000407",
+       "price": "299.00",
+       "original_price": "399.00",
+       "cost": "210.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [
+        {
+         "id": 3,
+         "name": "3L"
+        }
+       ],
+       "spec_display": "3L",
+       "stock": 78,
+       "is_active": true
+      }
+     ],
+     "price_min": "299.00",
+     "price_max": "299.00",
+     "stock": 78
+    },
+    {
+     "id": 258,
+     "title": "星耀智能扫地机器人 X1",
+     "slug": "x1",
+     "summary": "激光导航 + 自动集尘，全屋清扫一键搞定",
+     "content": "星耀智能扫地机器人 X1——种子数据商品详情。",
+     "status": "published",
+     "published_at": "2026-10-06T13:24:41.732000+08:00",
+     "created_by": 1,
+     "updated_by": 1,
+     "created_at": "2026-10-06T13:24:41.727000+08:00",
+     "updated_at": "2026-10-06T13:24:41.733000+08:00",
+     "categories": [
+      {
+       "id": 27,
+       "name": "清洁用品",
+       "slug": "cat-91b1a6e4",
+       "description": "",
+       "parent": 26
+      }
+     ],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": true,
+     "listing_status": "on_sale",
+     "merchant_id": 99,
+     "merchant_name": "星耀优选",
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 493,
+       "code": "SKU000406",
+       "price": "899.00",
+       "original_price": "1099.00",
+       "cost": "620.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 53,
+       "is_active": true
+      }
+     ],
+     "price_min": "899.00",
+     "price_max": "899.00",
+     "stock": 53
+    },
+    {
+     "id": 20,
+     "title": "P1-5 E2E 商品 v2",
+     "slug": "p1-5-e2e-2",
+     "summary": "e2e",
+     "content": "<p>e2e</p>",
+     "status": "archived",
+     "published_at": null,
+     "created_by": null,
+     "updated_by": null,
+     "created_at": "2026-10-05T03:33:53.721000+08:00",
+     "updated_at": "2026-10-05T03:33:55.144000+08:00",
+     "categories": [],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "off_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 23,
+       "code": "SKU000023",
+       "price": "99.90",
+       "original_price": null,
+       "cost": "0.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 18,
+       "is_active": true
+      }
+     ],
+     "price_min": "99.90",
+     "price_max": "99.90",
+     "stock": 18
+    },
+    {
+     "id": 19,
+     "title": "P1-5 E2E 商品 v2",
+     "slug": "p1-5-e2e",
+     "summary": "e2e",
+     "content": "<p>e2e</p>",
+     "status": "published",
+     "published_at": null,
+     "created_by": null,
+     "updated_by": null,
+     "created_at": "2026-10-05T03:33:06.521000+08:00",
+     "updated_at": "2026-10-05T03:33:06.759000+08:00",
+     "categories": [],
+     "tags": [],
+     "featured_image": null,
+     "material_type": "finished",
+     "material_type_display": "成品",
+     "has_specs": false,
+     "weight": null,
+     "dimensions": null,
+     "is_featured": false,
+     "listing_status": "on_sale",
+     "merchant_id": null,
+     "merchant_name": null,
+     "tax_rate": null,
+     "tax_rate_name": "",
+     "uom": 1,
+     "uom_name": "件",
+     "uom_symbol": "pcs",
+     "min_order_quantity": 1,
+     "max_purchase_quantity": 0,
+     "skus": [
+      {
+       "id": 22,
+       "code": "SKU000022",
+       "price": "99.90",
+       "original_price": null,
+       "cost": "0.00",
+       "weight": null,
+       "barcode": "",
+       "specs": [],
+       "spec_display": "",
+       "stock": 18,
+       "is_active": true
+      }
+     ],
+     "price_min": "99.90",
+     "price_max": "99.90",
+     "stock": 18
+    }
+   ]
+  }
+ },
+ {
+  "step": "1.6 建商品（含默认 SKU）",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/products/create/",
+  "request": {
+   "title": "演示煤炭·动力煤 Q5500",
+   "summary": "5500 kcal/kg 动力煤，按吨结算，M6 大宗交易演示商品（草稿，不上商城）",
+   "status": "draft",
+   "has_specs": false,
+   "uom": 5,
+   "price": "720.00",
+   "material_type": "raw"
+  },
+  "status": 400,
+  "response": {
+   "content": [
+    "This field is required."
+   ]
+  }
+ },
+ {
+  "step": "2.1 指数列表",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/",
+  "request": null,
+  "status": 200,
+  "response": {
+   "count": 0,
+   "page": 1,
+   "page_size": 20,
+   "results": []
+  }
+ },
+ {
+  "step": "2.2 建价格指数",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/",
+  "request": {
+   "code": "DEMO-COAL-BSPI",
+   "name": "演示煤炭·环渤海动力煤 5500 指数",
+   "source": "manual",
+   "quote_unit": "元/吨",
+   "currency_id": 1,
+   "uom_id": 5,
+   "sampling_rule": "月度自然月算术平均",
+   "is_active": true
+  },
+  "status": 201,
+  "response": {
+   "id": 1,
+   "code": "DEMO-COAL-BSPI",
+   "name": "演示煤炭·环渤海动力煤 5500 指数",
+   "source": "manual",
+   "source_display": "手工录入",
+   "quote_unit": "元/吨",
+   "currency": 1,
+   "currency_code": "CNY",
+   "uom": 5,
+   "uom_symbol": "t",
+   "sampling_rule": "月度自然月算术平均",
+   "is_active": true,
+   "created_at": "2026-11-23T00:36:39.891413+08:00",
+   "updated_at": "2026-11-23T00:36:39.891426+08:00"
+  }
+ },
+ {
+  "step": "2.3 已有行情",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": null,
+  "status": 200,
+  "response": {
+   "count": 0,
+   "page": 1,
+   "page_size": 20,
+   "results": []
+  }
+ },
+ {
+  "step": "2.4.1 行情 2026-11-03",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": {
+   "quote_date": "2026-11-03",
+   "price": "718.000000",
+   "status": "confirmed"
+  },
+  "status": 201,
+  "response": {
+   "id": 1,
+   "index": 1,
+   "index_code": "DEMO-COAL-BSPI",
+   "index_name": "演示煤炭·环渤海动力煤 5500 指数",
+   "quote_date": "2026-11-03",
+   "price": "718.000000",
+   "source_ref": "",
+   "status": "confirmed",
+   "status_display": "已确认",
+   "created_at": "2026-11-23T00:36:41.819950+08:00",
+   "updated_at": "2026-11-23T00:36:41.819966+08:00"
+  }
+ },
+ {
+  "step": "2.4.2 行情 2026-11-06",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": {
+   "quote_date": "2026-11-06",
+   "price": "722.000000",
+   "status": "confirmed"
+  },
+  "status": 201,
+  "response": {
+   "id": 2,
+   "index": 1,
+   "index_code": "DEMO-COAL-BSPI",
+   "index_name": "演示煤炭·环渤海动力煤 5500 指数",
+   "quote_date": "2026-11-06",
+   "price": "722.000000",
+   "source_ref": "",
+   "status": "confirmed",
+   "status_display": "已确认",
+   "created_at": "2026-11-23T00:36:43.038329+08:00",
+   "updated_at": "2026-11-23T00:36:43.038342+08:00"
+  }
+ },
+ {
+  "step": "2.4.3 行情 2026-11-10",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": {
+   "quote_date": "2026-11-10",
+   "price": "725.000000",
+   "status": "confirmed"
+  },
+  "status": 201,
+  "response": {
+   "id": 3,
+   "index": 1,
+   "index_code": "DEMO-COAL-BSPI",
+   "index_name": "演示煤炭·环渤海动力煤 5500 指数",
+   "quote_date": "2026-11-10",
+   "price": "725.000000",
+   "source_ref": "",
+   "status": "confirmed",
+   "status_display": "已确认",
+   "created_at": "2026-11-23T00:36:43.901011+08:00",
+   "updated_at": "2026-11-23T00:36:43.901023+08:00"
+  }
+ },
+ {
+  "step": "2.4.4 行情 2026-11-13",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": {
+   "quote_date": "2026-11-13",
+   "price": "721.000000",
+   "status": "confirmed"
+  },
+  "status": 201,
+  "response": {
+   "id": 4,
+   "index": 1,
+   "index_code": "DEMO-COAL-BSPI",
+   "index_name": "演示煤炭·环渤海动力煤 5500 指数",
+   "quote_date": "2026-11-13",
+   "price": "721.000000",
+   "source_ref": "",
+   "status": "confirmed",
+   "status_display": "已确认",
+   "created_at": "2026-11-23T00:36:44.773728+08:00",
+   "updated_at": "2026-11-23T00:36:44.773739+08:00"
+  }
+ },
+ {
+  "step": "2.4.5 行情 2026-11-17",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": {
+   "quote_date": "2026-11-17",
+   "price": "728.000000",
+   "status": "confirmed"
+  },
+  "status": 201,
+  "response": {
+   "id": 5,
+   "index": 1,
+   "index_code": "DEMO-COAL-BSPI",
+   "index_name": "演示煤炭·环渤海动力煤 5500 指数",
+   "quote_date": "2026-11-17",
+   "price": "728.000000",
+   "source_ref": "",
+   "status": "confirmed",
+   "status_display": "已确认",
+   "created_at": "2026-11-23T00:36:45.647822+08:00",
+   "updated_at": "2026-11-23T00:36:45.647843+08:00"
+  }
+ },
+ {
+  "step": "2.4.6 行情 2026-11-20",
+  "method": "POST",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/quotes/",
+  "request": {
+   "quote_date": "2026-11-20",
+   "price": "730.000000",
+   "status": "confirmed"
+  },
+  "status": 201,
+  "response": {
+   "id": 6,
+   "index": 1,
+   "index_code": "DEMO-COAL-BSPI",
+   "index_name": "演示煤炭·环渤海动力煤 5500 指数",
+   "quote_date": "2026-11-20",
+   "price": "730.000000",
+   "source_ref": "",
+   "status": "confirmed",
+   "status_display": "已确认",
+   "created_at": "2026-11-23T00:36:46.620907+08:00",
+   "updated_at": "2026-11-23T00:36:46.620924+08:00"
+  }
+ },
+ {
+  "step": "2.5 采样均价预览",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/trade/indexes/1/sample/?start=2026-11-01&end=2026-11-30",
+  "request": null,
+  "status": 200,
+  "response": {
+   "index": 1,
+   "code": "DEMO-COAL-BSPI",
+   "start": "2026-11-01",
+   "end": "2026-11-30",
+   "average": "724.000000",
+   "quote_count": 6
+  }
+ },
+ {
+  "step": "2.6 协议价列表",
+  "method": "GET",
+  "url": "https://dev-mall.top66.net/api/trade/agreements/",
+  "request": null,
+  "status": 200,
+  "response": {
+   "count": 0,
+   "page": 1,
+   "page_size": 20,
+   "results": []
+  }
+ }
+]

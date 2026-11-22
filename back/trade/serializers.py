@@ -1,4 +1,6 @@
 """M6-1 大宗交易 T1 序列化：合同、价格、付款节点、定金与授信。"""
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from .models import (
@@ -718,6 +720,16 @@ class QualityStandardWriteSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True)
 
 
+class QualityStandardFromPresetSerializer(serializers.Serializer):
+    preset_key = serializers.CharField()
+    name = serializers.CharField(required=False, allow_blank=True)
+    version = serializers.CharField(required=False, allow_blank=True)
+    sku_id = serializers.IntegerField(required=False, allow_null=True)
+    category_id = serializers.IntegerField(required=False, allow_null=True)
+    is_active = serializers.BooleanField(required=False)
+    note = serializers.CharField(required=False, allow_blank=True)
+
+
 class QualityInspectionWriteSerializer(serializers.Serializer):
     delivery_order_id = serializers.IntegerField()
     standard_id = serializers.IntegerField(required=False, allow_null=True)
@@ -837,19 +849,27 @@ class FreightSettlementSerializer(serializers.ModelSerializer):
     currency_code = serializers.CharField(source='currency.code', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     payable_code = serializers.CharField(source='payable.code', read_only=True)
+    journal_no = serializers.CharField(source='journal.doc_no', read_only=True)
+    journal_doc_status = serializers.CharField(
+        source='journal.doc_status', read_only=True,
+    )
     transport_order_nos = serializers.SerializerMethodField()
 
     class Meta:
         model = FreightSettlement
         fields = [
             'id', 'doc_no', 'doc_date', 'carrier', 'carrier_name', 'currency',
-            'currency_code', 'period', 'amount', 'status', 'status_display',
-            'payable', 'payable_code', 'transport_orders', 'transport_order_nos',
+            'currency_code', 'period', 'amount', 'net_amount', 'tax_amount',
+            'tax_rate', 'is_tax_inclusive', 'conversion_rate',
+            'status', 'status_display',
+            'payable', 'payable_code', 'journal', 'journal_no', 'journal_doc_status',
+            'carrier_invoice_no', 'invoice_received_at',
+            'transport_orders', 'transport_order_nos',
             'confirmed_at', 'paid_at', 'note', 'created_at', 'updated_at',
         ]
         read_only_fields = [
-            'doc_no', 'amount', 'payable', 'transport_orders',
-            'confirmed_at', 'paid_at', 'created_at', 'updated_at',
+            'doc_no', 'amount', 'net_amount', 'tax_amount', 'payable', 'journal',
+            'transport_orders', 'confirmed_at', 'paid_at', 'created_at', 'updated_at',
         ]
 
     def get_transport_order_nos(self, obj):
@@ -864,6 +884,15 @@ class FreightSettlementWriteSerializer(serializers.Serializer):
     period = serializers.CharField(required=False, allow_blank=True)
     doc_date = serializers.DateField(required=False, allow_null=True)
     currency_id = serializers.IntegerField(required=False, allow_null=True)
+    tax_rate = serializers.DecimalField(
+        max_digits=6, decimal_places=4, required=False, allow_null=True,
+        min_value=Decimal('0'), max_value=Decimal('100'),
+    )
+    is_tax_inclusive = serializers.BooleanField(required=False)
+    conversion_rate = serializers.DecimalField(
+        max_digits=18, decimal_places=8, required=False, allow_null=True,
+        min_value=Decimal('0'),
+    )
     note = serializers.CharField(required=False, allow_blank=True)
 
 

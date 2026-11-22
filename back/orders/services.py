@@ -6,6 +6,7 @@
 主单为支付/聚合容器（不持商品），子单按商家持商品并承担履约与库存流水。
 """
 import logging
+import secrets
 from decimal import Decimal
 
 from django.db import transaction
@@ -15,7 +16,9 @@ from core.services import next_number
 from roles.data_scope import scope_kwargs
 from warehouse.models import Warehouse
 from warehouse.services import record_movement
-from .models import Channel, MallOrder, Order, OrderItem, OrderLog, OrderStatusHistory, Payment
+from .models import (
+    Channel, MallOrder, Order, OrderItem, OrderLog, OrderStatusHistory, Payment, StoreOrder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +121,32 @@ def _create_mall_receiver(order, channel_code, receiver):
     )
 
 
+def _generate_pickup_code():
+    """生成 6 位数字自提码（避免与在途自提单重复）。"""
+    for _ in range(20):
+        code = str(secrets.randbelow(900000) + 100000)
+        if not StoreOrder.objects.filter(
+            pickup_code=code, pickup_status__in=['pending', 'ready'],
+        ).exists():
+            return code
+    return f'{secrets.randbelow(10 ** 10):010d}'
+
+
+def _create_store_extension(order, channel_code, store, contact, pickup_code=None):
+    """门店渠道订单扩展：自提码 + 联系人（拆单时主/子单共用同一自提码）。"""
+    if channel_code != 'store' or store is None:
+        return None
+    contact = contact or {}
+    return StoreOrder.objects.create(
+        order=order,
+        store=store,
+        pickup_code=pickup_code or _generate_pickup_code(),
+        contact_name=contact.get('name', ''),
+        contact_phone=contact.get('phone', ''),
+        remark=contact.get('remark', ''),
+    )
+
+
 def _create_items_and_lock(order, item_snapshots, warehouse, user):
     """在指定订单下落订单项并写 sale_lock 流水（biz_ref 用该单自身编号）。"""
     for snap in item_snapshots:
@@ -199,11 +228,13 @@ def transition_order(order, to_status, operator=None, reason=''):
 
 def create_order(*, user, validated_items, channel_code='mall', receiver=None,
                  payment_method='', order_type='product', notes='',
-                 coupon_user_id=None, extra_fields=None):
+                 coupon_user_id=None, extra_fields=None,
+                 store=None, store_contact=None):
     """创建订单：取号 → 计价 → 分组合并/拆单 → 落单（渠道扩展）→ 库存锁定（sale_lock）。
 
     validated_items: [{product, sku, quantity}]（由序列化层校验商品状态/可用库存后传入）
     receiver: 商城渠道收货信息 dict（name/phone/province/city/district/detail/postal_code）
+    store/store_contact: 门店渠道自提门店与联系人 dict（name/phone/remark）
     拆单（P4-3）：商品归属含多个商家（含自营 None）时，主单为聚合容器、按商家拆子单；
     单组时保持原行为（主单即业务单，直接挂该商家）。
     """
@@ -212,6 +243,8 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
         raise ValueError(f'渠道 {channel_code} 不存在或未启用')
     if channel_code == 'mall' and not receiver:
         raise ValueError('商城渠道下单必须提供收货信息')
+    if channel_code == 'store' and store is None:
+        raise ValueError('门店渠道下单必须指定自提门店')
 
     order_number = next_number('sale_order')
 
@@ -251,6 +284,7 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
     merchant = None if split or not groups else next(iter(groups.values()))['merchant']
 
     extra_fields = extra_fields or {}
+    pickup_code = _generate_pickup_code() if channel_code == 'store' else None
 
     with transaction.atomic():
         order = Order.objects.create(
@@ -268,6 +302,7 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             **extra_fields,
         )
         _create_mall_receiver(order, channel_code, receiver)
+        _create_store_extension(order, channel_code, store, store_contact, pickup_code)
         if coupon_user is not None:
             from coupon.services import consume_coupon
 
@@ -294,6 +329,7 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
                     **scope_kwargs(Order),
                 )
                 _create_mall_receiver(sub, channel_code, receiver)
+                _create_store_extension(sub, channel_code, store, store_contact, pickup_code)
                 _create_items_and_lock(sub, group['items'], warehouse, user)
                 merchant_label = group['merchant'].name if group['merchant'] else '自营'
                 _log(sub, 'created', f'由主订单 {order_number} 自动拆单（{merchant_label}）', user)
@@ -398,6 +434,11 @@ def cancel_order(order, *, operator=None, reason=''):
                 transition_order(target, 'cancelled', operator=operator,
                                  reason=f'主订单 {order.order_number} 取消')
         transition_order(order, 'cancelled', operator=operator, reason=reason or '取消订单')
+        store_ext = getattr(order, 'store', None)
+        if store_ext is not None:
+            StoreOrder.objects.filter(pickup_code=store_ext.pickup_code).update(
+                pickup_status='cancelled',
+            )
         from coupon.services import restore_order_coupon
 
         restore_order_coupon(order)
@@ -413,6 +454,70 @@ def ship_order(order, *, operator=None, remark=''):
 def complete_order(order, *, operator=None, remark=''):
     """完成：confirmed/shipped → delivered。"""
     return transition_order(order, 'delivered', operator=operator, reason=remark or '订单完成')
+
+
+def _store_extension(order):
+    ext = getattr(order, 'store', None)
+    if ext is None:
+        raise ValueError('该订单不是门店渠道订单')
+    return ext
+
+
+def mark_store_order_ready(order, *, operator=None, remark=''):
+    """门店备货完成：confirmed → shipped（待自提），并落自提状态。幂等。"""
+    ext = _store_extension(order)
+    if ext.pickup_status in ('ready', 'picked_up'):
+        return ext
+    if order.status != 'confirmed':
+        raise ValueError(f'订单状态 {order.get_status_display()} 不允许备货完成')
+
+    subs = sorted(order.sub_orders.all(), key=lambda s: s.id)
+    with transaction.atomic():
+        for sub in subs:
+            if sub.status == 'confirmed':
+                transition_order(sub, 'shipped', operator=operator,
+                                 reason=remark or f'主订单 {order.order_number} 备货完成')
+        order.refresh_from_db(fields=['status'])
+        if order.status == 'confirmed':
+            transition_order(order, 'shipped', operator=operator, reason=remark or '门店备货完成')
+        now = timezone.now()
+        for target in fulfillment_orders(order):
+            target_ext = getattr(target, 'store', None)
+            if target_ext and target_ext.pickup_status not in ('ready', 'picked_up'):
+                target_ext.pickup_status = 'ready'
+                target_ext.ready_at = now
+                target_ext.save(update_fields=['pickup_status', 'ready_at'])
+    ext.refresh_from_db()
+    return ext
+
+
+def pickup_store_order(order, *, operator=None, remark=''):
+    """到店自提核销：shipped → delivered（已自提）。幂等。"""
+    ext = _store_extension(order)
+    if ext.pickup_status == 'picked_up':
+        return ext
+    if order.status != 'shipped':
+        raise ValueError(f'订单状态 {order.get_status_display()} 不允许自提核销')
+
+    subs = sorted(order.sub_orders.all(), key=lambda s: s.id)
+    now = timezone.now()
+    with transaction.atomic():
+        for sub in subs:
+            if sub.status == 'shipped':
+                transition_order(sub, 'delivered', operator=operator,
+                                 reason=remark or f'主订单 {order.order_number} 自提核销')
+        order.refresh_from_db(fields=['status'])
+        if order.status == 'shipped':
+            transition_order(order, 'delivered', operator=operator, reason=remark or '到店自提核销')
+        for target in fulfillment_orders(order):
+            target_ext = getattr(target, 'store', None)
+            if target_ext and target_ext.pickup_status != 'picked_up':
+                target_ext.pickup_status = 'picked_up'
+                target_ext.picked_up_at = now
+                target_ext.picked_up_by = operator
+                target_ext.save(update_fields=['pickup_status', 'picked_up_at', 'picked_up_by'])
+    ext.refresh_from_db()
+    return ext
 
 
 def refund_order(order, *, operator=None, reason=''):

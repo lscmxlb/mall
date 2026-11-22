@@ -223,4 +223,9 @@ class GlobalAPIPermissionMiddleware:
             '/api/trade/weighbridge/callback/',  # M6-2 地磅回调（视图内校验 X-Weigh-Token）
             '/console/api/auth/login/',  # 平台控制台登录（其余 /console/ 一律 Token）
         )
-        return any(path.startswith(p) for p in public_paths)
+        if any(path.startswith(p) for p in public_paths):
+            return True
+        # 门店 C 端（门店列表/详情/门店商品）公开读取；/api/store/admin/ 仍需认证
+        if path.startswith('/api/store/') and not path.startswith('/api/store/admin/'):
+            return True
+        return False

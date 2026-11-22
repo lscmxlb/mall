@@ -142,6 +142,56 @@ class MallOrder(models.Model):
         return f'{self.order.order_number} - {self.receiver_name} {self.receiver_phone}'
 
 
+class StoreOrder(models.Model):
+    """门店渠道订单扩展（D16/D17：门店档案 + 到店自提）。
+
+    订单核心 `channel=store`；本表承载门店、自提码与备货/核销状态。
+    履约映射：支付成功=待备货；门店备货完成 shipped=待自提；核销后 delivered=已自提。
+    """
+    PICKUP_STATUS_CHOICES = [
+        ('pending', '待备货'),
+        ('ready', '待自提'),
+        ('picked_up', '已自提'),
+        ('cancelled', '已取消'),
+    ]
+
+    order = models.OneToOneField(
+        Order, on_delete=models.CASCADE, related_name='store', verbose_name='订单',
+    )
+    store = models.ForeignKey(
+        'store.Store', on_delete=models.PROTECT,
+        related_name='orders', verbose_name='自提门店',
+    )
+    pickup_code = models.CharField(
+        max_length=16, db_index=True, verbose_name='自提码',
+        help_text='到店核销凭据（同一主单拆单时子单共用）',
+    )
+    pickup_status = models.CharField(
+        max_length=20, choices=PICKUP_STATUS_CHOICES, default='pending', verbose_name='自提状态',
+    )
+    contact_name = models.CharField(max_length=100, blank=True, default='', verbose_name='自提人')
+    contact_phone = models.CharField(max_length=20, blank=True, default='', verbose_name='联系电话')
+    remark = models.CharField(max_length=255, blank=True, default='', verbose_name='自提备注')
+    ready_at = models.DateTimeField(null=True, blank=True, verbose_name='备货完成时间')
+    picked_up_at = models.DateTimeField(null=True, blank=True, verbose_name='自提核销时间')
+    picked_up_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='store_pickups', verbose_name='核销操作人',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        verbose_name = '门店订单扩展'
+        verbose_name_plural = '门店订单扩展'
+        indexes = [
+            models.Index(fields=['store', 'pickup_status']),
+            models.Index(fields=['pickup_code']),
+        ]
+
+    def __str__(self):
+        return f'{self.order.order_number} - {self.store.name} - {self.get_pickup_status_display()}'
+
+
 class Payment(models.Model):
     """支付记录"""
     STATUS_CHOICES = [

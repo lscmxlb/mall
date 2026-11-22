@@ -114,6 +114,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     contract = serializers.SerializerMethodField()
     receiver = serializers.SerializerMethodField()
     shipping_address = serializers.SerializerMethodField()
+    store = serializers.SerializerMethodField()
     review = serializers.SerializerMethodField()
     aftersale = serializers.SerializerMethodField()
 
@@ -126,7 +127,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'total_amount', 'discount_amount', 'final_amount',
             'payment_method', 'notes', 'merchant_remark',
             'appointment_time', 'service_address', 'latitude', 'longitude', 'distance',
-            'receiver', 'shipping_address',
+            'receiver', 'shipping_address', 'store',
             'items', 'sub_orders', 'payments', 'refunds', 'contract',
             'review', 'aftersale',
             'created_at', 'updated_at',
@@ -192,6 +193,37 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         mall = getattr(obj, 'mall', None)
         return mall.full_address if mall else ''
 
+    def get_store(self, obj):
+        """门店渠道自提信息（自提码/备货状态/门店地址）。"""
+        ext = getattr(obj, 'store', None)
+        if ext is None:
+            return None
+        store = ext.store
+        pickup_status = ext.pickup_status
+        # 订单取消是唯一事实源：自提状态兜底同步展示
+        if obj.status == 'cancelled' and pickup_status != 'picked_up':
+            pickup_status = 'cancelled'
+        return {
+            'store_id': store.id,
+            'store_name': store.name,
+            'store_code': store.code,
+            'phone': store.phone,
+            'business_hours': store.business_hours,
+            'address': ' '.join(
+                p for p in [store.province, store.city, store.district, store.address] if p
+            ),
+            'pickup_code': ext.pickup_code,
+            'pickup_status': pickup_status,
+            'pickup_status_display': dict(ext.PICKUP_STATUS_CHOICES).get(
+                pickup_status, pickup_status,
+            ),
+            'contact_name': ext.contact_name,
+            'contact_phone': ext.contact_phone,
+            'remark': ext.remark,
+            'ready_at': ext.ready_at,
+            'picked_up_at': ext.picked_up_at,
+        }
+
     def get_review(self, obj):
         """当前用户对该订单的评价（供 C 端订单页显示去评价/已评价）。"""
         request = self.context.get('request')
@@ -239,6 +271,10 @@ class OrderCreateSerializer(serializers.ModelSerializer):
     receiver = serializers.DictField(write_only=True, required=False)
     shipping_address = serializers.CharField(write_only=True, required=False, allow_blank=True)
     billing_address = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    store_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    contact_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    contact_phone = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    pickup_remark = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
     class Meta:
         model = Order
@@ -246,15 +282,55 @@ class OrderCreateSerializer(serializers.ModelSerializer):
             'order_type', 'payment_method', 'notes',
             'items', 'city', 'coupon_user_id', 'channel_code',
             'receiver', 'shipping_address', 'billing_address',
+            'store_id', 'contact_name', 'contact_phone', 'pickup_remark',
             'appointment_time', 'service_address', 'latitude', 'longitude',
         ]
 
+    def _channel_code(self):
+        data = self.initial_data or {}
+        return (data.get('channel_code') or 'mall').strip()
+
+    def _resolve_store(self):
+        """门店渠道：校验门店存在、营业中且支持自提。"""
+        from store.models import Store
+
+        store_id = (self.initial_data or {}).get('store_id')
+        if not store_id:
+            raise serializers.ValidationError('门店渠道下单必须指定自提门店')
+        store = Store.objects.filter(pk=store_id).first()
+        if store is None:
+            raise serializers.ValidationError('自提门店不存在')
+        if store.status != 'open':
+            raise serializers.ValidationError(f'门店「{store.name}」当前未营业')
+        if not store.is_pickup_point:
+            raise serializers.ValidationError(f'门店「{store.name}」不支持自提')
+        return store
+
+    def validate(self, attrs):
+        if attrs.get('channel_code', 'mall') == 'store':
+            store = self._resolve_store()
+            self._store = store
+            name = (attrs.get('contact_name') or '').strip()
+            phone = (attrs.get('contact_phone') or '').strip()
+            if not name:
+                raise serializers.ValidationError({'contact_name': '请填写自提人姓名'})
+            if not phone:
+                raise serializers.ValidationError({'contact_phone': '请填写联系电话'})
+        return attrs
+
     def validate_items(self, items_data):
-        """验证订单项：检查商品/规格存在性、状态、可用库存（SKU 口径）"""
+        """验证订单项：检查商品/规格存在性、状态、可用库存（SKU 口径）
+
+        渠道门禁：商城看 mall_listing，门店看该门店的 StoreListing。
+        """
         from products.models import Product, Sku
         from warehouse.services import available_stock
         validated_items = []
         errors = []
+
+        channel_code = self._channel_code()
+        store = self._resolve_store() if channel_code == 'store' else None
+        self._store = store
 
         for idx, item in enumerate(items_data):
             product_id = item.get('product_id')
@@ -273,14 +349,20 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 errors.append(f'商品ID {product_id} 不存在')
                 continue
 
-            # 检查商品状态与商城 listing（P4-1：发布 + 在售双门禁）
             if product.status != 'published':
                 errors.append(f'商品「{product.title}」已下架')
                 continue
-            listing = getattr(product, 'mall_listing', None)
-            if listing is None or listing.status != 'on_sale':
-                errors.append(f'商品「{product.title}」已下架')
-                continue
+
+            if channel_code == 'store':
+                if not product.store_listings.filter(store=store, status='on_sale').exists():
+                    errors.append(f'商品「{product.title}」未在该门店上架')
+                    continue
+            else:
+                # 检查商品状态与商城 listing（P4-1：发布 + 在售双门禁）
+                listing = getattr(product, 'mall_listing', None)
+                if listing is None or listing.status != 'on_sale':
+                    errors.append(f'商品「{product.title}」已下架')
+                    continue
 
             # 解析 SKU：显式指定或回退默认 SKU（无规格商品）
             sku = None
@@ -326,13 +408,29 @@ class OrderCreateSerializer(serializers.ModelSerializer):
         receiver = validated_data.pop('receiver', None)
         shipping_address = validated_data.pop('shipping_address', '')
         billing_address = validated_data.pop('billing_address', '')
+        store_id = validated_data.pop('store_id', None)
+        contact_name = validated_data.pop('contact_name', '')
+        contact_phone = validated_data.pop('contact_phone', '')
+        pickup_remark = validated_data.pop('pickup_remark', '')
         user = self.context['request'].user
 
-        # 兼容旧前端：无结构化 receiver 时用字符串地址兜底
-        if receiver is None and (shipping_address or billing_address):
-            receiver = {'detail': shipping_address or billing_address}
-        if receiver is not None and billing_address:
-            receiver.setdefault('billing_address', billing_address)
+        store = None
+        store_contact = None
+        if channel_code == 'store':
+            from store.models import Store
+
+            store = getattr(self, '_store', None) or Store.objects.get(pk=store_id)
+            store_contact = {
+                'name': contact_name,
+                'phone': contact_phone,
+                'remark': pickup_remark,
+            }
+        else:
+            # 兼容旧前端：无结构化 receiver 时用字符串地址兜底
+            if receiver is None and (shipping_address or billing_address):
+                receiver = {'detail': shipping_address or billing_address}
+            if receiver is not None and billing_address:
+                receiver.setdefault('billing_address', billing_address)
 
         try:
             return create_order(
@@ -341,6 +439,8 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 channel_code=channel_code,
                 receiver=receiver,
                 coupon_user_id=coupon_user_id,
+                store=store,
+                store_contact=store_contact,
                 **validated_data,
             )
         except ValueError as e:

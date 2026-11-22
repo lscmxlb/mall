@@ -452,11 +452,22 @@ export const interactionApi = {
 
 // Store API (P2)
 export const storeApi = {
-  list: () => apiClient.get('/store/list/'),
+  list: (params?: Record<string, any>) => apiClient.get('/store/list/', params),
   listAdmin: () => apiClient.get('/store/admin/list/'),
   create: (data: any) => apiClient.post('/store/admin/create/', data),
   update: (id: number, data: any) => apiClient.put(`/store/admin/${id}/update/`, data),
   delete: (id: number) => apiClient.delete(`/store/admin/${id}/delete/`),
+  // 门店商品（StoreListing）
+  adminProducts: (storeId: number, params?: Record<string, any>) =>
+    apiClient.get(`/store/admin/${storeId}/products/`, params),
+  toggleListing: (storeId: number, data: { product_id: number; status: 'on_sale' | 'off_sale' }) =>
+    apiClient.post(`/store/admin/${storeId}/listings/toggle/`, data),
+  // 门店订单与自提核销
+  adminOrders: (params?: Record<string, any>) => apiClient.get('/store/admin/orders/', params),
+  markReady: (orderId: number, data?: { remark?: string }) =>
+    apiClient.post(`/orders/${orderId}/store/ready/`, data || {}),
+  confirmPickup: (orderId: number, data?: { remark?: string }) =>
+    apiClient.post(`/orders/${orderId}/store/pickup/`, data || {}),
 };
 
 // Orders P2 API

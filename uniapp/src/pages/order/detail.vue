@@ -6,6 +6,25 @@
       <text class="status-desc">{{ statusDesc(order.status) }}</text>
     </view>
 
+    <!-- 门店自提信息 -->
+    <view v-if="order.store" class="section store-section">
+      <view class="store-head">
+        <text class="store-name">{{ order.store.store_name }}</text>
+        <text class="store-status">{{ order.store.pickup_status_display }}</text>
+      </view>
+      <view v-if="order.store.pickup_status !== 'cancelled'" class="pickup-box">
+        <text class="pickup-label">{{ $t("自提码") }}</text>
+        <text class="pickup-code">{{ order.store.pickup_code }}</text>
+      </view>
+      <text class="store-line">📍 {{ order.store.address }}</text>
+      <text class="store-line">🕘 {{ order.store.business_hours }}</text>
+      <text v-if="order.store.contact_name" class="store-line">
+        👤 {{ order.store.contact_name }} {{ order.store.contact_phone }}
+      </text>
+      <text v-if="order.store.remark" class="store-line">📝 {{ order.store.remark }}</text>
+      <text class="store-hint">{{ pickupHint }}</text>
+    </view>
+
     <!-- 商品信息 -->
     <view class="section">
       <view class="section-title">{{ $t("商品信息") }}</view>
@@ -123,7 +142,7 @@
         <view v-if="canApplyAftersale" class="bottom-btn outline" @click="goApplyAftersale">
           {{ order.aftersale ? $t("再次申请") : $t("申请售后") }}
         </view>
-        <view v-if="order.status === 'shipped'" class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">
+        <view v-if="order.status === 'shipped' && order.channel_code !== 'store'" class="bottom-btn primary" :class="{ disabled: acting }" @click="handleConfirm">
           {{ $t("确认收货") }}
         </view>
         <template v-else-if="order.status === 'delivered'">
@@ -184,8 +203,24 @@ async function load() {
 }
 
 function statusDesc(status: string): string {
+  if (order.value?.channel_code === 'store') {
+    if (status === 'confirmed') return t('门店正在备货');
+    if (status === 'shipped') return t('请携带自提码到店提货');
+    if (status === 'delivered') return t('自提已完成');
+  }
   return STATUS_DESCS[status] ? t(STATUS_DESCS[status]) : '';
 }
+
+const pickupHint = computed(() => {
+  const ext = order.value?.store;
+  if (!ext) return '';
+  if (ext.pickup_status === 'cancelled') return t('订单已取消，无需到店');
+  if (ext.pickup_status === 'picked_up') return t('商品已提走，感谢您的光临');
+  if (ext.pickup_status === 'ready') return t('门店已备货完成，请携带自提码到店提货');
+  return order.value?.status === 'pending'
+    ? t('完成支付后门店将为您备货')
+    : t('门店备货中，完成后会通知您');
+});
 
 function specText(item: OrderItem): string {
   return (item.specs_snapshot || [])
@@ -509,5 +544,59 @@ function handleConfirm() {
 .ph-title {
   font-size: 30rpx;
   color: #999;
+}
+.store-section {
+  border: 2rpx solid #ffe0d0;
+  background: #fffaf7;
+}
+.store-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.store-name {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #333;
+}
+.store-status {
+  font-size: 22rpx;
+  color: #ff5000;
+  background: #fff2ec;
+  padding: 4rpx 14rpx;
+  border-radius: 16rpx;
+}
+.pickup-box {
+  display: flex;
+  align-items: baseline;
+  margin: 18rpx 0 6rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 12rpx;
+  background: #fff;
+  border: 1rpx dashed #ffb08a;
+}
+.pickup-label {
+  font-size: 24rpx;
+  color: #666;
+  margin-right: 18rpx;
+}
+.pickup-code {
+  font-size: 44rpx;
+  font-weight: 700;
+  letter-spacing: 6rpx;
+  color: #ff5000;
+}
+.store-line {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #666;
+  line-height: 34rpx;
+}
+.store-hint {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 22rpx;
+  color: #ff5000;
 }
 </style>

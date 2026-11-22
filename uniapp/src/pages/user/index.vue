@@ -17,7 +17,10 @@
 
     <view class="menu">
       <view v-for="item in profileMenus" :key="item.key" class="menu-item" @click="onMenu(item)">
-        <text>{{ item.label }}</text>
+        <view class="menu-label">
+          <text>{{ item.label }}</text>
+          <text v-if="item.badge" class="menu-badge">{{ item.badge > 99 ? '99+' : item.badge }}</text>
+        </view>
         <text class="arrow">›</text>
       </view>
       <view v-if="i18nState.languages.length > 1" class="menu-item" @click="chooseLanguage">
@@ -42,16 +45,32 @@ import { refreshCartBadge } from '@/store/cart';
 import { i18nState, setLocale, t } from '@/i18n';
 import { appnavApi, type AppNavItem } from '@/api/appnav';
 import { applyTabbarConfig } from '@/store/appnav';
+import { messageApi } from '@/api/message';
+import { openSiteLink } from '@/utils/siteLink';
 
 interface ProfileMenu {
   key: string;
   label: string;
-  action: 'orders' | 'addresses' | 'coupons' | 'myCoupons' | 'aftersale' | 'reviews' | 'erp' | 'nav';
+  action:
+    | 'orders'
+    | 'addresses'
+    | 'coupons'
+    | 'myCoupons'
+    | 'aftersale'
+    | 'reviews'
+    | 'favorites'
+    | 'messages'
+    | 'stores'
+    | 'erp'
+    | 'nav';
   nav?: AppNavItem;
+  badge?: number;
 }
 
 const centerNavs = ref<AppNavItem[]>([]);
+const unreadMessages = ref(0);
 const erpMenu: ProfileMenu = { key: 'erp', label: '商家工作台', action: 'erp' };
+const storeMenu: ProfileMenu = { key: 'stores', label: '附近门店', action: 'stores' };
 const couponMenus: ProfileMenu[] = [
   { key: 'coupons', label: '领券中心', action: 'coupons' },
   { key: 'myCoupons', label: '我的优惠券', action: 'myCoupons' },
@@ -60,6 +79,10 @@ const serviceMenus: ProfileMenu[] = [
   { key: 'aftersale', label: '我的售后', action: 'aftersale' },
   { key: 'reviews', label: '我的评价', action: 'reviews' },
 ];
+const personalMenus = computed<ProfileMenu[]>(() => [
+  { key: 'favorites', label: t('我的收藏'), action: 'favorites' },
+  { key: 'messages', label: t('消息中心'), action: 'messages', badge: unreadMessages.value },
+]);
 const profileMenus = computed<ProfileMenu[]>(() => {
   if (centerNavs.value.length) {
     return [
@@ -71,6 +94,8 @@ const profileMenus = computed<ProfileMenu[]>(() => {
         nav,
       })),
       ...couponMenus.map((item) => ({ ...item, label: t(item.label) })),
+      ...personalMenus.value,
+      { ...storeMenu, label: t(storeMenu.label) },
       ...serviceMenus.map((item) => ({ ...item, label: t(item.label) })),
     ];
   }
@@ -79,6 +104,8 @@ const profileMenus = computed<ProfileMenu[]>(() => {
     { key: 'orders', label: t('我的订单'), action: 'orders' },
     { key: 'addresses', label: t('收货地址'), action: 'addresses' },
     ...couponMenus.map((item) => ({ ...item, label: t(item.label) })),
+    ...personalMenus.value,
+    { ...storeMenu, label: t(storeMenu.label) },
     ...serviceMenus.map((item) => ({ ...item, label: t(item.label) })),
   ];
 });
@@ -95,7 +122,21 @@ const currentLanguageName = computed(
 onShow(() => {
   refreshCartBadge();
   loadCenterNavs();
+  loadUnreadMessages();
 });
+
+async function loadUnreadMessages() {
+  if (!authState.token) {
+    unreadMessages.value = 0;
+    return;
+  }
+  try {
+    const res = await messageApi.list({ page: 1, page_size: 1 });
+    unreadMessages.value = res.unread || 0;
+  } catch {
+    unreadMessages.value = 0;
+  }
+}
 
 async function loadCenterNavs() {
   try {
@@ -134,6 +175,18 @@ function onMenu(item: ProfileMenu) {
     goReviews();
     return;
   }
+  if (item.action === 'stores') {
+    goStores();
+    return;
+  }
+  if (item.action === 'favorites') {
+    goFavorites();
+    return;
+  }
+  if (item.action === 'messages') {
+    goMessages();
+    return;
+  }
   const nav = item.nav;
   if (!nav) return;
   if (nav.need_login && !requireLogin()) return;
@@ -153,12 +206,7 @@ function openNav(nav: AppNavItem) {
     });
     return;
   }
-  const tabPages = ['/pages/index/index', '/pages/category/index', '/pages/cart/index', '/pages/user/index'];
-  if (tabPages.includes(nav.target_path.split('?')[0])) {
-    uni.switchTab({ url: nav.target_path.split('?')[0] });
-  } else {
-    uni.navigateTo({ url: nav.target_path });
-  }
+  openSiteLink(nav.target_path);
 }
 
 function chooseLanguage() {
@@ -208,6 +256,20 @@ function goAftersales() {
 function goReviews() {
   if (!requireLogin()) return;
   uni.navigateTo({ url: '/pages/review/mine' });
+}
+
+function goStores() {
+  uni.navigateTo({ url: '/pages/store/list' });
+}
+
+function goFavorites() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/favorite/list' });
+}
+
+function goMessages() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/message/list' });
 }
 
 function todo(name: string) {
@@ -285,6 +347,22 @@ function logout() {
 }
 .menu-item:last-child {
   border-bottom: none;
+}
+.menu-label {
+  display: flex;
+  align-items: center;
+}
+.menu-badge {
+  margin-left: 12rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 16rpx;
+  background: #ff5000;
+  color: #fff;
+  font-size: 20rpx;
+  line-height: 32rpx;
+  text-align: center;
 }
 .arrow {
   color: #ccc;

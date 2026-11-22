@@ -1461,6 +1461,86 @@ def poll_weighbridge(device, *, delivery_order, ticket_no='', operator=None):
 
 QUALITY_DIRECTIONS = ('higher', 'lower')
 
+# 行业常用质检指标模板（BULK_TRADE_SPEC §12 #3）：仅作为新建标准时的默认值，
+# 租户可在此基础上修改阈值与奖罚率，模型仍以 QualityStandard.indicators 为准。
+QUALITY_TEMPLATE_PRESETS = (
+    {
+        'key': 'coal_power',
+        'name': '动力煤（行业模板）',
+        'description': '热值、灰分、硫分、全水分四项，按行业常用区间与奖罚率预设',
+        'indicators': [
+            {
+                'code': 'qnet_ar', 'name': '收到基低位发热量', 'unit': 'kcal/kg',
+                'min': '5000', 'max': None, 'target': '5500',
+                'direction': 'higher', 'penalty_rate': '5', 'bonus_rate': '2',
+            },
+            {
+                'code': 'ash', 'name': '灰分', 'unit': '%',
+                'min': None, 'max': '15', 'target': '10',
+                'direction': 'lower', 'penalty_rate': '3', 'bonus_rate': '1',
+            },
+            {
+                'code': 'sulfur', 'name': '全硫', 'unit': '%',
+                'min': None, 'max': '1', 'target': '0.6',
+                'direction': 'lower', 'penalty_rate': '5', 'bonus_rate': '1',
+            },
+            {
+                'code': 'moisture', 'name': '全水分', 'unit': '%',
+                'min': None, 'max': '12', 'target': '8',
+                'direction': 'lower', 'penalty_rate': '2', 'bonus_rate': '0',
+            },
+        ],
+    },
+    {
+        'key': 'agri_grain',
+        'name': '农产品（谷物模板）',
+        'description': '水分、杂质、容重三项，按谷物收购常用区间与奖罚率预设',
+        'indicators': [
+            {
+                'code': 'moisture', 'name': '水分', 'unit': '%',
+                'min': None, 'max': '14', 'target': '13',
+                'direction': 'lower', 'penalty_rate': '2', 'bonus_rate': '0.5',
+            },
+            {
+                'code': 'impurity', 'name': '杂质', 'unit': '%',
+                'min': None, 'max': '1', 'target': '0.5',
+                'direction': 'lower', 'penalty_rate': '1.5', 'bonus_rate': '0.5',
+            },
+            {
+                'code': 'bulk_density', 'name': '容重', 'unit': 'g/L',
+                'min': '680', 'max': None, 'target': '720',
+                'direction': 'higher', 'penalty_rate': '2', 'bonus_rate': '1',
+            },
+        ],
+    },
+)
+
+
+def list_quality_template_presets():
+    """返回内置行业模板的深拷贝，避免调用方修改全局配置。"""
+    return [
+        {
+            'key': preset['key'],
+            'name': preset['name'],
+            'description': preset['description'],
+            'indicators': [dict(row) for row in preset['indicators']],
+        }
+        for preset in QUALITY_TEMPLATE_PRESETS
+    ]
+
+
+def get_quality_template_preset(key):
+    key = (key or '').strip()
+    for preset in QUALITY_TEMPLATE_PRESETS:
+        if preset['key'] == key:
+            return {
+                'key': preset['key'],
+                'name': preset['name'],
+                'description': preset['description'],
+                'indicators': [dict(row) for row in preset['indicators']],
+            }
+    raise ValueError(f'未知的质检模板：{key or "空"}')
+
 
 def validate_quality_indicators(indicators):
     """校验指标模板结构；返回规范化后的列表。"""
@@ -1530,6 +1610,19 @@ def create_quality_standard(*, name, version='1.0', indicators=None, sku=None,
         indicators=validate_quality_indicators(indicators),
         is_active=is_active, note=note, org=scope_kwargs(QualityStandard, operator).get('org'),
         created_by=operator,
+    )
+
+
+def create_quality_standard_from_preset(preset_key, *, name=None, version='1.0',
+                                        sku=None, category=None, is_active=True,
+                                        note='', operator=None):
+    """按行业模板创建质检标准；生成后仍可按普通标准编辑阈值与奖罚率。"""
+    preset = get_quality_template_preset(preset_key)
+    return create_quality_standard(
+        name=name or preset['name'], version=version,
+        indicators=preset['indicators'], sku=sku, category=category,
+        is_active=is_active, note=note or preset['description'],
+        operator=operator,
     )
 
 
@@ -2029,9 +2122,35 @@ def apply_settlement_action(settlement, action, operator=None):
 # T3 运费结算
 # ---------------------------------------------------------------------------
 
+FREIGHT_DEFAULT_TAX_RATE = Decimal('9')
+
+
+def split_freight_tax(total, tax_rate=FREIGHT_DEFAULT_TAX_RATE,
+                      is_tax_inclusive=True):
+    """拆分运费不含税金额与进项税额，返回 (不含税, 税额, 价税合计)。
+
+    含税口径：派车单运费即为应付总额，倒算不含税与税额；
+    不含税口径：派车单运费为净额，另加税额形成应付总额。
+    """
+    total = q_money(total)
+    if total < 0:
+        raise ValueError('运费金额不能为负')
+    rate = dec(tax_rate or 0)
+    if rate < 0 or rate > 100:
+        raise ValueError('运费税率须在 0–100 之间')
+    if rate == 0:
+        return total, Decimal('0'), total
+    if is_tax_inclusive:
+        net = q_money(total / (Decimal('1') + rate / Decimal('100')))
+        return net, q_money(total - net), total
+    tax = q_money(total * rate / Decimal('100'))
+    return total, tax, q_money(total + tax)
+
+
 @transaction.atomic
 def create_freight_settlement(carrier, transport_orders, *, period='', doc_date=None,
-                              currency=None, note='', operator=None):
+                              currency=None, tax_rate=None, is_tax_inclusive=None,
+                              conversion_rate=None, note='', operator=None):
     validate_carrier(carrier)
     orders = list(
         TransportOrder.objects.select_for_update().select_related(
@@ -2063,27 +2182,92 @@ def create_freight_settlement(carrier, transport_orders, *, period='', doc_date=
     total = q_money(total)
     if total <= 0:
         raise ValueError('运费合计必须大于 0')
+    if tax_rate is None:
+        tax_rate = FREIGHT_DEFAULT_TAX_RATE
+    if is_tax_inclusive is None:
+        is_tax_inclusive = True
+    net_amount, tax_amount, gross_amount = split_freight_tax(
+        total, tax_rate, is_tax_inclusive,
+    )
     doc_date = doc_date or timezone.localdate()
     period = (period or doc_date.strftime('%Y-%m')).strip()
     if FreightSettlement.objects.filter(carrier=carrier, period=period).exclude(
         status=FreightSettlement.Status.VOIDED,
     ).exists():
         raise ValueError(f'承运商 {carrier.name} 在结算期 {period} 已有运费结算单')
-    currency = currency or orders[0].delivery_order.contract.currency
+    contract = orders[0].delivery_order.contract
+    currency = currency or contract.currency
+    if conversion_rate is None:
+        conversion_rate = contract.conversion_rate or 1
     settlement = FreightSettlement.objects.create(
         doc_no=next_number('trade_freight'), doc_date=doc_date, carrier=carrier,
-        currency=currency, period=period, amount=total, note=note,
+        currency=currency, period=period, amount=gross_amount,
+        tax_rate=dec(tax_rate), is_tax_inclusive=bool(is_tax_inclusive),
+        net_amount=net_amount, tax_amount=tax_amount,
+        conversion_rate=conversion_rate or 1, note=note,
         created_by=operator, **scope_kwargs(FreightSettlement, operator),
     )
     settlement.transport_orders.set(orders)
     return settlement
 
 
+def _post_freight_journal(settlement, operator=None):
+    """运费确认过账：借 销售费用—运输费 + 借 进项税 / 贷 应付账款。"""
+    from accounting.closing import _post_journal
+    from accounting.models import SchemaDefaultAccount
+    from accounting.services import default_schema, period_for_date, resolve_account
+
+    schema = default_schema()
+    net = q_money(settlement.net_amount)
+    tax = q_money(settlement.tax_amount)
+    gross = q_money(settlement.amount)
+    if net <= 0 and tax <= 0:
+        raise ValueError('运费不含税金额与税额不能同时为 0')
+    if q_money(net + tax) != gross:
+        raise ValueError('运费不含税金额与税额之和必须等于含税金额')
+    freight_account = resolve_account(
+        schema, SchemaDefaultAccount.Key.FREIGHT_EXPENSE,
+    )
+    payable_account = resolve_account(
+        schema, SchemaDefaultAccount.Key.PAYABLE,
+    )
+    description = f'大宗运费结算 {settlement.doc_no}（{settlement.carrier.name}）'
+    lines = []
+    if net > 0:
+        lines.append({
+            'account': freight_account, 'debit': net,
+            'description': description, 'partner': settlement.carrier,
+            'org': settlement.org,
+        })
+    if tax > 0:
+        tax_account = resolve_account(
+            schema, SchemaDefaultAccount.Key.TAX_INPUT,
+        )
+        lines.append({
+            'account': tax_account, 'debit': tax,
+            'description': f'{description} 进项税', 'partner': settlement.carrier,
+            'org': settlement.org,
+        })
+    lines.append({
+        'account': payable_account, 'credit': gross,
+        'description': description, 'partner': settlement.carrier,
+        'org': settlement.org,
+    })
+    period = period_for_date(settlement.doc_date)
+    return _post_journal(
+        schema=schema, period=period, doc_date=settlement.doc_date,
+        description=f'[运费] {description}', lines=lines, operator=operator,
+        currency=settlement.currency,
+        conversion_rate=settlement.conversion_rate or 1,
+    )
+
+
+@transaction.atomic
 def confirm_freight_settlement(settlement, operator=None):
     from finance.models import Payable
 
     settlement = FreightSettlement.objects.select_for_update().select_related(
-        'carrier', 'currency',
+        'carrier', 'currency', 'org',
     ).get(pk=settlement.pk)
     if settlement.status != FreightSettlement.Status.DRAFT:
         raise ValueError('只有草稿状态的运费结算可以确认')
@@ -2099,9 +2283,13 @@ def confirm_freight_settlement(settlement, operator=None):
             note=f'大宗运费结算 {settlement.doc_no}',
         )
         settlement.payable = payable
+    if settlement.journal_id is None:
+        settlement.journal = _post_freight_journal(settlement, operator=operator)
     settlement.status = FreightSettlement.Status.CONFIRMED
     settlement.confirmed_at = timezone.now()
-    settlement.save(update_fields=['payable', 'status', 'confirmed_at', 'updated_at'])
+    settlement.save(update_fields=[
+        'payable', 'journal', 'status', 'confirmed_at', 'updated_at',
+    ])
     TransportOrder.objects.filter(pk__in=[o.pk for o in orders]).update(
         status=TransportOrder.Status.SETTLED, settled_at=timezone.now(),
     )
@@ -2118,7 +2306,9 @@ def pay_freight_settlement(settlement, operator=None):
     return settlement
 
 
+@transaction.atomic
 def void_freight_settlement(settlement, operator=None):
+    from accounting.models import Journal
     from finance.models import Payable
 
     settlement = FreightSettlement.objects.select_for_update().get(pk=settlement.pk)
@@ -2133,6 +2323,13 @@ def void_freight_settlement(settlement, operator=None):
         if payable is not None:
             payable.delete()
         settlement.payable = None
+    if settlement.journal_id:
+        journal = Journal._base_manager.filter(pk=settlement.journal_id).first()
+        if journal is not None and journal.doc_status not in (
+            DocStatus.REVERSED, DocStatus.VOIDED,
+        ):
+            # 走单据引擎：冲销 Fact + 凭证 doc_status 置 REVERSED
+            apply_action(journal, DocAction.REVERSE, operator=operator)
     settlement.transport_orders.exclude(
         status=TransportOrder.Status.CANCELLED,
     ).update(status=TransportOrder.Status.DELIVERED, settled_at=None)
@@ -2141,7 +2338,39 @@ def void_freight_settlement(settlement, operator=None):
     return settlement
 
 
-def apply_freight_action(settlement, action, operator=None):
+def record_freight_invoice(settlement, *, invoice_no, received_at=None,
+                           operator=None):
+    """登记承运商单独开具的运输服务发票（仅作票据留痕，不重复过账）。"""
+    invoice_no = (invoice_no or '').strip()
+    if not invoice_no:
+        raise ValueError('承运商发票号不能为空')
+    if isinstance(received_at, str):
+        from django.utils.dateparse import parse_datetime
+
+        received_at = parse_datetime(received_at)
+        if received_at is None:
+            raise ValueError('收票时间格式错误')
+    settlement = FreightSettlement.objects.select_for_update().get(pk=settlement.pk)
+    if settlement.status not in (
+        FreightSettlement.Status.CONFIRMED, FreightSettlement.Status.PAID,
+    ):
+        raise ValueError('只有已确认/已支付的运费结算可以登记承运商发票')
+    duplicated = FreightSettlement.objects.filter(
+        carrier_id=settlement.carrier_id, carrier_invoice_no=invoice_no,
+    ).exclude(pk=settlement.pk).exclude(
+        status=FreightSettlement.Status.VOIDED,
+    ).exists()
+    if duplicated:
+        raise ValueError(f'承运商发票号 {invoice_no} 已被其他运费结算登记')
+    settlement.carrier_invoice_no = invoice_no
+    settlement.invoice_received_at = received_at or timezone.now()
+    settlement.save(update_fields=[
+        'carrier_invoice_no', 'invoice_received_at', 'updated_at',
+    ])
+    return settlement
+
+
+def apply_freight_action(settlement, action, operator=None, **payload):
     action = (action or '').strip()
     if action == 'confirm':
         return confirm_freight_settlement(settlement, operator=operator)
@@ -2149,6 +2378,11 @@ def apply_freight_action(settlement, action, operator=None):
         return pay_freight_settlement(settlement, operator=operator)
     if action == 'void':
         return void_freight_settlement(settlement, operator=operator)
+    if action == 'invoice':
+        return record_freight_invoice(
+            settlement, invoice_no=payload.get('invoice_no'),
+            received_at=payload.get('invoice_received_at'), operator=operator,
+        )
     raise ValueError(f'未知运费结算动作：{action}')
 
 

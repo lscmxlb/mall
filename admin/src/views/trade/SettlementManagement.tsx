@@ -74,6 +74,9 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
   const [freightForm] = Form.useForm();
   const [eligibleTransports, setEligibleTransports] = useState<any[]>([]);
 
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [invoiceForm] = Form.useForm();
+
   const [adjustments, setAdjustments] = useState<any[]>([]);
   const [adjustmentCount, setAdjustmentCount] = useState(0);
   const [adjustmentPage, setAdjustmentPage] = useState(1);
@@ -241,7 +244,7 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
   const openFreightCreate = () => {
     freightForm.resetFields();
     setEligibleTransports([]);
-    freightForm.setFieldsValue({ doc_date: dayjs() });
+    freightForm.setFieldsValue({ doc_date: dayjs(), tax_rate: 9, is_tax_inclusive: true });
     setFreightOpen(true);
   };
 
@@ -267,6 +270,8 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
         transport_order_ids: values.transport_order_ids,
         period: values.period || '',
         doc_date: fmt(values.doc_date),
+        tax_rate: values.tax_rate,
+        is_tax_inclusive: values.is_tax_inclusive,
         note: values.note || '',
       });
       message.success('运费结算已创建');
@@ -299,6 +304,34 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
       loadFreights(freightPage);
     } catch (e: any) {
       message.error(e?.message || `${label}失败`);
+    }
+  };
+
+  const openFreightInvoice = () => {
+    invoiceForm.resetFields();
+    invoiceForm.setFieldsValue({
+      invoice_no: freightDetail?.carrier_invoice_no || '',
+      invoice_received_at: freightDetail?.invoice_received_at
+        ? dayjs(freightDetail.invoice_received_at) : dayjs(),
+    });
+    setInvoiceOpen(true);
+  };
+
+  const submitFreightInvoice = async () => {
+    if (!freightDetail) return;
+    const values = await invoiceForm.validateFields();
+    try {
+      const res = await tradeApi.freightSettlementAction(freightDetail.id, 'invoice', {
+        invoice_no: values.invoice_no,
+        invoice_received_at: values.invoice_received_at
+          ? values.invoice_received_at.toISOString() : null,
+      });
+      setFreightDetail(res.data);
+      setInvoiceOpen(false);
+      message.success('承运商发票已登记');
+      loadFreights(freightPage);
+    } catch (e: any) {
+      message.error(e?.message || '登记发票失败');
     }
   };
 
@@ -419,14 +452,20 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
     { title: '承运商', dataIndex: 'carrier_name', width: 180, ellipsis: true },
     { title: '结算期', dataIndex: 'period', width: 100 },
     {
-      title: '运费金额', dataIndex: 'amount', width: 130, align: 'right' as const,
+      title: '运费（含税）', dataIndex: 'amount', width: 130, align: 'right' as const,
+      render: (v: string) => money(v),
+    },
+    {
+      title: '税额', dataIndex: 'tax_amount', width: 110, align: 'right' as const,
       render: (v: string) => money(v),
     },
     {
       title: '状态', dataIndex: 'status', width: 100,
       render: (v: string, row: any) => tag(FREIGHT_STATUS, v, row.status_display),
     },
-    { title: '应付单', dataIndex: 'payable_code', width: 160, ellipsis: true },
+    { title: '运费凭证', dataIndex: 'journal_no', width: 150, ellipsis: true },
+    { title: '应付单', dataIndex: 'payable_code', width: 150, ellipsis: true },
+    { title: '承运商发票', dataIndex: 'carrier_invoice_no', width: 150, ellipsis: true },
     {
       title: '操作', width: 100, fixed: 'right' as const,
       render: (_: any, row: any) => (
@@ -658,6 +697,13 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
             onClick={() => freightAction('pay', '登记支付')}>登记支付</Button>
         </Permission>
       )}
+      {['confirmed', 'paid'].includes(freightDetail.status) && (
+        <Permission required="trade:freight:manage">
+          <Button icon={<SendOutlined />} onClick={openFreightInvoice}>
+            {freightDetail.carrier_invoice_no ? '更新承运商发票' : '登记承运商发票'}
+          </Button>
+        </Permission>
+      )}
       {['draft', 'confirmed'].includes(freightDetail.status) && (
         <Permission required="trade:freight:manage">
           <Popconfirm title="作废后不可恢复，确认？" onConfirm={() => freightAction('void', '作废')}>
@@ -786,8 +832,24 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
               </Descriptions.Item>
               <Descriptions.Item label="结算期">{freightDetail.period || '-'}</Descriptions.Item>
               <Descriptions.Item label="单据日期">{freightDetail.doc_date}</Descriptions.Item>
-              <Descriptions.Item label="金额">{money(freightDetail.amount)}</Descriptions.Item>
+              <Descriptions.Item label="运费（含税）">{money(freightDetail.amount)}</Descriptions.Item>
+              <Descriptions.Item label="不含税运费">{money(freightDetail.net_amount)}</Descriptions.Item>
+              <Descriptions.Item label="进项税额">{money(freightDetail.tax_amount)}</Descriptions.Item>
+              <Descriptions.Item label="税率">
+                {freightDetail.tax_rate == null ? '-' : `${Number(freightDetail.tax_rate)}%`}
+                {freightDetail.is_tax_inclusive ? '（含税）' : '（不含税）'}
+              </Descriptions.Item>
+              <Descriptions.Item label="折算汇率">{freightDetail.conversion_rate ?? '-'}</Descriptions.Item>
+              <Descriptions.Item label="运费凭证">
+                {freightDetail.journal_no || '-'}
+                {freightDetail.journal_doc_status ? `（${freightDetail.journal_doc_status}）` : ''}
+              </Descriptions.Item>
               <Descriptions.Item label="应付单">{freightDetail.payable_code || '-'}</Descriptions.Item>
+              <Descriptions.Item label="承运商发票">{freightDetail.carrier_invoice_no || '-'}</Descriptions.Item>
+              <Descriptions.Item label="收票时间">
+                {freightDetail.invoice_received_at
+                  ? dayjs(freightDetail.invoice_received_at).format('YYYY-MM-DD HH:mm') : '-'}
+              </Descriptions.Item>
               <Descriptions.Item label="备注" span={3}>{freightDetail.note || '-'}</Descriptions.Item>
             </Descriptions>
             {freightActions}
@@ -982,8 +1044,48 @@ const SettlementManagement: React.FC<{ defaultTab?: string }> = ({ defaultTab = 
               <DatePicker style={{ width: '100%' }} />
             </Form.Item>
           </Space>
+          <Space size={12} style={{ display: 'flex' }}>
+            <Form.Item
+              name="tax_rate" label="运输税率（%）" style={{ flex: 1 }}
+              extra="确认时按税率拆分不含税运费与进项税额"
+            >
+              <InputNumber style={{ width: '100%' }} min={0} max={100} step={0.5} />
+            </Form.Item>
+            <Form.Item
+              name="is_tax_inclusive" label="计价口径" style={{ flex: 1 }}
+              extra="含税：派车单运费即为含税金额"
+            >
+              <Select
+                options={[
+                  { value: true, label: '含税价（默认）' },
+                  { value: false, label: '不含税价（另加税额）' },
+                ]}
+              />
+            </Form.Item>
+          </Space>
           <Form.Item name="note" label="备注">
             <Input.TextArea rows={2} maxLength={300} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={freightDetail ? `登记承运商发票 ${freightDetail.doc_no}` : '登记承运商发票'}
+        open={invoiceOpen}
+        width={520}
+        onCancel={() => setInvoiceOpen(false)}
+        onOk={submitFreightInvoice}
+        destroyOnClose
+      >
+        <Form form={invoiceForm} layout="vertical">
+          <Form.Item
+            name="invoice_no" label="承运商发票号"
+            rules={[{ required: true, message: '请填写承运商发票号' }]}
+          >
+            <Input maxLength={64} placeholder="承运商单独开具的运输发票号" />
+          </Form.Item>
+          <Form.Item name="invoice_received_at" label="收票时间">
+            <DatePicker showTime style={{ width: '100%' }} />
           </Form.Item>
         </Form>
       </Modal>

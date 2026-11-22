@@ -39,14 +39,15 @@ def _drafted_documents(period):
     return drafted
 
 
-def _post_journal(*, schema, period, doc_date, description, lines, operator):
+def _post_journal(*, schema, period, doc_date, description, lines, operator,
+                  currency=None, conversion_rate=1):
     journal = Journal.objects.create(
         doc_no=next_number('journal'),
         doc_date=doc_date,
         period=period,
         schema=schema,
-        currency=schema.currency,
-        conversion_rate=1,
+        currency=currency or schema.currency,
+        conversion_rate=conversion_rate or 1,
         description=description,
         created_by=operator,
     )

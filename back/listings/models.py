@@ -35,6 +35,47 @@ class MallListing(models.Model):
         return f'{self.product.title}（{self.get_status_display()}）'
 
 
+class StoreListing(models.Model):
+    """门店渠道商品（D11/D16）：同城门店独立 listing，商品可多门店铺货。
+
+    门店订单走订单核心 `channel=store`，本表只负责「哪个商品在哪个门店可售」；
+    价格仍挂 SKU（与商城/抖音同口径）。
+    """
+    STATUS_CHOICES = [
+        ('on_sale', '在售'),
+        ('off_sale', '下架'),
+    ]
+
+    store = models.ForeignKey(
+        'store.Store', on_delete=models.CASCADE,
+        related_name='listings', verbose_name='门店',
+    )
+    product = models.ForeignKey(
+        'products.Product', on_delete=models.CASCADE,
+        related_name='store_listings', verbose_name='商品（SPU）',
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='off_sale', verbose_name='门店在售状态',
+    )
+    sort_order = models.IntegerField(default=0, verbose_name='排序')
+    on_sale_at = models.DateTimeField(null=True, blank=True, verbose_name='上架时间')
+    off_sale_at = models.DateTimeField(null=True, blank=True, verbose_name='下架时间')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        verbose_name = '门店渠道商品'
+        verbose_name_plural = '门店渠道商品'
+        unique_together = [('store', 'product')]
+        ordering = ['sort_order', '-created_at']
+        indexes = [
+            models.Index(fields=['store', 'status']),
+        ]
+
+    def __str__(self):
+        return f'{self.store.name} - {self.product.title}（{self.get_status_display()}）'
+
+
 class DouyinListing(models.Model):
     """抖音渠道商品（D11/D15）：自媒体渠道独立 listing 表，挂 SPU。
 
