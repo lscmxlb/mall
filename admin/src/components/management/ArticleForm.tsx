@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Form, Input, Button, DatePicker, Space, message, Upload, Image, Select } from 'antd';
-import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import { UploadOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { articleApi } from '../../services/api';
-import RelationSelector from '../../RelationSelector';
 
 const { TextArea } = Input;
-const { RangePicker } = DatePicker;
+const { Option } = Select;
 
 interface ArticleFormData {
   title: string;
@@ -14,7 +13,7 @@ interface ArticleFormData {
   excerpt: string;
   content: string;
   status: 'draft' | 'published' | 'archived';
-  published_at?: string;
+  published_at?: any;
   categories: number[];
   tags: number[];
   featured_image?: number;

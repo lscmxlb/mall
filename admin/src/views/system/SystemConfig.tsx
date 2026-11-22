@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Button, Table, Space, Tag, message, Modal, Form, Input, Select, Tabs, Popconfirm } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
-  fetchSystemConfigs, createSystemConfig, updateSystemConfig, deleteSystemConfig,
+  fetchSystemConfigs, updateSystemConfig, deleteSystemConfig,
   fetchConfigs, createConfig, updateConfig, deleteConfig,
 } from '../../services/systemService';
 
@@ -24,6 +24,9 @@ const SystemConfig: React.FC = () => {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingConfig, setEditingConfig] = useState<any>(null);
   const [form] = Form.useForm();
+  const [systemForm] = Form.useForm();
+  const [systemEditing, setSystemEditing] = useState<any>(null);
+  const [systemModalVisible, setSystemModalVisible] = useState(false);
 
   useEffect(() => {
     loadAll();
@@ -149,9 +152,6 @@ const SystemConfig: React.FC = () => {
     );
   }
 
-  const [systemForm] = Form.useForm();
-  const [systemEditing, setSystemEditing] = useState<any>(null);
-
   const handleSystemEdit = (record: any) => {
     setSystemEditing(record.key);
     systemForm.setFieldsValue({
@@ -159,14 +159,23 @@ const SystemConfig: React.FC = () => {
       value: typeof record.value === 'object' ? JSON.stringify(record.value) : record.value,
       description: record.description,
     });
+    setSystemModalVisible(true);
   };
 
   const handleSystemSave = async (values: any) => {
-    if (systemEditing) {
-      await updateSystemConfig(systemEditing, { value: values.value, description: values.description });
+    if (!systemEditing) return;
+    try {
+      await updateSystemConfig(systemEditing, {
+        value: values.value,
+        description: values.description,
+      });
       message.success('更新成功');
       setSystemEditing(null);
+      setSystemModalVisible(false);
       loadAll();
+    } catch (error) {
+      console.error('Failed to update system config:', error);
+      message.error('更新系统配置失败');
     }
   };
 
@@ -259,6 +268,33 @@ const SystemConfig: React.FC = () => {
               { label: '否', value: false },
               { label: '是', value: true },
             ]} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* 系统配置（systemService）编辑弹窗 */}
+      <Modal
+        title="编辑系统配置"
+        open={systemModalVisible}
+        onOk={() => systemForm.submit()}
+        onCancel={() => setSystemModalVisible(false)}
+        okText="保存"
+        cancelText="取消"
+        destroyOnClose
+      >
+        <Form form={systemForm} layout="vertical" onFinish={handleSystemSave}>
+          <Form.Item name="key" label="配置键">
+            <Input disabled />
+          </Form.Item>
+          <Form.Item
+            name="value"
+            label="值"
+            rules={[{ required: true, message: '请输入配置值' }]}
+          >
+            <TextArea rows={3} placeholder="配置值" />
+          </Form.Item>
+          <Form.Item name="description" label="描述">
+            <TextArea rows={2} placeholder="配置说明" />
           </Form.Item>
         </Form>
       </Modal>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card, Table, Button, Space, Modal, Form, Select, message, Tag } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { ColumnsType } from 'antd/es/table';
+import { useParams } from 'react-router-dom';
 import { ApprovalAssignment, createApprovalAssignment, deleteApprovalAssignment, getApprovalAssignments } from '../../services/workflowService';
 
 const { Option } = Select;
@@ -11,7 +12,9 @@ interface ApprovalAssignmentFormData {
   status: 'pending' | 'completed' | 'rejected';
 }
 
-const ApprovalAssignmentManagement: React.FC<{ recordId: string }> = ({ recordId }) => {
+const ApprovalAssignmentManagement: React.FC<{ recordId?: string }> = ({ recordId }) => {
+  const params = useParams<{ recordId: string }>();
+  const activeRecordId = recordId || params.recordId || '';
   const [assignments, setAssignments] = useState<ApprovalAssignment[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
@@ -21,7 +24,7 @@ const ApprovalAssignmentManagement: React.FC<{ recordId: string }> = ({ recordId
   const fetchAssignments = async () => {
     try {
       setLoading(true);
-      const data = await getApprovalAssignments(recordId);
+      const data = await getApprovalAssignments(activeRecordId);
       setAssignments(data);
     } catch (error) {
       message.error('Failed to fetch approval assignments');
@@ -32,7 +35,7 @@ const ApprovalAssignmentManagement: React.FC<{ recordId: string }> = ({ recordId
 
   useEffect(() => {
     fetchAssignments();
-  }, [recordId]);
+  }, [activeRecordId]);
 
   const handleCreate = () => {
     setEditingAssignment(null);
@@ -65,7 +68,7 @@ const ApprovalAssignmentManagement: React.FC<{ recordId: string }> = ({ recordId
         // 更新逻辑（简化处理）
         message.success('Assignment updated successfully');
       } else {
-        await createApprovalAssignment(recordId, values);
+        await createApprovalAssignment(activeRecordId, values);
         message.success('Assignment created successfully');
       }
       setModalVisible(false);

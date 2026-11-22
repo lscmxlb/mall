@@ -163,6 +163,59 @@
 			}
 		},
 		{
+			"path": "pages/erp/approvals/index",
+			"style": {
+				"navigationBarTitleText": "审批中心",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/approvals/detail",
+			"style": {
+				"navigationBarTitleText": "审批详情",
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/inventory/stock",
+			"style": {
+				"navigationBarTitleText": "库存查询",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/inventory/inout",
+			"style": {
+				"navigationBarTitleText": "扫码出入库",
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/reports/index",
+			"style": {
+				"navigationBarTitleText": "经营报表",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/tickets/index",
+			"style": {
+				"navigationBarTitleText": "服务工单",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
+			"path": "pages/erp/tickets/detail",
+			"style": {
+				"navigationBarTitleText": "工单详情",
+				"backgroundColor": "#f2f4f8"
+			}
+		},
+		{
 			"path": "pages/address/list",
 			"style": {
 				"navigationBarTitleText": "收货地址"

@@ -72,7 +72,7 @@ const CouponManagement: React.FC = () => {
       render: (t: string) => typeMap[t] || t,
     },
     { title: '优惠值', dataIndex: 'value', key: 'value', width: 80, render: (v: string, r: any) => r.type === 'percentage' ? `${Number(v) * 100}%` : `¥${v}` },
-    { title: '使用门槛', dataIndex: 'min_order_amount', key: 'min_order_amount', width: 100, render: (v: string) => v > 0 ? `满¥${v}` : '无门槛' },
+    { title: '使用门槛', dataIndex: 'min_order_amount', key: 'min_order_amount', width: 100, render: (v: string) => Number(v) > 0 ? `满¥${v}` : '无门槛' },
     { title: '领取/总量', dataIndex: 'used_count', key: 'used_count', width: 100, render: (v: string, r: any) => `${v}/${r.total_count || '不限'}` },
     {
       title: '状态', dataIndex: 'status', key: 'status', width: 80,

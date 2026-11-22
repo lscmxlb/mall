@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Swiper, Loading, Toast } from 'antd-mobile';
 import { message } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';

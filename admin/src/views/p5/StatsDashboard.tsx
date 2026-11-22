@@ -1,9 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Row, Col, Table, Statistic, Select, DatePicker } from 'antd';
+import { Card, Row, Col, Table, Select } from 'antd';
 import { TrophyOutlined, CreditCardOutlined, UserAddOutlined, RiseOutlined } from '@ant-design/icons';
 import { statsApi } from '../../services/api';
-
-const { RangePicker } = DatePicker;
 
 const StatsDashboard: React.FC = () => {
   const [topProducts, setTopProducts] = useState<any[]>([]);

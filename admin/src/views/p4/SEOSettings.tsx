@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Card, message, Divider, Table, Popconfirm, Space } from 'antd';
-import { SaveOutlined, EditOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { Form, Input, Button, Card, message } from 'antd';
+import { SaveOutlined } from '@ant-design/icons';
 import { configApi } from '../../services/api';
 
 const { TextArea } = Input;
@@ -9,8 +9,6 @@ const SEOSettings: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [form] = Form.useForm();
   const [seoItems, setSeoItems] = useState<any[]>([]);
-  const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [editForm] = Form.useForm();
 
   const fetchConfigs = async () => {
     try {
@@ -31,7 +29,7 @@ const SEOSettings: React.FC = () => {
       const promises = Object.entries(values).map(([key, value]) => {
         const existing = seoItems.find((s: any) => s.key === key);
         if (existing) {
-          return configApi.updateConfig(existing.id, { ...existing, key, value });
+          return configApi.update(existing.id, { ...existing, key, value });
         }
         return configApi.create({ key, value, description: `SEO: ${key}` });
       });

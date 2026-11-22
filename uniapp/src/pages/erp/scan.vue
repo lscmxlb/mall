@@ -35,11 +35,11 @@
         </view>
       </view>
 
-      <view v-if="result.type === 'order' && result.route" class="result-actions">
-        <button class="btn-primary" @click="openRoute">{{ $t("查看订单") }}</button>
+      <view v-if="result.type !== 'unknown' && result.route" class="result-actions">
+        <button class="btn-primary" @click="openRoute">{{ routeActionLabel }}</button>
       </view>
       <view v-else-if="result.type !== 'unknown'" class="result-note">
-        {{ $t("识别成功，库存 / 工单等业务页将在移动 ERP 业务阶段接入") }}
+        {{ $t("识别成功，请按编码进入对应业务页处理") }}
       </view>
       <view v-else class="result-note">{{ $t("未匹配到业务对象，请确认编码是否正确") }}</view>
     </view>
@@ -123,6 +123,19 @@ const dataRows = computed(() => {
       value: String(data[key]),
     }));
 });
+
+const ROUTE_ACTION_LABELS: Record<string, string> = {
+  sku: '查看库存',
+  lot: '查看批次库存',
+  locator: '查看库位库存',
+  warehouse: '查看仓库库存',
+  order: '查看订单',
+  ticket: '查看工单',
+};
+
+const routeActionLabel = computed(() =>
+  t(ROUTE_ACTION_LABELS[result.value?.type || ''] || '查看详情'),
+);
 
 onShow(() => {
   if (!getErpToken()) {

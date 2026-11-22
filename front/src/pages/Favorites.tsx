@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Loading, Button } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import ProductCard from '../components/ProductCard';

@@ -35,9 +35,6 @@ import ApprovalProcesses from '../views/workflow/ApprovalProcesses';
 import ApprovalNodeManagement from '../components/workflow/ApprovalNodeManagement';
 import ApprovalAssignmentManagement from '../components/workflow/ApprovalAssignmentManagement';
 
-// API管理相关导入
-import APIManagementView from '../views/APIManagementView';
-
 // 入驻商管理
 import MerchantList from '../views/merchants/MerchantList';
 import MerchantDetail from '../views/merchants/MerchantDetail';
@@ -441,7 +438,6 @@ const router = createBrowserRouter([
 ], {
   basename: import.meta.env.BASE_URL.replace(/\/+$/, '') || '/',
   future: {
-    v7_startTransition: true,
     v7_relativeSplatPath: true,
     v7_fetcherPersist: true,
     v7_normalizeFormMethod: true,

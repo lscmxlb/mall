@@ -22,7 +22,7 @@ const UserCenter: React.FC = () => {
         userP1Api.getAddresses(),
         userP1Api.getPlatforms(),
       ]);
-      setBalance(bal);
+      setBalance(bal.data || bal);
       setIntegralLogs(logs.results || []);
       setAddresses(addrs.results || []);
       setPlatforms(plats.results || []);

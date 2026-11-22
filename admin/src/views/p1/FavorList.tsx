@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Button, message, Popconfirm, Card } from 'antd';
+import { Table, Button, message, Popconfirm } from 'antd';
 import { productsP1Api } from '../../services/api';
 
 const FavorList: React.FC = () => {

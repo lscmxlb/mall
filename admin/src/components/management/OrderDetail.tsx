@@ -81,16 +81,6 @@ const OrderDetail: React.FC = () => {
     }
   };
 
-  const handleSyncContract = async () => {
-    try {
-      const response = await orderApi.syncContract(Number(params.id));
-      setContract(response.data);
-      message.success('合同状态已同步');
-    } catch (error: any) {
-      message.error(error?.message || '同步失败');
-    }
-  };
-
   const handleRevokeContract = async () => {
     try {
       const response = await orderApi.revokeContract(Number(params.id));

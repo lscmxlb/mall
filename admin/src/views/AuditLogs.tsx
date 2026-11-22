@@ -4,9 +4,8 @@ import { SearchOutlined, DownloadOutlined, DeleteOutlined, EyeOutlined, Calendar
 import { auditLogApi } from '../services/auditLogApi';
 import { userApi } from '../services/api';
 import { useNavigate } from 'react-router-dom';
-import { formatJson, getActionTypeLabel, getCategoryLabel, getLevelLabel } from '../utils/jsonFormatter';
-import moment from 'moment';
-import VirtualTable from '../components/VirtualTable/VirtualTable';
+import { getActionTypeLabel, getCategoryLabel } from '../utils/jsonFormatter';
+import dayjs from 'dayjs';
 
 const { Search } = Input;
 const { Option } = Select;
@@ -298,9 +297,9 @@ const AuditLogs: React.FC = () => {
             ))}
           </Select>
           <RangePicker
-            value={dateRange ? [moment(dateRange[0]), moment(dateRange[1])] : null}
+            value={dateRange ? [dayjs(dateRange[0]), dayjs(dateRange[1])] : null}
             onChange={(dates) => {
-              if (dates) {
+              if (dates?.[0] && dates?.[1]) {
                 setDateRange([dates[0].toISOString().split('T')[0], dates[1].toISOString().split('T')[0]]);
               } else {
                 setDateRange(null);

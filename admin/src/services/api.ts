@@ -96,6 +96,11 @@ export const articleApi = {
   create: (data: any) => apiClient.post('/articles/', data),
   update: (id: number, data: any) => apiClient.put(`/articles/${id}/`, data),
   delete: (id: number) => apiClient.delete(`/articles/${id}/`),
+  getArticleComments: (articleId: number, params?: Record<string, any>) =>
+    apiClient.get(`/articles/${articleId}/comments/`, params),
+  updateCommentStatus: (id: number, status: 'approved' | 'rejected' | 'pending') =>
+    apiClient.patch(`/articles/comments/${id}/status/`, { status }),
+  deleteComment: (id: number) => apiClient.delete(`/articles/comments/${id}/delete/`),
 };
 
 // Role API

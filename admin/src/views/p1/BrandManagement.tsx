@@ -5,7 +5,6 @@ import { brandApi } from '../../services/api';
 
 const BrandManagement: React.FC = () => {
   const [brands, setBrands] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingBrand, setEditingBrand] = useState<any>(null);
@@ -14,12 +13,8 @@ const BrandManagement: React.FC = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [brandRes, catRes] = await Promise.all([
-        brandApi.listBrands(),
-        brandApi.listCategories(),
-      ]);
+      const brandRes = await brandApi.listBrands();
       setBrands(brandRes.results || []);
-      setCategories(catRes.results || []);
     } catch (e) {
       message.error('加载失败');
     }

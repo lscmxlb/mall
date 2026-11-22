@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ActionSheet, Button, TextArea, Loading, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { message } from 'antd';
@@ -10,7 +10,7 @@ import { refreshCartCount } from '../hooks/useCartCount';
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
-  const [addresses, setAddresses] = useState<UserAddress[]>([]);
+  const [, setAddresses] = useState<UserAddress[]>([]);
   const [selectedAddress, setSelectedAddress] = useState<UserAddress | null>(null);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [preview, setPreview] = useState<OrderPreview | null>(null);

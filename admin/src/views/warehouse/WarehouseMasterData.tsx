@@ -4,7 +4,6 @@ import {
   DatePicker, Tabs, Switch, Descriptions, Alert,
 } from 'antd';
 import { PlusOutlined, ReloadOutlined, EditOutlined, SearchOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
 import { warehouseApi } from '../../services/api';
 import { SkuSelect, useWarehouses } from './common';
 

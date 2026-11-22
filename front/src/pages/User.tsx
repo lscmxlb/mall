@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { List, Button, Toast } from 'antd-mobile';
+import { useState, useEffect } from 'react';
+import { Button, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { orderApi } from '../api/order';
 
-const iconStyle: React.CSSProperties = { fontSize: 22 };
 
 const orderMenu = [
   { icon: '💳', label: '待付款', status: 'pending', badge: true },

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Swiper, Loading } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { h5Api } from '../api/client';
@@ -34,11 +34,11 @@ export default function HomePage() {
   const [navItems, setNavItems] = useState<NavItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [hasMore, setHasMore] = useState(true);
-  const [page, setPage] = useState(1);
+  const [, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    h5Api.get<Slide[]>('/api/display/slides/')
+    h5Api.get<Slide[] | { results: Slide[] }>('/api/display/slides/')
       .then((data) => setSlides(Array.isArray(data) ? data : data.results || []))
       .catch(() => {});
 

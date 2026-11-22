@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { List, Loading, Badge } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { userApi, type Message } from '../api/user';
@@ -54,7 +54,7 @@ export default function MessagesPage() {
             <List.Item
               key={msg.id}
               prefix={
-                <Badge dot={!msg.is_read}>
+                <Badge content={!msg.is_read ? Badge.dot : null}>
                   <span style={{ fontSize: 24 }}>
                     {typeIcons[msg.type] || '💬'}
                   </span>

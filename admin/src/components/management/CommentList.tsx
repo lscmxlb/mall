@@ -1,17 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Popconfirm, message, Tag, Input } from 'antd';
-import { SearchOutlined, EditOutlined, DeleteOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import { SearchOutlined, DeleteOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { articleApi } from '../../services/api';
 
 interface Comment {
   id: number;
   article: number;
-  author: {
-    id: number;
-    username: string;
-    email: string;
-  };
+  author: number;
+  author_name?: string;
+  author_email?: string;
   content: string;
   parent?: number;
   created_at: string;
@@ -40,22 +38,25 @@ const CommentList: React.FC = () => {
   const fetchComments = async (page = 1, pageSize = 10) => {
     setLoading(true);
     try {
-      const params: any = {
+      const query: any = {
         page,
         page_size: pageSize,
       };
-      
-      if (filters.author) params.author = filters.author;
-      if (filters.status) params.status = filters.status;
-      if (filters.startDate) params.start_date = filters.startDate;
-      if (filters.endDate) params.end_date = filters.endDate;
-      
-      const response = await articleApi.getArticleComments(Number(params.id), params);
-      setComments(response.data.results || []);
+
+      if (filters.author) query.author = filters.author;
+      if (filters.status) query.status = filters.status;
+      if (filters.startDate) query.start_date = filters.startDate;
+      if (filters.endDate) query.end_date = filters.endDate;
+
+      const response = await articleApi.getArticleComments(Number(params.id), query);
+      // 后端列表接口未分页，兼容纯数组与 DRF 分页两种响应
+      const payload = response.data;
+      const list: Comment[] = Array.isArray(payload) ? payload : (payload?.results || []);
+      setComments(list);
       setPagination({
         current: page,
         pageSize,
-        total: response.data.count || 0,
+        total: Array.isArray(payload) ? list.length : (payload?.count || 0),
       });
     } catch (error) {
       console.error('获取评论列表失败:', error);
@@ -142,10 +143,10 @@ const CommentList: React.FC = () => {
       title: '作者',
       dataIndex: 'author',
       key: 'author',
-      render: (author: any) => (
+      render: (author: number, record: Comment) => (
         <div>
-          <div>{author.username}</div>
-          <div style={{ color: '#999', fontSize: '12px' }}>{author.email}</div>
+          <div>{record.author_name || `用户 #${author}`}</div>
+          <div style={{ color: '#999', fontSize: '12px' }}>{record.author_email || ''}</div>
         </div>
       ),
     },

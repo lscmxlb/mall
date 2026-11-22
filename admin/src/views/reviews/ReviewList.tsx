@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Button, Space, Popconfirm, message, Tag, Input, Select, Avatar } from 'antd';
+import { Table, Button, Space, Popconfirm, message, Tag, Input, Select } from 'antd';
 import { DeleteOutlined, EyeOutlined, CheckCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { reviewApi } from '../../services/reviewApi';

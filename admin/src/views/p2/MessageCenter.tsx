@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Tag, Input, Button, message, Popconfirm } from 'antd';
+import { Table, Tag, Button, message, Popconfirm } from 'antd';
 import { interactionApi } from '../../services/api';
 
 const MessageCenter: React.FC = () => {
@@ -8,7 +8,7 @@ const MessageCenter: React.FC = () => {
   const [unread, setUnread] = useState(0);
   const [count, setCount] = useState(0);
   const [page, setPage] = useState(1);
-  const [typeFilter, setTypeFilter] = useState<string>();
+  const [typeFilter] = useState<string>();
 
   const fetchData = async (p = 1) => {
     setLoading(true);

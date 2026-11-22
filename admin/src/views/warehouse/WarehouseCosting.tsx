@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Table, Button, Modal, Form, message, Tag, Select, Space, Tabs, Input, Alert, Statistic, Card,
+  Table, Button, Modal, Form, message, Tag, Select, Space, Tabs, Alert, Statistic, Card,
 } from 'antd';
 import { ReloadOutlined, PlusOutlined } from '@ant-design/icons';
 import { warehouseApi, accountingApi } from '../../services/api';

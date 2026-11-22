@@ -66,12 +66,14 @@ class ArticleCreateSerializer(serializers.ModelSerializer):
 
 class ArticleCommentSerializer(serializers.ModelSerializer):
     author = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+    author_name = serializers.CharField(source='author.username', read_only=True)
+    author_email = serializers.EmailField(source='author.email', read_only=True)
     parent = serializers.PrimaryKeyRelatedField(queryset=ArticleComment.objects.all(), required=False)
     
     class Meta:
         model = ArticleComment
         fields = [
-            'id', 'article', 'author', 'content', 'parent',
-            'created_at', 'updated_at', 'status'
+            'id', 'article', 'author', 'author_name', 'author_email',
+            'content', 'parent', 'created_at', 'updated_at', 'status'
         ]
         read_only_fields = ['created_at', 'updated_at']

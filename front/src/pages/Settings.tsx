@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { List, Switch, Button, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -6,7 +6,7 @@ import { clearUser } from '../api/auth';
 
 export default function SettingsPage() {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { logout } = useAuth();
   const [notifications, setNotifications] = useState(true);
 
   const handleClearCache = () => {

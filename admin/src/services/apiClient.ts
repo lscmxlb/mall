@@ -4,9 +4,13 @@ import { handleAuthError } from '../utils/auth';
 
 export const API_BASE_URL = '/api';
 
-interface ApiResponse {
+export interface ApiResponse {
   data: any;
   status: number;
+  // 兼容 DRF 分页响应直接透传（部分历史页面直接读 results/count）
+  results?: any;
+  count?: number;
+  [key: string]: any;
 }
 
 const request = (url: string, method: string, body?: any): Promise<ApiResponse> => {
@@ -119,7 +123,7 @@ export const authApi = {
   },
   checkSession: async () => {
     try {
-      const res = await request('/auth/check-session/', 'GET');
+      await request('/auth/check-session/', 'GET');
       return true;
     } catch {
       return false;

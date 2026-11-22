@@ -99,7 +99,7 @@ const PurchaseOrderManagement: React.FC = () => {
 
   const [detailVisible, setDetailVisible] = useState(false);
   const [detail, setDetail] = useState<any>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [, setDetailLoading] = useState(false);
   const [logs, setLogs] = useState<any[]>([]);
 
   const [receiveVisible, setReceiveVisible] = useState(false);

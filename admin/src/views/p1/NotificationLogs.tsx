@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Tabs, Tag, Descriptions, Select, message } from 'antd';
+import { Table, Tabs, Tag, Select, message } from 'antd';
 import { notificationApi } from '../../services/api';
 
 const { Option } = Select;

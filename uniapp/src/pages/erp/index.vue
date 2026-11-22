@@ -107,31 +107,33 @@ const modules = computed<WorkbenchModule[]>(() => {
   if (features.approvals) {
     items.push({
       key: 'approvals', label: '审批中心', desc: '待办与审批流转', icon: '审',
-      color: '#2f54eb', badge: badges.value.approvals, available: false,
+      color: '#2f54eb', badge: badges.value.approvals, available: true,
+      url: '/pages/erp/approvals/index',
     });
   }
   if (features.inventory) {
     items.push({
       key: 'inventory', label: '库存查询', desc: '仓库 / 库位 / 批次', icon: '库',
-      color: '#13a8a8', available: false,
+      color: '#13a8a8', available: true, url: '/pages/erp/inventory/stock',
     });
   }
   if (features.reports) {
     items.push({
       key: 'reports', label: '经营报表', desc: '销售 / 库存 / 应收应付', icon: '报',
-      color: '#d46b08', available: false,
+      color: '#d46b08', available: true, url: '/pages/erp/reports/index',
     });
   }
   if (features.tickets) {
     items.push({
       key: 'tickets', label: '服务工单', desc: '我的工单与升级', icon: '单',
-      color: '#722ed1', badge: badges.value.tickets, available: false,
+      color: '#722ed1', badge: badges.value.tickets, available: true,
+      url: '/pages/erp/tickets/index',
     });
   }
   if (features.inout) {
     items.push({
       key: 'inout', label: '扫码出入库', desc: '快捷收发货', icon: '收',
-      color: '#c41d7f', available: false,
+      color: '#c41d7f', available: true, url: '/pages/erp/inventory/inout',
     });
   }
   items.push({

@@ -13,7 +13,7 @@ export function useAuth(): AuthState & {
   login: (username: string, password: string) => Promise<void>;
   smsLogin: (phone: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
-  sendSms: (phone: string) => Promise<void>;
+  sendSms: (phone: string) => Promise<any>;
   checkSession: () => Promise<boolean>;
 } {
   const [user, setUser] = useState<UserInfo | null>(getUser());
@@ -51,7 +51,7 @@ export function useAuth(): AuthState & {
     setLoading(true);
     try {
       const u = await authApi.login(username, password);
-      console.log('[useAuth] login() received user:', u.username, 'session_key:', u.session_key ? u.session_key.substring(0, 30) + '...' : 'NONE', 'Cookies:', document.cookie);
+      console.log('[useAuth] login() received user:', u.username, 'session_key:', (u as any).session_key ? (u as any).session_key.substring(0, 30) + '...' : 'NONE', 'Cookies:', document.cookie);
       setUser(u);
       saveUser(u);
       if ((u as any).session_key) {

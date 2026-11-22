@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card, Descriptions, Typography, Alert, Button, Divider, Tag, message, Space } from 'antd';
 import { useParams, useNavigate } from 'react-router-dom';
 import { auditLogApi } from '../services/auditLogApi';
-import { EyeOutlined, UserOutlined, ClockCircleOutlined, EnvironmentOutlined, FileTextOutlined } from '@ant-design/icons';
+import { UserOutlined, ClockCircleOutlined, EnvironmentOutlined } from '@ant-design/icons';
 import { formatJson, getActionTypeLabel, getCategoryLabel, getLevelLabel } from '../utils/jsonFormatter';
 
 const { Title, Text, Paragraph } = Typography;

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Checkbox, Button, Loading, Toast } from 'antd-mobile';
+import { useState, useEffect } from 'react';
+import { Button, Loading, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { message } from 'antd';
 import { cartApi, type CartItem } from '../api/cart';
@@ -13,7 +13,7 @@ export default function CartPage() {
   const [items, setItems] = useState<CartItem[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(true);
-  const [updating, setUpdating] = useState<Set<number>>(new Set());
+  const [, setUpdating] = useState<Set<number>>(new Set());
   const [isLoggedIn, setIsLoggedIn] = useState(false);
 
   useEffect(() => {

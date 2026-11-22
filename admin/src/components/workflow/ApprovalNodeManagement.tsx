@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Button, Space, Modal, Form, Input, Select, message, Tag } from 'antd';
+import { Card, Table, Button, Space, Modal, Form, Input, Select, Checkbox, message, Tag } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { ColumnsType } from 'antd/es/table';
+import { useParams } from 'react-router-dom';
 import { ApprovalNode, createApprovalNode, updateApprovalNode, deleteApprovalNode, getApprovalNodes } from '../../services/workflowService';
 
 const { Option } = Select;
@@ -17,7 +18,9 @@ interface ApprovalNodeFormData {
   comments_required: boolean;
 }
 
-const ApprovalNodeManagement: React.FC<{ flowId: string }> = ({ flowId }) => {
+const ApprovalNodeManagement: React.FC<{ flowId?: string }> = ({ flowId }) => {
+  const params = useParams<{ flowId: string }>();
+  const activeFlowId = flowId || params.flowId || '';
   const [nodes, setNodes] = useState<ApprovalNode[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
@@ -27,7 +30,7 @@ const ApprovalNodeManagement: React.FC<{ flowId: string }> = ({ flowId }) => {
   const fetchNodes = async () => {
     try {
       setLoading(true);
-      const data = await getApprovalNodes(flowId);
+      const data = await getApprovalNodes(activeFlowId);
       setNodes(data);
     } catch (error) {
       message.error('Failed to fetch approval nodes');
@@ -38,7 +41,7 @@ const ApprovalNodeManagement: React.FC<{ flowId: string }> = ({ flowId }) => {
 
   useEffect(() => {
     fetchNodes();
-  }, [flowId]);
+  }, [activeFlowId]);
 
   const handleCreate = () => {
     setEditingNode(null);
@@ -77,7 +80,7 @@ const ApprovalNodeManagement: React.FC<{ flowId: string }> = ({ flowId }) => {
         await updateApprovalNode(editingNode.id, values);
         message.success('Approval node updated successfully');
       } else {
-        await createApprovalNode(flowId, values);
+        await createApprovalNode(activeFlowId, values);
         message.success('Approval node created successfully');
       }
       setModalVisible(false);

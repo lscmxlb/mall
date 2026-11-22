@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Tabs, Button, Loading } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { reviewApi, type AftersaleItem } from '../api/review';

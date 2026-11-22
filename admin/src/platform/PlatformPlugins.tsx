@@ -83,7 +83,6 @@ const PlatformPlugins: React.FC = () => {
   const [tenantMode, setTenantMode] = useState('');
   const [tenantBusy, setTenantBusy] = useState(false);
   const [tenantSchema, setTenantSchema] = useState<PluginSchemaField[]>([]);
-  const [tenantSecretKeys, setTenantSecretKeys] = useState<string[]>([]);
   const [tenantClear, setTenantClear] = useState<string[]>([]);
   const [tenantForm] = Form.useForm();
 
@@ -167,7 +166,6 @@ const PlatformPlugins: React.FC = () => {
     try {
       const detail = await consoleApi.servicePluginDetail(plugin.code);
       setTenantSchema(schemaFields(detail.plugin.config_schema));
-      setTenantSecretKeys(detail.plugin.secret_keys || []);
       const payload = await consoleApi.tenants();
       setTenantOptions(payload.results || []);
       if (!tenantCode && payload.results?.length) setTenantCode(payload.results[0].code);
@@ -414,7 +412,7 @@ const PlatformPlugins: React.FC = () => {
                   <Input.Password
                     disabled={platformClear.includes(field.key)}
                     placeholder={
-                      platformDetail.platform_config[field.key] ? '已配置：******（留空保持不变）' : '未配置'
+                      platformDetail?.platform_config[field.key] ? '已配置：******（留空保持不变）' : '未配置'
                     }
                   />
                 ) : (
@@ -423,7 +421,7 @@ const PlatformPlugins: React.FC = () => {
               </Form.Item>
             ))}
             <div style={{ color: '#8c8c8c' }}>
-              平台凭证状态：{platformDetail.platform_config_ready ? '已就绪' : '未就绪'}
+              平台凭证状态：{platformDetail?.platform_config_ready ? '已就绪' : '未就绪'}
             </div>
           </Form>
         )}

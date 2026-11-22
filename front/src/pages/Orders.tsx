@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Tabs, Loading, Button } from 'antd-mobile';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { orderApi, getStatusLabel, type Order } from '../api/order';

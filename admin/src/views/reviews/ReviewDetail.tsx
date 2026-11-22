@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Descriptions, Card, Button, Space, Tag, Spin, message, Input, Divider } from 'antd';
+import { Descriptions, Card, Button, Tag, Spin, message, Input, Divider } from 'antd';
 import { ArrowLeftOutlined, SendOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { reviewApi } from '../../services/reviewApi';

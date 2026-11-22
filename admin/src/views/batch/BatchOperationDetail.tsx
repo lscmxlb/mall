@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Button, Card, Descriptions, Tag, Table, Space, message } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Button, Card, Descriptions, Tag, Table, message } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { fetchBatchOperation, fetchBatchOperationItems } from '../../services/batchService';
 
 interface BatchOperation {

@@ -1,4 +1,4 @@
-import { h5Api, mediaUrl } from './client';
+import { h5Api } from './client';
 import { type Review } from './review';
 
 export interface Sku {

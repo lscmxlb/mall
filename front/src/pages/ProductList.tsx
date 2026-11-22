@@ -1,18 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { SearchBar as AntdSearchBar, Loading, Tag } from 'antd-mobile';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import ProductCard from '../components/ProductCard';
 import EmptyState from '../components/EmptyState';
 import { productApi, type Product } from '../api/product';
 
 export default function ProductListPage() {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialQ = searchParams.get('q') || '';
   const initialCat = searchParams.get('category_id') || '';
 
   const [products, setProducts] = useState<Product[]>([]);
-  const [page, setPage] = useState(1);
+  const [, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<any[]>([]);

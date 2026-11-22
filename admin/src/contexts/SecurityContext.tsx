@@ -13,7 +13,7 @@ const SecurityContext = createContext<SecurityContextType | undefined>(undefined
 
 export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isSecure, setIsSecure] = useState(true);
-  const [securityLevel, setSecurityLevel] = useState<'low' | 'medium' | 'high'>('high');
+  const securityLevel: 'low' | 'medium' | 'high' = 'high';
 
   // Apply security policies on mount
   useEffect(() => {
@@ -21,31 +21,12 @@ export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const applySecurityPolicies = () => {
-    // Apply CSP if enabled
-    if (SECURITY_CONFIG.csp?.enabled) {
-      applyContentSecurityPolicy();
-    }
-
     // Apply XSS protection
-    if (SECURITY_CONFIG.xssProtection?.enabled) {
+    if (SECURITY_CONFIG.ENABLE_XSS_PROTECTION) {
       applyXSSProtection();
     }
-    
+
     setIsSecure(true);
-  };
-
-  const applyContentSecurityPolicy = () => {
-    const meta = document.createElement('meta');
-    meta.httpEquiv = 'Content-Security-Policy';
-    meta.content = generateCSPHeader();
-    document.head.appendChild(meta);
-  };
-
-  const generateCSPHeader = (): string => {
-    const directives = SECURITY_CONFIG.csp?.directives || {};
-    return Object.entries(directives)
-      .map(([directive, sources]) => `${directive} ${sources.join(' ')}`)
-      .join('; ');
   };
 
   const applyXSSProtection = () => {

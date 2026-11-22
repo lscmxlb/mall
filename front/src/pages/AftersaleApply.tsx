@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Form, Input, Picker, Button, Toast, TextArea } from 'antd-mobile';
 import { useNavigate, useParams } from 'react-router-dom';
 import { message } from 'antd';
@@ -13,7 +13,7 @@ export default function AftersaleApplyPage() {
   const navigate = useNavigate();
   const { orderId } = useParams<{ orderId: string }>();
   const [submitting, setSubmitting] = useState(false);
-  const [images, setImages] = useState<string[]>([]);
+  const [images] = useState<string[]>([]);
 
   const handleSubmit = async (values: any) => {
     setSubmitting(true);

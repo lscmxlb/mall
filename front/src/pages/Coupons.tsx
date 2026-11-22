@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Button, Tag, Loading, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { couponApi, type Coupon, type UserCoupon } from '../api/coupon';

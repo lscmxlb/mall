@@ -124,9 +124,8 @@ jobs:
           cache-dependency-path: admin/package-lock.json
       - name: 安装依赖
         run: npm ci
-      # tsc 历史类型错误暂不阻塞（见 back/docs/progress.md §5），专项清理后改回 npm run build
       - name: 构建
-        run: npx vite build
+        run: npm run build
 
   uniapp:
     runs-on: ubuntu-latest
@@ -163,6 +162,5 @@ jobs:
           cache-dependency-path: front/package-lock.json
       - name: 安装依赖
         run: npm ci
-      # tsc 历史类型错误暂不阻塞（见 back/docs/progress.md §5），专项清理后改回 npm run build
       - name: 构建
-        run: npx vite build
+        run: npm run build
