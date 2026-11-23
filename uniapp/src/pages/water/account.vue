@@ -6,8 +6,8 @@
         <text class="summary-label">可用水票</text>
       </view>
       <view class="summary-item summary-mid">
-        <text class="summary-value">{{ summary?.deposit_balance || 0 }}</text>
-        <text class="summary-label">押桶余额</text>
+        <text class="summary-value">{{ summary?.deposit_balance?.remaining || 0 }}</text>
+        <text class="summary-label">押桶数</text>
       </view>
       <view class="summary-item">
         <text class="summary-value">{{ owedBuckets }}</text>

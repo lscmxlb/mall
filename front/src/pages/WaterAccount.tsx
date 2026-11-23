@@ -67,8 +67,8 @@ export default function WaterAccountPage() {
             <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>可用水票</div>
           </div>
           <div style={{ textAlign: 'center', flex: 1, borderLeft: '1px solid rgba(255,255,255,.25)', borderRight: '1px solid rgba(255,255,255,.25)' }}>
-            <div style={{ fontSize: 26, fontWeight: 700 }}>{summary?.deposit_balance || 0}</div>
-            <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>押桶余额</div>
+            <div style={{ fontSize: 26, fontWeight: 700 }}>{summary?.deposit_balance?.remaining || 0}</div>
+            <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>押桶数</div>
           </div>
           <div style={{ textAlign: 'center', flex: 1 }}>
             <div style={{ fontSize: 26, fontWeight: 700 }}>{owedBuckets}</div>

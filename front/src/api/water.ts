@@ -56,12 +56,19 @@ export interface WaterTicketLog {
   created_at: string;
 }
 
+export interface WaterDepositBalance {
+  paid: number;
+  refunded: number;
+  remaining: number;
+  pending_debt: number;
+}
+
 export interface WaterSummary {
   accounts: WaterTicketAccount[];
   credits: WaterCredit[];
   pending_debts: WaterDebt[];
   paid_deposits: WaterDeposit[];
-  deposit_balance: number;
+  deposit_balance: WaterDepositBalance;
   recent_logs: WaterTicketLog[];
 }
 
