@@ -13,6 +13,7 @@ import Checkout from './pages/Checkout';
 import Orders from './pages/Orders';
 import OrderDetail from './pages/OrderDetail';
 import User from './pages/User';
+import WaterAccount from './pages/WaterAccount';
 import Addresses from './pages/Addresses';
 import Coupons from './pages/Coupons';
 import Favorites from './pages/Favorites';
@@ -40,6 +41,7 @@ export default function H5App() {
             <Route path="/h5/orders" element={<Orders />} />
             <Route path="/h5/orders/:id" element={<OrderDetail />} />
             <Route path="/h5/user" element={<User />} />
+            <Route path="/h5/water" element={<WaterAccount />} />
             <Route path="/h5/addresses" element={<Addresses />} />
             <Route path="/h5/coupons" element={<Coupons />} />
             <Route path="/h5/favorites" element={<Favorites />} />

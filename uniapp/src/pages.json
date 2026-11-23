@@ -278,6 +278,14 @@
 			"style": {
 				"navigationBarTitleText": "合同签署"
 			}
+		},
+		{
+			"path": "pages/water/account",
+			"style": {
+				"navigationBarTitleText": "我的水账户",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
 		}
 	],
 	"tabBar": {

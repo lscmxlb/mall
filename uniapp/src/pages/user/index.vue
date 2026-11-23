@@ -62,6 +62,7 @@ interface ProfileMenu {
     | 'messages'
     | 'stores'
     | 'erp'
+    | 'water'
     | 'nav';
   nav?: AppNavItem;
   badge?: number;
@@ -76,6 +77,7 @@ const couponMenus: ProfileMenu[] = [
   { key: 'myCoupons', label: '我的优惠券', action: 'myCoupons' },
 ];
 const serviceMenus: ProfileMenu[] = [
+  { key: 'water', label: '我的水账户', action: 'water' },
   { key: 'aftersale', label: '我的售后', action: 'aftersale' },
   { key: 'reviews', label: '我的评价', action: 'reviews' },
 ];
@@ -167,6 +169,10 @@ function onMenu(item: ProfileMenu) {
     goMyCoupons();
     return;
   }
+  if (item.action === 'water') {
+    goWater();
+    return;
+  }
   if (item.action === 'aftersale') {
     goAftersales();
     return;
@@ -246,6 +252,11 @@ function goCouponCenter() {
 function goMyCoupons() {
   if (!requireLogin()) return;
   uni.navigateTo({ url: '/pages/coupon/mine' });
+}
+
+function goWater() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/water/account' });
 }
 
 function goAftersales() {

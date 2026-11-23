@@ -88,6 +88,9 @@ import NavigationManagement from '../views/p2/NavigationManagement';
 import MessageCenter from '../views/p2/MessageCenter';
 import TraceSourceView from '../views/p2/TraceSourceView';
 import StoreManagement from '../views/p2/StoreManagement';
+import WaterTickets from '../views/water/WaterTickets';
+import WaterBuckets from '../views/water/WaterBuckets';
+import WaterFinance from '../views/water/WaterFinance';
 
 // Phase 3 P3 - 新增
 import DiyPageList from '../views/diy/DiyPageList';
@@ -302,6 +305,10 @@ const router = createBrowserRouter([
       { path: 'messages', element: <MessageCenter /> },
       { path: 'trace-sources', element: <TraceSourceView /> },
       { path: 'stores', element: <StoreManagement /> },
+      // 水业务
+      { path: 'water/tickets', element: <WaterTickets /> },
+      { path: 'water/buckets', element: <WaterBuckets /> },
+      { path: 'water/finance', element: <WaterFinance /> },
       // Phase 3 P3 - 新增路由
       { path: 'diy-pages', element: <DiyPageList /> },
       { path: 'diy-pages/:id/edit', element: <DiyPageEditor /> },

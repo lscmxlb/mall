@@ -14,6 +14,7 @@ const orderMenu = [
 ];
 
 const serviceMenu = [
+  { icon: '水', label: '我的水账户', link: '/h5/water' },
   { icon: '♡', label: '我的收藏', link: '/h5/favorites' },
   { icon: '🎫', label: '优惠券', link: '/h5/coupons' },
   { icon: '📍', label: '收货地址', link: '/h5/addresses' },
