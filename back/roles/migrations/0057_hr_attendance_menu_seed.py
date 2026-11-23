@@ -5,9 +5,9 @@ from django.db import migrations
 MENUS = [
     (5260, 5200, '考勤管理', 1, '', None, 6, 'ClockCircleOutlined'),
     (5261, 5260, '班次与规则', 2, '/hr/shifts', 'hr:attendance:view', 1, 'CalendarOutlined'),
-    (5262, 5260, '排班', 2, '/hr/schedule', None, 2, 'ScheduleOutlined'),
-    (5263, 5260, '打卡记录', 2, '/hr/attendance', None, 3, 'FieldTimeOutlined'),
-    (5264, 5260, '月度汇总', 2, '/hr/summary', None, 4, 'TableOutlined'),
+    (5262, 5260, '排班', 2, '/hr/schedule', 'hr:schedule:view', 2, 'ScheduleOutlined'),
+    (5263, 5260, '打卡记录', 2, '/hr/attendance', 'hr:attendance_record:view', 3, 'FieldTimeOutlined'),
+    (5264, 5260, '月度汇总', 2, '/hr/summary', 'hr:attendance_summary:view', 4, 'TableOutlined'),
     (5265, 5260, '维护考勤', 3, '', 'hr:attendance:manage', 5, ''),
     (5270, 5200, '请假与加班', 1, '', None, 7, 'ExceptionOutlined'),
     (5271, 5270, '请假申请', 2, '/hr/leave', 'hr:leave:view', 1, 'FileTextOutlined'),

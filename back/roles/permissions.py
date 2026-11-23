@@ -39,3 +39,34 @@ def require_permission(permission_key):
         return _wrapped
 
     return decorator
+
+
+def require_any_permission(*permission_keys):
+    """持有任一权限键即可通过（用于同一页面族共用读接口的场景）。"""
+    if not permission_keys:
+        raise ValueError('require_any_permission 至少需要一个权限键')
+    for permission_key in permission_keys:
+        validate_permission_key(permission_key)
+
+    def decorator(view_func):
+        @wraps(view_func)
+        def _wrapped(request, *args, **kwargs):
+            user = getattr(request, 'user', None)
+            if user is None or not user.is_authenticated:
+                return Response(
+                    {'detail': '需要身份认证'},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+            if not any(has_permission(user, key) for key in permission_keys):
+                return Response(
+                    {
+                        'detail': f'权限不足：{" / ".join(permission_keys)}',
+                        'permissions': list(permission_keys),
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            return view_func(request, *args, **kwargs)
+
+        return _wrapped
+
+    return decorator

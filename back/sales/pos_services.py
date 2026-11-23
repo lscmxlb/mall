@@ -590,7 +590,7 @@ def settle_online_payment(pos_payment, *, tenant=None, operator=None):
     通道金额与登记金额不一致时拒绝落账（`pos_gateway.query_payment` 已校验）。
     """
     row = (
-        PosPayment.objects.select_for_update()
+        PosPayment.objects.select_for_update(of=('self',))
         .select_related('order__invoice', 'order__customer')
         .get(pk=pos_payment.pk)
     )

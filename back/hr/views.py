@@ -10,7 +10,7 @@ from rest_framework.decorators import api_view, authentication_classes
 from rest_framework.response import Response
 
 from common_doc.exceptions import DocActionError, InvalidActionError
-from roles.permissions import require_permission
+from roles.permissions import require_any_permission, require_permission
 
 from . import attendance as attendance_service
 from . import services
@@ -62,6 +62,14 @@ from .serializers import (
 )
 
 User = get_user_model()
+
+# 考勤中心同一页面族（班次/排班/打卡/汇总）共用读接口：持有任一子菜单键即可读。
+ATTENDANCE_READ_KEYS = (
+    'hr:attendance:view',
+    'hr:schedule:view',
+    'hr:attendance_record:view',
+    'hr:attendance_summary:view',
+)
 
 
 def _paginate(request, qs, serializer_class):
@@ -491,7 +499,7 @@ def _parse_query_date(request, key, default=None):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def shift_list(request):
     qs = Shift.objects.all()
     if request.GET.get('q'):
@@ -530,7 +538,7 @@ def shift_create(request):
 
 @api_view(['GET', 'PUT', 'DELETE'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def shift_detail(request, pk):
     shift = _shift(pk)
     if shift is None:
@@ -558,7 +566,7 @@ def shift_detail(request, pk):
 
 @api_view(['GET', 'PUT'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def attendance_rule(request):
     rule = attendance_service.get_rule()
     if request.method == 'GET':
@@ -576,7 +584,7 @@ def attendance_rule(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def holiday_list(request):
     qs = Holiday.objects.all()
     year = request.GET.get('year')
@@ -618,7 +626,7 @@ def holiday_delete(request, pk):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def shift_assignment_list(request):
     try:
         start = _parse_query_date(request, 'start') or timezone.localdate().replace(day=1)
@@ -690,7 +698,7 @@ def shift_assignment_detail(request, pk):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def attendance_list(request):
     try:
         start = _parse_query_date(request, 'start') or timezone.localdate().replace(day=1)
@@ -759,7 +767,7 @@ def attendance_generate(request):
 
 @api_view(['GET'])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@require_permission('hr:attendance:view')
+@require_any_permission(*ATTENDANCE_READ_KEYS)
 def attendance_summary_list(request):
     period = (request.GET.get('period') or timezone.localdate().strftime('%Y%m')).strip()
     qs = AttendanceMonthlySummary.objects.select_related('employee').filter(period=period)

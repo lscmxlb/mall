@@ -221,7 +221,8 @@ def handle_order_paid(order):
     targets = fulfillment_orders(order)
     target_ids = [target.pk for target in targets]
     _ensure_tickets(order, targets)
-    for detail in WaterOrderDetail.objects.select_for_update().select_related(
+    # 只用 of=('self',) 锁本表：select_related 的外连接侧在 PG 上不允许加 FOR UPDATE。
+    for detail in WaterOrderDetail.objects.select_for_update(of=('self',)).select_related(
         'store', 'product', 'stored_card_face', 'delivery_order',
     ).filter(order_id__in=target_ids):
         _sync_detail(detail, order)

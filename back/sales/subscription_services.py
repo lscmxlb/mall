@@ -514,7 +514,7 @@ def resolve_delivery(delivery, *, resolved_at=None):
 def review_delivery_sla(delivery, *, now=None, operator=None):
     """按 SLA 判定响应/解决/可用率：写入达标状态、违约原因与赔付金额。"""
     delivery = (
-        SubscriptionDelivery.objects.select_for_update()
+        SubscriptionDelivery.objects.select_for_update(of=('self',))
         .select_related('subscription', 'subscription__subscription_type', 'sla')
         .get(pk=delivery.pk)
     )
