@@ -1,0 +1,112 @@
+# water2 dev 服务器编排（与 mall-dev / corn-dev 同机隔离：独立 project、网络、卷、容器名）
+#
+#   docker compose -f docker-compose.dev-water.yml --env-file /www/wwwroot/dev-water/.env up -d
+#
+# 后端只监听 127.0.0.1:8130，由宿主 nginx 的 dev-water.top66.net vhost 反代。
+# 数据库连接参数全部来自 .env，不在编排文件里写死口令。
+# 本机仅用于开发联调，任务同步执行，不常驻 celery worker/beat。
+
+name: water-dev
+
+x-back-env: &back-env
+  DB_ENGINE: postgresql
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  POSTGRES_USER: ${POSTGRES_USER:?需在 .env 设置 POSTGRES_USER}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?需在 .env 设置 POSTGRES_PASSWORD}
+  POSTGRES_DB: ${POSTGRES_DB:-water}
+  POSTGRES_CONTROL_DB: ${POSTGRES_CONTROL_DB:-water_control}
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  CELERY_TASK_ALWAYS_EAGER: 'true'
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?需在 .env 设置 DJANGO_SECRET_KEY}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+  MOCK_EXTERNAL_SERVICES: ${MOCK_EXTERNAL_SERVICES:-true}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-dev-water.top66.net,localhost,127.0.0.1}
+  CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-https://dev-water.top66.net}
+  DJANGO_SUPERUSER_USERNAME: ${DJANGO_SUPERUSER_USERNAME:-admin}
+  DJANGO_SUPERUSER_PASSWORD: ${DJANGO_SUPERUSER_PASSWORD:-}
+  DJANGO_SUPERUSER_EMAIL: ${DJANGO_SUPERUSER_EMAIL:-admin@dev-water.top66.net}
+  STATIC_ROOT: /app/staticfiles
+  MEDIA_ROOT: /app/media
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  postgres:
+    # CentOS 7 + libseccomp 2.3.1 对 musl 新 syscall 不友好，固定 Debian 版镜像。
+    image: postgres:16
+    container_name: water-dev-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?需在 .env 设置 POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?需在 .env 设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-water}
+      POSTGRES_CONTROL_DB: ${POSTGRES_CONTROL_DB:-water_control}
+    ports:
+      - '127.0.0.1:5434:5432'
+    volumes:
+      - water_pgdata:/var/lib/postgresql/data
+      - ./scripts/docker/pg-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-water}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 384m
+    logging: *logging
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: water-dev-redis
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6381:6379'
+    volumes:
+      - water_redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 96m
+    logging: *logging
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./back
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+    image: water-dev-backend:${IMAGE_TAG:-latest}
+    container_name: water-dev-backend
+    environment: *back-env
+    ports:
+      - '127.0.0.1:8130:8020'
+    volumes:
+      - ../media:/app/media
+      - ../static:/app/staticfiles
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8020/',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    mem_limit: 640m
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  water_pgdata:
+  water_redisdata:
