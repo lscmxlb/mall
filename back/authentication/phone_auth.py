@@ -11,7 +11,6 @@ from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
 import json
 
-from django.contrib.auth.models import User
 logger = logging.getLogger(__name__)
 
 # 验证码有效期（秒）
@@ -136,13 +135,16 @@ def sms_login(request):
     cache.delete(f'sms_code_{phone}')
 
     # 查找或创建用户（通过手机号注册/登录）
-    # 注意：使用 auth.User 因为 AUTH_USER_MODEL 指向它
-    user = User.objects.filter(username=f'phone_{phone}').first()
+    # 旧系统迁移用户可能以手机号作为 username；历史短信用户为 phone_<手机号>。
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+    User = get_user_model()
+    user = User.objects.filter(
+        Q(username=phone) | Q(username=f'phone_{phone}') | Q(first_name=phone),
+    ).order_by('-is_active', 'id').first()
     if not user:
-        # 首次登录自动创建用户
-        username = f'phone_{phone}'
         user = User.objects.create(
-            username=username,
+            username=phone,
             first_name=phone,
         )
 
