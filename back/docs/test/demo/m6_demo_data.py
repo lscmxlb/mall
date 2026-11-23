@@ -395,7 +395,9 @@ def step_long_term_contract():
     }]
     c = _make_contract("4.1", "长协指数合同", "long_term", lines,
                        extra={"valid_from": "2026-06-01", "valid_to": "2026-12-31",
-                              "deposit_required": True, "deposit_amount": "1000000"},
+                              "deposit_required": True, "deposit_amount": "1000000",
+                              "price_index_id": _created["index_id"],
+                              "premium": "-3.000000"},
                        total_qty="30000")
     if not c:
         return
@@ -500,6 +502,13 @@ def _delivery_chain(tag, contract, net_qty, plate, driver_name, gross, tare,
         "planned_qty": str(net_qty), "planned_date": doc_date,
         "note": f"{MARK} {P} 提货计划 {plate}",
     }, expect_ok=False)
+    if not plan:
+        # 同合同同月已存在计划：复用最近的一条，避免二次运行报"已有计划期"
+        existing = call(f"{tag} 查询已有提货计划", "GET",
+                        "/api/trade/delivery-plans/?contract_id="
+                        f"{contract}&period=2026-11&page_size=1", expect_ok=False)
+        rows = rows_of(existing) or []
+        plan = rows[0] if rows else None
     if plan:
         out["plan_id"] = plan.get("id")
         call(f"{tag} 计划确认", "POST", f"/api/trade/delivery-plans/{plan['id']}/confirm/", {},

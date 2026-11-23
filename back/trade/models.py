@@ -859,8 +859,13 @@ class DeliveryOrder(DocumentModel):
         return self.status == self.Status.PLANNED
 
     def before_complete(self, operator=None, **ctx):
+        # 磅单确认只是"读数锁定"，签收是客户收货；两者是独立动作，
+        # 出场过磅后无论磅单是待确认还是已确认，均允许签收。
         ticket = self.weigh_tickets.filter(
-            status=WeighTicket.Status.WEIGHED_OUT,
+            status__in=(
+                WeighTicket.Status.WEIGHED_OUT,
+                WeighTicket.Status.CONFIRMED,
+            ),
         ).order_by('-id').first()
         if ticket is None:
             raise ValidationError('请先完成出场过磅（毛重/皮重齐全）再签收')

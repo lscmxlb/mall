@@ -1772,11 +1772,14 @@ def update_quality_inspection(inspection, *, results=None, conclusion=None,
     return inspection
 
 
+@transaction.atomic
 def confirm_quality_inspection(inspection, *, qty=None, price=None, operator=None):
     """确认质检：拒收直接置 rejected；合格/降级按标准算质量调整额。"""
-    inspection = QualityInspection.objects.select_for_update().select_related(
-        'delivery_order__contract', 'delivery_order__sku__product', 'standard',
-    ).get(pk=inspection.pk)
+    # standard 允许为空，PostgreSQL 不支持对 LEFT JOIN 可空侧加 FOR UPDATE，
+    # 因此锁只加在主表，相关对象在下一段访问时按需加载。
+    inspection = QualityInspection.objects.select_for_update(of=("self",)).get(
+        pk=inspection.pk,
+    )
     if inspection.status in (
         QualityInspection.Status.CONFIRMED, QualityInspection.Status.REJECTED,
     ):
@@ -1953,6 +1956,7 @@ def create_settlement(contract, delivery_orders, *, period='', doc_date=None,
     return settlement
 
 
+@transaction.atomic
 def update_settlement(settlement, *, period=None, doc_date=None, other_adjust=None,
                       note=None):
     settlement = Settlement.objects.select_for_update().get(pk=settlement.pk)
@@ -1978,6 +1982,7 @@ def update_settlement(settlement, *, period=None, doc_date=None, other_adjust=No
     return settlement
 
 
+@transaction.atomic
 def confirm_settlement(settlement, operator=None):
     settlement = Settlement.objects.select_for_update().get(pk=settlement.pk)
     if settlement.status != Settlement.Status.DRAFT:
@@ -1992,13 +1997,15 @@ def confirm_settlement(settlement, operator=None):
     return settlement
 
 
+@transaction.atomic
 def invoice_settlement(settlement, *, doc_date=None, operator=None):
     """结算开票：生成并完成销售发票，自动形成应收，并标记提货单已结算。"""
     from accounting.models import Invoice, InvoiceLine
     from common_doc.engine import apply_action as engine_apply
 
-    settlement = Settlement.objects.select_for_update().select_related(
-        'contract', 'partner', 'currency', 'invoice',
+    # invoice 可空；PG 不允许对可空 LEFT JOIN 侧 FOR UPDATE，锁只加主表。
+    settlement = Settlement.objects.select_for_update(of=("self",)).select_related(
+        'contract', 'partner', 'currency',
     ).get(pk=settlement.pk)
     if settlement.status != Settlement.Status.CONFIRMED:
         raise ValueError('只有已确认的结算单可以开票')
@@ -2067,6 +2074,7 @@ def _default_acct_schema():
     return schema
 
 
+@transaction.atomic
 def mark_settlement_received(settlement, operator=None):
     settlement = Settlement.objects.select_for_update().get(pk=settlement.pk)
     if settlement.status != Settlement.Status.INVOICED:
@@ -2077,6 +2085,7 @@ def mark_settlement_received(settlement, operator=None):
     return settlement
 
 
+@transaction.atomic
 def close_settlement(settlement, operator=None):
     settlement = Settlement.objects.select_for_update().get(pk=settlement.pk)
     if settlement.status not in (
@@ -2089,6 +2098,7 @@ def close_settlement(settlement, operator=None):
     return settlement
 
 
+@transaction.atomic
 def void_settlement(settlement, operator=None):
     settlement = Settlement.objects.select_for_update().get(pk=settlement.pk)
     if settlement.status in (
@@ -2266,9 +2276,10 @@ def _post_freight_journal(settlement, operator=None):
 def confirm_freight_settlement(settlement, operator=None):
     from finance.models import Payable
 
-    settlement = FreightSettlement.objects.select_for_update().select_related(
-        'carrier', 'currency', 'org',
-    ).get(pk=settlement.pk)
+    # org 可空，PG 禁止对可空 LEFT JOIN 侧 FOR UPDATE；锁只加主表。
+    settlement = FreightSettlement.objects.select_for_update(of=("self",)).get(
+        pk=settlement.pk,
+    )
     if settlement.status != FreightSettlement.Status.DRAFT:
         raise ValueError('只有草稿状态的运费结算可以确认')
     orders = list(settlement.transport_orders.all())
@@ -2296,6 +2307,7 @@ def confirm_freight_settlement(settlement, operator=None):
     return settlement
 
 
+@transaction.atomic
 def pay_freight_settlement(settlement, operator=None):
     settlement = FreightSettlement.objects.select_for_update().get(pk=settlement.pk)
     if settlement.status != FreightSettlement.Status.CONFIRMED:
@@ -2338,6 +2350,7 @@ def void_freight_settlement(settlement, operator=None):
     return settlement
 
 
+@transaction.atomic
 def record_freight_invoice(settlement, *, invoice_no, received_at=None,
                            operator=None):
     """登记承运商单独开具的运输服务发票（仅作票据留痕，不重复过账）。"""
@@ -2651,6 +2664,7 @@ def create_auction_deposit(lot, *, partner, amount=None, note='', operator=None)
     )
 
 
+@transaction.atomic
 def pay_auction_deposit(deposit, operator=None):
     deposit = AuctionDeposit.objects.select_for_update().get(pk=deposit.pk)
     if deposit.status != AuctionDeposit.Status.PENDING:
@@ -2661,6 +2675,7 @@ def pay_auction_deposit(deposit, operator=None):
     return deposit
 
 
+@transaction.atomic
 def refund_auction_deposit(deposit, operator=None):
     deposit = AuctionDeposit.objects.select_for_update().get(pk=deposit.pk)
     if deposit.status != AuctionDeposit.Status.PAID:
@@ -2671,6 +2686,7 @@ def refund_auction_deposit(deposit, operator=None):
     return deposit
 
 
+@transaction.atomic
 def forfeit_auction_deposit(deposit, operator=None):
     deposit = AuctionDeposit.objects.select_for_update().get(pk=deposit.pk)
     if deposit.status != AuctionDeposit.Status.PAID:
@@ -3537,6 +3553,7 @@ def create_price_adjustment(settlement, *, doc_date=None, note='', operator=None
     return adjustment
 
 
+@transaction.atomic
 def update_price_adjustment(adjustment, *, doc_date=None, note=None):
     adjustment = PriceAdjustment.objects.select_for_update().get(pk=adjustment.pk)
     if not adjustment.is_editable:
@@ -3549,6 +3566,7 @@ def update_price_adjustment(adjustment, *, doc_date=None, note=None):
     return adjustment
 
 
+@transaction.atomic
 def confirm_price_adjustment(adjustment, operator=None):
     adjustment = PriceAdjustment.objects.select_for_update().get(pk=adjustment.pk)
     if adjustment.status != PriceAdjustment.Status.DRAFT:
@@ -3559,13 +3577,15 @@ def confirm_price_adjustment(adjustment, operator=None):
     return adjustment
 
 
+@transaction.atomic
 def invoice_price_adjustment(adjustment, *, doc_date=None, operator=None):
     """差额开票：正差开补差发票；负差开红字发票冲减原应收。"""
     from accounting.models import Invoice, InvoiceLine
     from common_doc.engine import apply_action as engine_apply
 
-    adjustment = PriceAdjustment.objects.select_for_update().select_related(
-        'contract', 'settlement', 'partner', 'currency', 'uom', 'invoice',
+    # invoice 可空；PG 不允许对可空 LEFT JOIN 侧 FOR UPDATE，锁只加主表。
+    adjustment = PriceAdjustment.objects.select_for_update(of=("self",)).select_related(
+        'contract', 'settlement', 'partner', 'currency', 'uom',
     ).get(pk=adjustment.pk)
     if adjustment.status != PriceAdjustment.Status.CONFIRMED:
         raise ValueError('只有已确认的补差单可以开票')
@@ -3622,6 +3642,7 @@ def invoice_price_adjustment(adjustment, *, doc_date=None, operator=None):
     return adjustment
 
 
+@transaction.atomic
 def close_price_adjustment(adjustment, operator=None):
     adjustment = PriceAdjustment.objects.select_for_update().get(pk=adjustment.pk)
     if adjustment.status != PriceAdjustment.Status.INVOICED:
@@ -3632,6 +3653,7 @@ def close_price_adjustment(adjustment, operator=None):
     return adjustment
 
 
+@transaction.atomic
 def void_price_adjustment(adjustment, operator=None):
     adjustment = PriceAdjustment.objects.select_for_update().get(pk=adjustment.pk)
     if adjustment.status not in (
