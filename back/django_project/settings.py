@@ -284,6 +284,16 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# 旧 crmeb 密码为无盐 32 位 MD5，保留校验能力并在登录成功后自动升级为 PBKDF2
+PASSWORD_HASHERS = [
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher',
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
+    'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
+    'django.contrib.auth.hashers.ScryptPasswordHasher',
+    'authentication.hashers.UnsaltedMD5PasswordHasher',
+]
+
 # Internationalization
 LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'Asia/Shanghai'
