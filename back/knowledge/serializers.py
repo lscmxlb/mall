@@ -59,6 +59,8 @@ class EntryListSerializer(serializers.ModelSerializer):
         source='get_status_display', read_only=True)
     author_name = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
+    score = serializers.SerializerMethodField()
+    snippet = serializers.SerializerMethodField()
 
     class Meta:
         model = KnowledgeEntry
@@ -66,7 +68,7 @@ class EntryListSerializer(serializers.ModelSerializer):
             'id', 'code', 'title', 'category', 'category_name', 'entry_type',
             'entry_type_display', 'tags', 'status', 'status_display', 'source_url',
             'view_count', 'published_at', 'author_name', 'comment_count',
-            'created_at', 'updated_at',
+            'score', 'snippet', 'created_at', 'updated_at',
         ]
 
     def get_author_name(self, obj):
@@ -76,6 +78,12 @@ class EntryListSerializer(serializers.ModelSerializer):
 
     def get_comment_count(self, obj):
         return obj.comments.count()
+
+    def get_score(self, obj):
+        return getattr(obj, 'search_score', None)
+
+    def get_snippet(self, obj):
+        return getattr(obj, 'search_snippet', '')
 
 
 class EntrySerializer(EntryListSerializer):

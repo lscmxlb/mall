@@ -218,6 +218,8 @@ const HrCenter: React.FC = () => {
       await hrApi.generatePayroll({
         period: values.period,
         doc_date: values.doc_date ? dayjs(values.doc_date).format('YYYY-MM-DD') : undefined,
+        apply_attendance: !!values.apply_attendance,
+        apply_iit: !!values.apply_iit,
         note: values.note || '',
       });
       message.success('薪资单已生成');
@@ -505,7 +507,11 @@ const HrCenter: React.FC = () => {
                   <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }}
                     onClick={() => {
                       genForm.resetFields();
-                      genForm.setFieldsValue({ period: dayjs().format('YYYYMM') });
+                      genForm.setFieldsValue({
+                        period: dayjs().format('YYYYMM'),
+                        apply_attendance: false,
+                        apply_iit: false,
+                      });
                       setGenModal(true);
                     }}>
                     生成薪资单
@@ -614,9 +620,16 @@ const HrCenter: React.FC = () => {
           <Form.Item name="doc_date" label="业务日期">
             <DatePicker style={{ width: '100%' }} />
           </Form.Item>
+          <Form.Item name="apply_attendance" label="计入考勤（加班费/缺勤扣款）">
+            <Select options={[{ label: '否', value: false }, { label: '是', value: true }]} />
+          </Form.Item>
+          <Form.Item name="apply_iit" label="计算个人所得税（累计预扣）">
+            <Select options={[{ label: '否', value: false }, { label: '是', value: true }]} />
+          </Form.Item>
           <Form.Item name="note" label="备注"><Input /></Form.Item>
           <div style={{ color: '#888' }}>
             按期间内主职任职与启用薪资项的默认金额生成；完成后逐员工生成应付账款并过账。
+            勾选考勤后按月度汇总计加班费与缺勤扣款，勾选个税后按累计预扣法扣除专项附加扣除。
           </div>
         </Form>
       </Modal>
@@ -632,7 +645,7 @@ const HrCenter: React.FC = () => {
               <Descriptions.Item label="扣减">{money(payrollDetail.total_deduction)}</Descriptions.Item>
               <Descriptions.Item label="实发">{money(payrollDetail.total_net)}</Descriptions.Item>
             </Descriptions>
-            <Table rowKey="id" size="small" pagination={false}
+            <Table rowKey="id" size="small" pagination={false} scroll={{ x: 1050 }}
               dataSource={payrollDetail.lines || []}
               expandable={{
                 expandedRowRender: (row: any) => (
@@ -652,9 +665,17 @@ const HrCenter: React.FC = () => {
                 { title: '员工', dataIndex: 'employee_name', width: 120 },
                 { title: '职位', width: 160,
                   render: (_: any, row: any) => `${row.job_code || ''} ${row.job_name || ''}` },
-                { title: '基本工资', dataIndex: 'base_salary', width: 120,
+                { title: '基本工资', dataIndex: 'base_salary', width: 110,
                   render: (v: any) => money(v) },
-                { title: '应发', dataIndex: 'gross', width: 120,
+                { title: '应发', dataIndex: 'gross', width: 110,
+                  render: (v: any) => money(v) },
+                { title: '计税收入', dataIndex: 'taxable_income', width: 110,
+                  render: (v: any) => money(v) },
+                { title: '专项扣除', dataIndex: 'special_deduction', width: 100,
+                  render: (v: any) => money(v) },
+                { title: '个税', dataIndex: 'tax_amount', width: 100,
+                  render: (v: any) => money(v) },
+                { title: '累计应纳税所得', dataIndex: 'cumulative_taxable', width: 120,
                   render: (v: any) => money(v) },
                 { title: '扣减', dataIndex: 'deductions', width: 110,
                   render: (v: any) => money(v) },

@@ -39,6 +39,17 @@ def _paginate(request, qs, serializer_class):
     })
 
 
+def _ranked_page(request, rows):
+    page = max(int(request.GET.get('page', 1)), 1)
+    page_size = min(int(request.GET.get('page_size', 20)), 200)
+    start = (page - 1) * page_size
+    entries = [row['entry'] for row in rows[start:start + page_size]]
+    return Response({
+        'count': len(rows), 'page': page, 'page_size': page_size,
+        'results': EntryListSerializer(entries, many=True).data,
+    })
+
+
 def _action_error(exc):
     return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -143,12 +154,14 @@ def entry_list(request):
         qs = qs.filter(category_id=request.GET['category'])
     if request.GET.get('type'):
         qs = qs.filter(entry_type=request.GET['type'])
-    if request.GET.get('q'):
+    query = (request.GET.get('q') or '').strip()
+    if query:
         category = _obj(KnowledgeCategory, request.GET.get('category'))
-        qs = services.search_entries(
-            request.GET['q'], category=category, include_archived=True)
-        qs = qs.filter(
-            status=request.GET.get('status') or KnowledgeEntry.Status.PUBLISHED)
+        status = request.GET.get('status') or KnowledgeEntry.Status.PUBLISHED
+        rows = services.search_ranked(
+            query, category=category, include_archived=True, limit=500)
+        rows = [row for row in rows if row['entry'].status == status]
+        return _ranked_page(request, rows)
     return _paginate(request, qs.order_by('-updated_at', '-id'), EntryListSerializer)
 
 
@@ -184,11 +197,24 @@ def entry_search(request):
     category = None
     if request.GET.get('category'):
         category = _obj(KnowledgeCategory, request.GET['category'])
+    query = (request.GET.get('q') or '').strip()
+    include_archived = request.GET.get('archived') in ('1', 'true')
+    if query:
+        rows = services.search_ranked(
+            query, category=category, include_archived=include_archived, limit=500,
+        )
+        return _ranked_page(request, rows)
     qs = services.search_entries(
-        request.GET.get('q', ''), category=category,
-        include_archived=request.GET.get('archived') in ('1', 'true'),
-    )
+        '', category=category, include_archived=include_archived)
     return _paginate(request, qs, EntryListSerializer)
+
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('knowledge:entry:manage')
+def entry_reindex(request):
+    count = services.rebuild_all_indexes()
+    return Response({'ok': True, 'entries': count})
 
 
 @api_view(['GET', 'PUT', 'DELETE'])

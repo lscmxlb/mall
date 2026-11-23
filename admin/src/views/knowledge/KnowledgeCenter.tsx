@@ -178,10 +178,21 @@ const KnowledgeCenter: React.FC = () => {
                           options={Object.entries(STATUS).map(([value, v]) => ({
                             label: v.text, value,
                           }))} />
-                  <Input.Search allowClear placeholder="标题/正文/标签" style={{ width: 220 }}
+                  <Input.Search allowClear placeholder="全文检索：标题/正文/标签" style={{ width: 260 }}
                                 value={keyword} onChange={(e) => setKeyword(e.target.value)}
                                 onSearch={() => loadEntries(1)} />
                   <Button icon={<ReloadOutlined />} onClick={() => loadEntries(1)}>刷新</Button>
+                  <Permission required="knowledge:entry:manage">
+                    <Popconfirm title="重建全部条目的倒排索引？" onConfirm={async () => {
+                      try {
+                        const res = await knowledgeApi.reindex();
+                        after(`索引已重建（${res.data?.entries ?? 0} 条）`);
+                        loadEntries(1);
+                      } catch (e: any) { message.error(e?.message || '重建失败'); }
+                    }}>
+                      <Button>重建索引</Button>
+                    </Popconfirm>
+                  </Permission>
                 </Space>
                 <Table
                   size="small" rowKey="id" loading={loading} dataSource={entries}
@@ -192,8 +203,21 @@ const KnowledgeCenter: React.FC = () => {
                   columns={[
                     { title: '编号', dataIndex: 'code', width: 150 },
                     {
-                      title: '标题', dataIndex: 'title', ellipsis: true,
-                      render: (v: string, row: any) => <a onClick={() => showDetail(row)}>{v}</a>,
+                      title: '标题', dataIndex: 'title',
+                      render: (v: string, row: any) => (
+                        <div>
+                          <a onClick={() => showDetail(row)}>{v}</a>
+                          {row.snippet && (
+                            <div style={{ color: '#8c8c8c', fontSize: 12, whiteSpace: 'normal' }}>
+                              {row.snippet}
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: '相关度', dataIndex: 'score', width: 80,
+                      render: (v: number | null) => (v == null ? '-' : Number(v).toFixed(2)),
                     },
                     { title: '分类', dataIndex: 'category_name', width: 110 },
                     { title: '类型', dataIndex: 'entry_type_display', width: 100 },

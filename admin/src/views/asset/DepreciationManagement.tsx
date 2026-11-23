@@ -245,10 +245,7 @@ const DepreciationManagement: React.FC = () => {
           columns={[
             { title: '资产编号', dataIndex: 'asset_code' },
             { title: '资产名称', dataIndex: 'asset_name' },
-            {
-              title: '方法', dataIndex: 'method',
-              render: (v: string) => (v === 'units' ? '工作量法' : '直线法'),
-            },
+            { title: '方法', dataIndex: 'method_display' },
             { title: '工作量', dataIndex: 'units' },
             { title: '本期折旧', dataIndex: 'amount', render: (v: any) => money(v) },
             {
@@ -279,10 +276,7 @@ const DepreciationManagement: React.FC = () => {
               columns={[
                 { title: '资产编号', dataIndex: 'asset_code' },
                 { title: '资产名称', dataIndex: 'asset_name' },
-                {
-                  title: '方法', dataIndex: 'method',
-                  render: (v: string) => (v === 'units' ? '工作量法' : '直线法'),
-                },
+                { title: '方法', dataIndex: 'method_display' },
                 { title: '工作量', dataIndex: 'units' },
                 { title: '本期折旧', dataIndex: 'amount', render: (v: any) => money(v) },
                 {

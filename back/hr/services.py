@@ -174,8 +174,13 @@ def update_payroll_type(payroll_type, **fields):
 
 @transaction.atomic
 def generate_payroll(period, *, doc_date=None, include_defaults=True,
-                     extra_items=None, operator=None, note=''):
-    """按期间内主职任职生成薪资单；extra_items=[{employee_id, payroll_type_id, amount}]。"""
+                     extra_items=None, operator=None, note='',
+                     apply_attendance=False, apply_iit=False):
+    """按期间内主职任职生成薪资单；extra_items=[{employee_id, payroll_type_id, amount}]。
+
+    apply_attendance=True 时按月度考勤汇总追加加班费/缺勤扣款；
+    apply_iit=True 时按累计预扣法计算本月个税（含七项专项附加扣除）。
+    """
     start, end = period_range(period)
     if Payroll.objects.filter(period=period).exists():
         raise ValueError(f'期间 {period} 已存在薪资单')
@@ -199,6 +204,12 @@ def generate_payroll(period, *, doc_date=None, include_defaults=True,
     )
     types = list(PayrollType.objects.filter(is_active=True).order_by('sort_order', 'code'))
     extra = list(extra_items or [])
+    attendance_rule = None
+    if apply_attendance:
+        from . import attendance as attendance_service
+
+        attendance_rule = attendance_service.get_rule()
+    generated_types = {}
     total_gross = ZERO
     total_deduction = ZERO
     for index, (employee_id, assignment) in enumerate(picked.items(), start=1):
@@ -207,6 +218,8 @@ def generate_payroll(period, *, doc_date=None, include_defaults=True,
             job=assignment.job, base_salary=assignment.salary,
         )
         gross = _money(assignment.salary)
+        # 基本工资视为计税收入
+        taxable_income = _money(assignment.salary)
         deductions = ZERO
         if include_defaults:
             for payroll_type in types:
@@ -217,6 +230,8 @@ def generate_payroll(period, *, doc_date=None, include_defaults=True,
                     amount=payroll_type.default_amount)
                 if payroll_type.type == PayrollType.Type.EARNING:
                     gross += payroll_type.default_amount
+                    if payroll_type.taxable:
+                        taxable_income += payroll_type.default_amount
                 else:
                     deductions += payroll_type.default_amount
         for row in extra:
@@ -234,9 +249,56 @@ def generate_payroll(period, *, doc_date=None, include_defaults=True,
                 note=(row.get('note') or '')[:200])
             if payroll_type.type == PayrollType.Type.EARNING:
                 gross += amount
+                if payroll_type.taxable:
+                    taxable_income += amount
             else:
                 deductions += amount
+        if apply_attendance:
+            from . import attendance as attendance_service
+
+            summary = attendance_service.ensure_summary(employee_id, period)
+            overtime_amount = attendance_service.overtime_pay(
+                summary, assignment.salary, attendance_rule)
+            if overtime_amount > 0:
+                ot_type = _ensure_payroll_type(
+                    generated_types, 'OT', '加班费', PayrollType.Type.EARNING)
+                PayrollLineItem.objects.create(
+                    line=line, payroll_type=ot_type, amount=overtime_amount,
+                    note=f'加班 {summary.overtime_hours} 小时')
+                gross += overtime_amount
+                if ot_type.taxable:
+                    taxable_income += overtime_amount
+            absence_amount = attendance_service.absence_deduction(
+                summary, assignment.salary, attendance_rule)
+            if absence_amount > 0:
+                absence_type = _ensure_payroll_type(
+                    generated_types, 'ABSENCE', '缺勤扣款', PayrollType.Type.DEDUCTION)
+                PayrollLineItem.objects.create(
+                    line=line, payroll_type=absence_type, amount=absence_amount,
+                    note=f'缺勤 {summary.absent_days} 天')
+                deductions += absence_amount
         gross = gross.quantize(MONEY)
+        taxable_income = taxable_income.quantize(MONEY)
+        tax_fields = {}
+        if apply_iit:
+            from . import tax as tax_service
+
+            iit = tax_service.compute_iit(employee_id, period, taxable_income)
+            if iit['tax_amount'] > 0:
+                iit_type = _ensure_payroll_type(
+                    generated_types, 'IIT', '个人所得税',
+                    PayrollType.Type.DEDUCTION, taxable=False)
+                PayrollLineItem.objects.create(
+                    line=line, payroll_type=iit_type, amount=iit['tax_amount'],
+                    note='累计预扣法')
+                deductions += iit['tax_amount']
+            tax_fields = {
+                'taxable_income': iit['taxable_income'],
+                'tax_amount': iit['tax_amount'],
+                'cumulative_taxable': iit['cumulative_taxable'],
+                'cumulative_tax': iit['cumulative_tax'],
+                'special_deduction': iit['monthly_special_deduction'],
+            }
         deductions = deductions.quantize(MONEY)
         net = (gross - deductions).quantize(MONEY)
         if net < 0:
@@ -244,7 +306,15 @@ def generate_payroll(period, *, doc_date=None, include_defaults=True,
         line.gross = gross
         line.deductions = deductions
         line.net_pay = net
-        line.save(update_fields=['gross', 'deductions', 'net_pay'])
+        if apply_iit:
+            for field, value in tax_fields.items():
+                setattr(line, field, value)
+        else:
+            line.taxable_income = taxable_income
+        line.save(update_fields=[
+            'gross', 'deductions', 'net_pay', 'taxable_income', 'tax_amount',
+            'cumulative_taxable', 'cumulative_tax', 'special_deduction',
+        ])
         total_gross += gross
         total_deduction += deductions
     payroll.total_gross = total_gross.quantize(MONEY)
@@ -254,6 +324,21 @@ def generate_payroll(period, *, doc_date=None, include_defaults=True,
     payroll.save(update_fields=[
         'total_gross', 'total_deduction', 'total_net', 'line_count', 'updated_at'])
     return payroll
+
+
+def _ensure_payroll_type(cache, code, name, type, taxable=True):
+    """薪资联动项（加班费/缺勤扣款/个税）缺失时自动建档。"""
+    payroll_type = cache.get(code)
+    if payroll_type is not None:
+        return payroll_type
+    payroll_type = PayrollType.objects.filter(code=code).first()
+    if payroll_type is None:
+        payroll_type = PayrollType.objects.create(
+            code=code, name=name, type=type, taxable=taxable,
+            sort_order=90 if type == PayrollType.Type.EARNING else 95,
+        )
+    cache[code] = payroll_type
+    return payroll_type
 
 
 def models_Q_end(end):

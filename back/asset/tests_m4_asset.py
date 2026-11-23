@@ -188,6 +188,55 @@ class DepreciationTests(AssetBase):
         asset.refresh_from_db()
         self.assertEqual(asset.accumulated_depreciation, Decimal('50.00'))
 
+    def test_double_declining_switches_to_straight_line(self):
+        asset = self.make_asset(
+            cost=Decimal('120000.00'), salvage_value=Decimal('6000.00'),
+            useful_life_months=60, method=AssetGroup.Method.DOUBLE_DECLINING,
+        )
+        # 首月：期初净值 120000 × 2 / 60 = 4000
+        self.assertEqual(services._depreciation_amount(asset), Decimal('4000.00'))
+        # 已提 36 个月后进入最后两年：按（净值-残值）/剩余月数 转直线
+        Asset.objects.filter(pk=asset.pk).update(
+            depreciated_months=36, accumulated_depreciation=Decimal('100000.00'),
+        )
+        asset.refresh_from_db()
+        self.assertEqual(services._depreciation_amount(asset), Decimal('583.33'))
+        # 到期不再计提
+        Asset.objects.filter(pk=asset.pk).update(depreciated_months=60)
+        asset.refresh_from_db()
+        self.assertEqual(services._depreciation_amount(asset), Decimal('0.00'))
+
+    def test_sum_of_years_digits(self):
+        asset = self.make_asset(
+            cost=Decimal('120000.00'), salvage_value=Decimal('6000.00'),
+            useful_life_months=60, method=AssetGroup.Method.SUM_OF_YEARS,
+        )
+        # 5 年总和 15：首年 114000×5/15/12
+        self.assertEqual(services._depreciation_amount(asset), Decimal('3166.67'))
+        Asset.objects.filter(pk=asset.pk).update(depreciated_months=12)
+        asset.refresh_from_db()
+        self.assertEqual(services._depreciation_amount(asset), Decimal('2533.33'))
+        Asset.objects.filter(pk=asset.pk).update(depreciated_months=48)
+        asset.refresh_from_db()
+        self.assertEqual(services._depreciation_amount(asset), Decimal('633.33'))
+        Asset.objects.filter(pk=asset.pk).update(depreciated_months=60)
+        asset.refresh_from_db()
+        self.assertEqual(services._depreciation_amount(asset), Decimal('0.00'))
+
+    def test_run_increments_and_void_restores_depreciated_months(self):
+        asset = self.make_asset(
+            cost=Decimal('120000.00'), salvage_value=Decimal('6000.00'),
+            useful_life_months=60, method=AssetGroup.Method.DOUBLE_DECLINING,
+        )
+        run = services.run_monthly_depreciation(PERIOD, operator=self.admin)
+        asset.refresh_from_db()
+        self.assertEqual(asset.depreciated_months, 1)
+        self.assertEqual(asset.accumulated_depreciation, Decimal('4000.00'))
+        apply_action(run, DocAction.VOID, operator=self.admin)
+        asset.refresh_from_db()
+        self.assertEqual(asset.depreciated_months, 0)
+        self.assertEqual(asset.accumulated_depreciation, Decimal('0.00'))
+
     def test_fully_depreciated_assets_skipped(self):
         asset = self.make_asset(cost=Decimal('100.00'))
         Asset.objects.filter(pk=asset.pk).update(

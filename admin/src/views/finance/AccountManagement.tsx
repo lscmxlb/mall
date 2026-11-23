@@ -8,6 +8,8 @@ interface AccountRow {
   id: number;
   code: string;
   name: string;
+  standard: string;
+  standard_display: string;
   account_type: string;
   account_type_display: string;
   direction: string;
@@ -19,6 +21,11 @@ interface AccountRow {
   description: string;
   children?: AccountRow[];
 }
+
+const STANDARDS = [
+  { label: '企业会计准则（2024）', value: 'cas2024' },
+  { label: '小企业会计准则', value: 'small_business' },
+];
 
 const ACCOUNT_TYPES = [
   { label: '资产', value: 'asset' },
@@ -48,11 +55,13 @@ const AccountManagement: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [typeFilter, setTypeFilter] = useState<string | undefined>();
+  const [standardFilter, setStandardFilter] = useState<string | undefined>();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [form] = Form.useForm();
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
   const accountType = Form.useWatch('account_type', form);
+  const formStandard = Form.useWatch('standard', form);
 
   const fetchRows = async () => {
     setLoading(true);
@@ -60,6 +69,7 @@ const AccountManagement: React.FC = () => {
       const params: Record<string, any> = {};
       if (keyword.trim()) params.search = keyword.trim();
       if (typeFilter) params.account_type = typeFilter;
+      if (standardFilter) params.standard = standardFilter;
       const res: any = await accountingApi.accounts(params);
       const results: AccountRow[] = res.data?.results || [];
       setRows(results);
@@ -73,18 +83,25 @@ const AccountManagement: React.FC = () => {
 
   useEffect(() => {
     fetchRows();
-  }, [typeFilter]);
+  }, [typeFilter, standardFilter]);
 
   const tree = useMemo(() => buildTree(rows), [rows]);
 
   const parentOptions = rows
-    .filter((row) => row.account_type === accountType && row.id !== editing?.id)
+    .filter((row) => row.account_type === accountType
+      && row.standard === formStandard
+      && row.id !== editing?.id)
     .map((row) => ({ label: `${row.code} ${row.name}`, value: row.id }));
 
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ account_type: 'asset', is_summary: false, is_active: true });
+    form.setFieldsValue({
+      standard: 'cas2024',
+      account_type: 'asset',
+      is_summary: false,
+      is_active: true,
+    });
     setModalOpen(true);
   };
 
@@ -123,6 +140,15 @@ const AccountManagement: React.FC = () => {
   const columns = [
     { title: '科目编码', dataIndex: 'code', key: 'code', width: 140 },
     { title: '科目名称', dataIndex: 'name', key: 'name' },
+    {
+      title: '准则',
+      dataIndex: 'standard_display',
+      key: 'standard_display',
+      width: 170,
+      render: (v: string, record: AccountRow) => (
+        <Tag color={record.standard === 'small_business' ? 'cyan' : 'geekblue'}>{v}</Tag>
+      ),
+    },
     {
       title: '类别',
       dataIndex: 'account_type_display',
@@ -190,6 +216,14 @@ const AccountManagement: React.FC = () => {
             onChange={setTypeFilter}
             style={{ width: 140 }}
           />
+          <Select
+            placeholder="全部准则"
+            allowClear
+            options={STANDARDS}
+            value={standardFilter}
+            onChange={setStandardFilter}
+            style={{ width: 190 }}
+          />
           <Button icon={<ReloadOutlined />} onClick={fetchRows}>刷新</Button>
           <Permission required="accounting:account:create">
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建科目</Button>
@@ -216,6 +250,12 @@ const AccountManagement: React.FC = () => {
         destroyOnClose
       >
         <Form form={form} layout="vertical" onFinish={handleSubmit}>
+          <Form.Item name="standard" label="会计准则" rules={[{ required: true }]}>
+            <Select
+              options={STANDARDS}
+              onChange={() => form.setFieldsValue({ parent: undefined })}
+            />
+          </Form.Item>
           <Form.Item name="code" label="科目编码" rules={[{ required: true, message: '请输入科目编码' }]}>
             <Input placeholder="如 1001" />
           </Form.Item>
@@ -228,7 +268,7 @@ const AccountManagement: React.FC = () => {
               onChange={() => form.setFieldsValue({ parent: undefined })}
             />
           </Form.Item>
-          <Form.Item name="parent" label="上级科目" extra="上级科目的类别须与当前科目一致">
+          <Form.Item name="parent" label="上级科目" extra="上级科目须与当前科目同准则、同类别">
             <Select allowClear showSearch optionFilterProp="label" options={parentOptions} placeholder="顶级科目" />
           </Form.Item>
           <Form.Item name="is_summary" label="汇总科目" valuePropName="checked" extra="汇总科目不能直接记账或作为默认科目">

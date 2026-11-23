@@ -10,6 +10,7 @@ urlpatterns = [
     path('entries/', views.entry_list, name='knowledge_entry_list'),
     path('entries/create/', views.entry_create, name='knowledge_entry_create'),
     path('entries/search/', views.entry_search, name='knowledge_entry_search'),
+    path('entries/reindex/', views.entry_reindex, name='knowledge_entry_reindex'),
     path('entries/<int:pk>/', views.entry_detail, name='knowledge_entry_detail'),
     path('entries/<int:pk>/publish/', views.entry_publish, name='knowledge_entry_publish'),
     path('entries/<int:pk>/archive/', views.entry_archive, name='knowledge_entry_archive'),

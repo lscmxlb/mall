@@ -497,16 +497,18 @@ def _delivery_chain(tag, contract, net_qty, plate, driver_name, gross, tare,
       · 出场过磅用毛重-皮重得到净重，直接作为实提量（单位=合同单位 吨）。
     """
     out = {}
+    # 同一合同允许多车次；计划期按车牌拆分，避免"已有计划期"撞车，也让每车次各自可确认。
+    period = f"2026-11-{plate}"
     plan = call(f"{tag} 建提货计划 {net_qty} 吨", "POST", "/api/trade/delivery-plans/", {
-        "contract_id": contract, "period": "2026-11",
+        "contract_id": contract, "period": period,
         "planned_qty": str(net_qty), "planned_date": doc_date,
         "note": f"{MARK} {P} 提货计划 {plate}",
     }, expect_ok=False)
     if not plan:
-        # 同合同同月已存在计划：复用最近的一条，避免二次运行报"已有计划期"
+        # 二次运行时同车牌已建过计划：按合同+期次复用
         existing = call(f"{tag} 查询已有提货计划", "GET",
-                        "/api/trade/delivery-plans/?contract_id="
-                        f"{contract}&period=2026-11&page_size=1", expect_ok=False)
+                        f"/api/trade/delivery-plans/?contract_id={contract}"
+                        f"&period={period}&page_size=1", expect_ok=False)
         rows = rows_of(existing) or []
         plan = rows[0] if rows else None
     if plan:

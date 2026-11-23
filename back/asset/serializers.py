@@ -56,7 +56,7 @@ class AssetSerializer(serializers.ModelSerializer):
             'status', 'status_display', 'method', 'method_display', 'acquisition_date',
             'in_service_date', 'retired_date', 'cost', 'salvage_value',
             'useful_life_months', 'total_units', 'units_used',
-            'accumulated_depreciation', 'last_depreciation_period', 'note',
+            'accumulated_depreciation', 'depreciated_months', 'last_depreciation_period', 'note',
             'monthly_depreciation', 'net_book_value', 'remaining_depreciable',
             'open_delivery', 'created_at', 'updated_at',
         ]
@@ -146,12 +146,13 @@ class AssetRegistrationWriteSerializer(serializers.Serializer):
 class DepreciationLineSerializer(serializers.ModelSerializer):
     asset_code = serializers.CharField(source='asset.code', read_only=True)
     asset_name = serializers.CharField(source='asset.name', read_only=True)
+    method_display = serializers.CharField(source='get_method_display', read_only=True)
 
     class Meta:
         model = DepreciationLine
         fields = [
-            'id', 'asset', 'asset_code', 'asset_name', 'method', 'units', 'amount',
-            'accumulated_before', 'accumulated_after',
+            'id', 'asset', 'asset_code', 'asset_name', 'method', 'method_display',
+            'units', 'amount', 'accumulated_before', 'accumulated_after',
         ]
 
 

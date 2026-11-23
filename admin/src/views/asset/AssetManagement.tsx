@@ -26,6 +26,8 @@ const STATUS_META: Record<string, { color: string; text: string }> = {
 const METHOD_OPTIONS = [
   { label: '直线法', value: 'straight_line' },
   { label: '工作量法', value: 'units' },
+  { label: '双倍余额递减法', value: 'double_declining' },
+  { label: '年数总和法', value: 'sum_of_years' },
 ];
 
 const AssetManagement: React.FC = () => {
@@ -437,6 +439,9 @@ const AssetManagement: React.FC = () => {
                     </Descriptions.Item>
                     <Descriptions.Item label="累计折旧">
                       {money(detail.accumulated_depreciation)}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="已计提月数">
+                      {detail.depreciated_months || 0}
                     </Descriptions.Item>
                     <Descriptions.Item label="净值">
                       {money(detail.net_book_value)}

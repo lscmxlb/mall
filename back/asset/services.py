@@ -258,14 +258,46 @@ def add_registration(asset, *, registration_no, registration_date=None,
 # ---------------------------------------------------------------------------
 
 def _depreciation_amount(asset, units=None):
+    """本期折旧额：直线/工作量/双倍余额递减/年数总和，末期封顶到可折旧余额。"""
     base = asset.depreciable_base
-    remaining = base - Decimal(asset.accumulated_depreciation or 0)
+    accumulated = Decimal(asset.accumulated_depreciation or 0)
+    remaining = base - accumulated
     if remaining <= 0:
         return ZERO
+    life = asset.useful_life_months or 0
     if asset.method == AssetGroup.Method.UNITS:
         if units is None:
             return ZERO
         amount = (asset.unit_depreciation * Decimal(units)).quantize(MONEY)
+    elif asset.method == AssetGroup.Method.DOUBLE_DECLINING:
+        if not life:
+            return ZERO
+        months_left = life - (asset.depreciated_months or 0)
+        if months_left <= 0:
+            return ZERO
+        cost = Decimal(asset.cost or 0)
+        salvage = Decimal(asset.salvage_value or 0)
+        # 双倍余额递减按年初账面净值计提；最后两年改为直线法，保证到期折至残值。
+        net_book_value = max(cost - accumulated, salvage)
+        if months_left <= 24:
+            amount = (net_book_value - salvage) / Decimal(months_left)
+        else:
+            amount = net_book_value * Decimal('2') / Decimal(life)
+    elif asset.method == AssetGroup.Method.SUM_OF_YEARS:
+        if not life:
+            return ZERO
+        elapsed = asset.depreciated_months or 0
+        if elapsed >= life:
+            return ZERO
+        # 年数总和法：年折旧额 = 可折旧基数 × 尚可使用年数 / 年数总和，月摊 12 个月。
+        years = max(1, (life + 11) // 12)
+        year_index = min(elapsed // 12, years - 1)
+        remaining_years = years - year_index
+        sum_years = Decimal(years * (years + 1)) / Decimal('2')
+        annual = base * Decimal(remaining_years) / sum_years
+        year_start = year_index * 12
+        months_in_year = max(1, min(12, life - year_start))
+        amount = annual / Decimal(months_in_year)
     else:
         amount = asset.monthly_depreciation
     return min(amount, remaining).quantize(MONEY)
@@ -293,7 +325,8 @@ def preview_depreciation(period, *, units_by_asset=None):
         before = _money(asset.accumulated_depreciation)
         rows.append({
             'asset_id': asset.pk, 'asset_code': asset.code, 'asset_name': asset.name,
-            'method': asset.method, 'units': str(units or 0), 'amount': str(amount),
+            'method': asset.method, 'method_display': asset.get_method_display(),
+            'units': str(units or 0), 'amount': str(amount),
             'accumulated_before': str(before),
             'accumulated_after': str(before + amount),
         })

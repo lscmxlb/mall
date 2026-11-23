@@ -10,6 +10,8 @@ import { assetGroupApi } from '../../services/api';
 const METHOD_OPTIONS = [
   { label: '直线法', value: 'straight_line' },
   { label: '工作量法', value: 'units' },
+  { label: '双倍余额递减法', value: 'double_declining' },
+  { label: '年数总和法', value: 'sum_of_years' },
 ];
 
 const AssetGroupManagement: React.FC = () => {

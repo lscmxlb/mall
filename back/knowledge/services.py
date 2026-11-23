@@ -2,7 +2,7 @@
 import re
 
 from django.db import transaction
-from django.db.models import Q, F
+from django.db.models import Case, F, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from core.services import next_number
@@ -11,20 +11,13 @@ from .models import (
     KnowledgeCategory,
     KnowledgeComment,
     KnowledgeEntry,
-    KnowledgeIndex,
+    KnowledgePosting,
     StopWord,
     Synonym,
 )
+from .search import index_entry, normalize_text, search
 
 _SPLIT = re.compile(r'[\s,，;；、/|]+')
-
-
-def normalize_text(*parts):
-    """归一化检索文本：小写、去标点、保留中英文数字与单字。"""
-    raw = ' '.join(str(p or '') for p in parts).lower()
-    raw = re.sub(r'<[^>]+>', ' ', raw)
-    raw = re.sub(r'[^\w\u4e00-\u9fff]+', ' ', raw)
-    return re.sub(r'\s+', ' ', raw).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -107,15 +100,14 @@ def update_entry(entry, **fields):
 
 
 def rebuild_index(entry):
-    search_text = normalize_text(
-        entry.title, entry.content, entry.tags,
-        entry.category.name if entry.category_id else '',
-        entry.get_entry_type_display(),
-    )
-    KnowledgeIndex.objects.update_or_create(
-        entry=entry,
-        defaults={'search_text': search_text, 'keywords': (entry.tags or '')[:500]},
-    )
+    index_entry(entry)
+
+
+def rebuild_all_indexes():
+    """全量重建倒排索引（管理命令/条目批量导入后使用）。"""
+    from .search import rebuild_all
+
+    return rebuild_all()
 
 
 def publish_entry(entry):
@@ -159,23 +151,45 @@ def expand_terms(query):
     return result
 
 
-def search_entries(query='', *, category=None, include_archived=False):
-    qs = KnowledgeEntry.objects.select_related('category')
-    if not include_archived:
-        qs = qs.filter(status=KnowledgeEntry.Status.PUBLISHED)
-    if category is not None:
-        qs = qs.filter(Q(category=category) | Q(category__parent=category))
-    terms = expand_terms(query)
-    if terms:
-        condition = Q()
-        for term in terms:
-            condition |= (
-                Q(title__icontains=term)
-                | Q(tags__icontains=term)
-                | Q(index__search_text__icontains=term)
-            )
-        qs = qs.filter(condition)
-    return qs.distinct().order_by('-view_count', '-updated_at')
+def _active_stopwords():
+    return set(StopWord.objects.filter(is_active=True).values_list('word', flat=True))
+
+
+def search_ranked(query='', *, category=None, include_archived=False, limit=200):
+    """BM25 检索并返回带分数/摘要的结果列表（entry 实例上带 search_score/search_snippet）。"""
+    if not (query or '').strip():
+        return []
+    rows = search(
+        query, category=category, include_archived=include_archived, limit=limit,
+        expand_terms=expand_terms, stopwords=_active_stopwords(),
+    )
+    for row in rows:
+        row['entry'].search_score = row['score']
+        row['entry'].search_snippet = row['snippet']
+        row['entry'].search_matched = row['matched']
+    return rows
+
+
+def search_entries(query='', *, category=None, include_archived=False, limit=200):
+    """相关度有序的条目 QuerySet（保留 BM25 顺序，供分页与列表复用）。"""
+    if not (query or '').strip():
+        qs = KnowledgeEntry.objects.select_related('category')
+        if not include_archived:
+            qs = qs.filter(status=KnowledgeEntry.Status.PUBLISHED)
+        if category is not None:
+            qs = qs.filter(Q(category=category) | Q(category__parent=category))
+        return qs.order_by('-view_count', '-updated_at')
+    rows = search_ranked(
+        query, category=category, include_archived=include_archived, limit=limit,
+    )
+    ids = [row['entry'].pk for row in rows]
+    if not ids:
+        return KnowledgeEntry.objects.none()
+    ordering = Case(
+        *[When(pk=pk, then=Value(pos)) for pos, pk in enumerate(ids)],
+        output_field=IntegerField(),
+    )
+    return KnowledgeEntry.objects.select_related('category').filter(pk__in=ids).order_by(ordering)
 
 
 def record_view(entry):
@@ -234,4 +248,6 @@ def knowledge_stats():
         'drafts': KnowledgeEntry.objects.filter(
             status=KnowledgeEntry.Status.DRAFT).count(),
         'comments': KnowledgeComment.objects.count(),
+        'terms': KnowledgePosting.objects.values('term').distinct().count(),
+        'postings': KnowledgePosting.objects.count(),
     }

@@ -3453,7 +3453,8 @@ def _adjustment_qs():
 @transaction.atomic
 def create_price_adjustment(settlement, *, doc_date=None, note='', operator=None):
     """按已开票结算单生成暂定价补差单（只处理 pending 行的指数终价差额）。"""
-    settlement = Settlement.objects.select_for_update().select_related(
+    # invoice 为可空外键；PG 不允许在外连接可空侧使用 FOR UPDATE，锁本表即可。
+    settlement = Settlement.objects.select_for_update(of=("self",)).select_related(
         'contract', 'partner', 'currency', 'uom', 'invoice',
     ).get(pk=settlement.pk)
     if settlement.status not in (

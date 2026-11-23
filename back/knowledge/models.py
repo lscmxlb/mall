@@ -77,13 +77,15 @@ class KnowledgeEntry(models.Model):
 
 
 class KnowledgeIndex(models.Model):
-    """全文索引（对标 K_Index）：每条目一行，保存归一化检索文本。"""
+    """全文索引（对标 K_Index）：每条目一行，保存归一化检索文本与文档长度。"""
 
     entry = models.OneToOneField(
         KnowledgeEntry, on_delete=models.CASCADE, related_name='index', verbose_name='条目',
     )
     search_text = models.TextField(blank=True, default='', verbose_name='检索文本')
     keywords = models.CharField(max_length=500, blank=True, default='', verbose_name='关键词')
+    token_count = models.PositiveIntegerField(default=0, verbose_name='文档词数')
+    title_token_count = models.PositiveIntegerField(default=0, verbose_name='标题词数')
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -92,6 +94,33 @@ class KnowledgeIndex(models.Model):
 
     def __str__(self):
         return f'index:{self.entry_id}'
+
+
+class KnowledgePosting(models.Model):
+    """倒排索引项：某个词在条目中的词频（正文/标题/标签分列，用于 BM25 加权）。"""
+
+    entry = models.ForeignKey(
+        KnowledgeEntry, on_delete=models.CASCADE,
+        related_name='postings', verbose_name='条目',
+    )
+    term = models.CharField(max_length=64, verbose_name='词项')
+    tf = models.PositiveIntegerField(default=0, verbose_name='正文词频')
+    title_tf = models.PositiveIntegerField(default=0, verbose_name='标题词频')
+    tag_tf = models.PositiveIntegerField(default=0, verbose_name='标签词频')
+
+    class Meta:
+        verbose_name = '知识倒排项'
+        verbose_name_plural = '知识倒排项'
+        constraints = [
+            models.UniqueConstraint(fields=['entry', 'term'], name='uniq_knowledge_entry_term'),
+        ]
+        indexes = [
+            models.Index(fields=['term'], name='idx_knowledge_post_term'),
+            models.Index(fields=['term', 'entry'], name='idx_knowledge_post_term_entry'),
+        ]
+
+    def __str__(self):
+        return f'{self.term}:{self.entry_id}'
 
 
 class KnowledgeComment(models.Model):

@@ -55,6 +55,9 @@ def account_list(request):
     account_type = request.query_params.get('account_type')
     if account_type:
         qs = qs.filter(account_type=account_type)
+    standard = request.query_params.get('standard')
+    if standard:
+        qs = qs.filter(standard=standard)
     is_active = request.query_params.get('is_active')
     if is_active in ('true', 'false'):
         qs = qs.filter(is_active=is_active == 'true')
@@ -124,6 +127,12 @@ def schema_list(request):
     is_active = request.query_params.get('is_active')
     if is_active in ('true', 'false'):
         qs = qs.filter(is_active=is_active == 'true')
+    purpose = request.query_params.get('purpose')
+    if purpose:
+        qs = qs.filter(purpose=purpose)
+    standard = request.query_params.get('standard')
+    if standard:
+        qs = qs.filter(standard=standard)
     data = AcctSchemaSerializer(qs, many=True).data
     return Response({'results': data, 'count': len(data)})
 
@@ -132,10 +141,16 @@ def schema_list(request):
 @authentication_classes(AUTH)
 @require_permission('accounting:schema:create')
 def schema_create(request):
+    from . import coa
+
     serializer = AcctSchemaSerializer(data=request.data)
     if not serializer.is_valid():
         return _bad_request(serializer.errors)
     schema = serializer.save()
+    try:
+        coa.apply_standard(schema)
+    except ValueError:
+        pass
     return Response(AcctSchemaSerializer(schema).data, status=status.HTTP_201_CREATED)
 
 
@@ -198,6 +213,8 @@ def schema_defaults(request, pk):
             errors[key] = '汇总科目不能用于过账'
         elif not account.is_active:
             errors[key] = '科目未启用'
+        elif account.standard != schema.standard:
+            errors[key] = f'科目不属于本账套准则（{schema.get_standard_display()}）'
     if errors:
         return _bad_request({'defaults': errors})
 
@@ -207,6 +224,24 @@ def schema_defaults(request, pk):
         )
     rows = SchemaDefaultAccount.objects.select_related('account').filter(schema=schema)
     return Response({'results': SchemaDefaultAccountSerializer(rows, many=True).data})
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:schema:update')
+def schema_bootstrap(request, pk):
+    """按账套准则落位科目表并写入默认科目（幂等，可重复调用）。"""
+    from . import coa
+
+    schema = AcctSchema.objects.filter(pk=pk).first()
+    if schema is None:
+        return Response({'error': '会计方案不存在'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        result = coa.apply_standard(schema)
+    except ValueError as exc:
+        return _json_error(exc)
+    result.update({'schema': schema.id, 'schema_name': schema.name})
+    return Response(result)
 
 
 # ---------------------------------------------------------------- 会计期间
@@ -304,7 +339,7 @@ def journal_list(request):
     from .models import Journal
 
     qs = Journal.objects.select_related(
-        'schema', 'currency', 'batch', 'period', 'created_by',
+        'schema', 'currency', 'batch', 'period', 'created_by', 'copied_from',
     ).prefetch_related('lines')
     doc_status = request.query_params.get('doc_status')
     if doc_status:
@@ -344,7 +379,7 @@ def journal_create(request):
         return _bad_request(serializer.errors)
     journal = serializer.save(created_by=request.user)
     journal = Journal.objects.select_related(
-        'schema', 'currency', 'batch', 'period', 'created_by',
+        'schema', 'currency', 'batch', 'period', 'created_by', 'copied_from',
     ).prefetch_related('lines').get(pk=journal.pk)
     return Response(JournalSerializer(journal).data, status=status.HTTP_201_CREATED)
 
@@ -358,7 +393,7 @@ def journal_detail(request, pk):
     from .models import Journal
 
     journal = Journal.objects.select_related(
-        'schema', 'currency', 'batch', 'period', 'created_by',
+        'schema', 'currency', 'batch', 'period', 'created_by', 'copied_from',
     ).prefetch_related('lines').filter(pk=pk).first()
     if journal is None:
         return Response({'error': '凭证不存在'}, status=status.HTTP_404_NOT_FOUND)
@@ -408,6 +443,40 @@ def journal_action(request, pk):
         return Response(exc.as_dict(), status=status.HTTP_400_BAD_REQUEST)
     journal.refresh_from_db()
     return Response(JournalSerializer(journal).data)
+
+
+@api_view(['POST'])
+@authentication_classes(AUTH)
+@require_permission('accounting:journal:create')
+def journal_copy(request, pk):
+    """把主账套已过账凭证复制到税务/管理账套（幂等）。"""
+    from . import multiledger
+    from .models import Journal
+
+    journal = Journal.objects.filter(pk=pk).first()
+    if journal is None:
+        return Response({'error': '凭证不存在'}, status=status.HTTP_404_NOT_FOUND)
+    payload = request.data or {}
+    schema_id = payload.get('schema') or payload.get('schema_id')
+    target = AcctSchema.objects.filter(pk=schema_id).first()
+    if target is None:
+        return _bad_request({'error': '目标账套不存在'})
+    post = payload.get('post')
+    if isinstance(post, str):
+        post = post.lower() in ('1', 'true', 'yes')
+    try:
+        copy, created = multiledger.copy_journal(
+            journal, target, operator=request.user, post=bool(post),
+        )
+    except multiledger.LedgerError as exc:
+        return _json_error(exc)
+    copy = Journal.objects.select_related(
+        'schema', 'currency', 'batch', 'period', 'created_by', 'copied_from',
+    ).prefetch_related('lines').get(pk=copy.pk)
+    return Response(
+        {'created': created, 'journal': JournalSerializer(copy).data},
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
 
 
 @api_view(['POST'])
@@ -754,6 +823,26 @@ def _report_range(request):
     return date(today.year, 1, 1), today, None
 
 
+def _report_schema(request):
+    """报表账套：?schema=<id> 切换税务/管理账套，缺省为主账套。"""
+    schema_id = request.query_params.get('schema')
+    if schema_id:
+        schema = AcctSchema.objects.filter(pk=schema_id).first()
+        if schema is None:
+            raise services.AccountingError('会计方案不存在')
+        return schema
+    return services.default_schema()
+
+
+def _schema_meta(schema):
+    return {
+        'schema': schema.name,
+        'schema_id': schema.id,
+        'schema_purpose': schema.purpose,
+        'schema_standard': schema.standard,
+    }
+
+
 @api_view(['GET'])
 @authentication_classes(AUTH)
 @require_permission('accounting:report:view')
@@ -761,7 +850,7 @@ def report_trial_balance(request):
     from . import reports
 
     try:
-        schema = services.default_schema()
+        schema = _report_schema(request)
         date_from, date_to, period = _report_range(request)
         org = _report_org(request)
         data = reports.trial_balance(
@@ -769,7 +858,8 @@ def report_trial_balance(request):
         )
     except services.AccountingError as exc:
         return _json_error(exc)
-    data.update({'schema': schema.name, 'period': str(period) if period else None})
+    data.update(_schema_meta(schema))
+    data.update({'period': str(period) if period else None})
     return Response(data)
 
 
@@ -780,7 +870,7 @@ def report_balance_sheet(request):
     from . import reports
 
     try:
-        schema = services.default_schema()
+        schema = _report_schema(request)
         as_of = request.query_params.get('as_of')
         if as_of:
             as_of = _parse_report_date(as_of)
@@ -790,7 +880,7 @@ def report_balance_sheet(request):
         data = reports.balance_sheet(schema, as_of, org=org)
     except services.AccountingError as exc:
         return _json_error(exc)
-    data.update({'schema': schema.name})
+    data.update(_schema_meta(schema))
     return Response(data)
 
 
@@ -801,7 +891,7 @@ def report_income_statement(request):
     from . import reports
 
     try:
-        schema = services.default_schema()
+        schema = _report_schema(request)
         date_from, date_to, period = _report_range(request)
         org = _report_org(request)
         data = reports.income_statement(
@@ -809,8 +899,115 @@ def report_income_statement(request):
         )
     except services.AccountingError as exc:
         return _json_error(exc)
-    data.update({'schema': schema.name, 'period': str(period) if period else None})
+    data.update(_schema_meta(schema))
+    data.update({'period': str(period) if period else None})
     return Response(data)
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:report:view')
+def report_cash_flow(request):
+    from . import reports
+
+    try:
+        schema = _report_schema(request)
+        date_from, date_to, period = _report_range(request)
+        org = _report_org(request)
+        data = reports.cash_flow(
+            schema, date_from=date_from, date_to=date_to, org=org,
+        )
+    except (services.AccountingError, ValueError) as exc:
+        return _json_error(exc)
+    data.update(_schema_meta(schema))
+    data.update({'period': str(period) if period else None})
+    return Response(data)
+
+
+def _cash_item_payload(item):
+    return {
+        'id': item.id,
+        'code': item.code,
+        'name': item.name,
+        'activity': item.activity,
+        'activity_display': item.get_activity_display(),
+        'direction': item.direction,
+        'direction_display': item.get_direction_display(),
+        'sort_order': item.sort_order,
+        'is_active': item.is_active,
+    }
+
+
+@api_view(['GET'])
+@authentication_classes(AUTH)
+@require_permission('accounting:schema:view')
+def cash_flow_items(request):
+    from .models import CashFlowItem
+
+    rows = CashFlowItem.objects.filter(is_active=True)
+    return Response({'results': [_cash_item_payload(item) for item in rows]})
+
+
+@api_view(['GET', 'PUT'])
+@authentication_classes(AUTH)
+@require_permission('accounting:schema:view')
+def cash_flow_mappings(request):
+    """科目→现金流项目映射：GET 列表，PUT 批量维护借方/贷方项目。"""
+    from django.db import transaction as db_transaction
+
+    from .models import CashFlowAccountMap, CashFlowItem
+
+    if request.method == 'PUT':
+        if not _has_key(request.user, 'accounting:schema:update'):
+            return Response(
+                {'detail': '权限不足：accounting:schema:update'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        entries = request.data.get('items') or []
+        if not isinstance(entries, list):
+            return _bad_request({'error': 'items 必须是数组'})
+        valid_items = {item.id: item for item in CashFlowItem.objects.all()}
+        updated = 0
+        with db_transaction.atomic():
+            for entry in entries:
+                account = Account.objects.filter(pk=entry.get('account_id')).first()
+                if account is None:
+                    return _bad_request({'error': f"科目不存在：{entry.get('account_id')}"})
+                debit_id = entry.get('debit_item') or None
+                credit_id = entry.get('credit_item') or None
+                for item_id in (debit_id, credit_id):
+                    if item_id is not None and item_id not in valid_items:
+                        return _bad_request({'error': f'现金流项目不存在：{item_id}'})
+                CashFlowAccountMap.objects.update_or_create(
+                    account=account,
+                    defaults={'debit_item_id': debit_id, 'credit_item_id': credit_id},
+                )
+                updated += 1
+        return Response({'ok': True, 'updated': updated})
+
+    qs = Account.objects.filter(is_summary=False).order_by('code')
+    search = (request.query_params.get('q') or '').strip()
+    if search:
+        qs = qs.filter(Q(code__icontains=search) | Q(name__icontains=search))
+    maps = {
+        m.account_id: m
+        for m in CashFlowAccountMap.objects.select_related('debit_item', 'credit_item')
+    }
+    results = []
+    for account in qs:
+        mapping = maps.get(account.id)
+        results.append({
+            'account_id': account.id,
+            'code': account.code,
+            'name': account.name,
+            'account_type': account.account_type,
+            'account_type_display': account.get_account_type_display(),
+            'debit_item': mapping.debit_item_id if mapping else None,
+            'credit_item': mapping.credit_item_id if mapping else None,
+            'debit_item_code': mapping.debit_item.code if mapping and mapping.debit_item_id else '',
+            'credit_item_code': mapping.credit_item.code if mapping and mapping.credit_item_id else '',
+        })
+    return Response({'results': results})
 
 
 @api_view(['POST'])

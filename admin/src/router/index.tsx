@@ -158,6 +158,7 @@ import RetirementManagement from '../views/asset/RetirementManagement';
 import PrintCenter from '../views/print/PrintCenter';
 import CrmCenter from '../views/crm/CrmCenter';
 import HrCenter from '../views/hr/HrCenter';
+import HrAttendanceCenter from '../views/hr/HrAttendanceCenter';
 import PerformanceCenter from '../views/performance/PerformanceCenter';
 import RequestCenter from '../views/request/RequestCenter';
 import KnowledgeCenter from '../views/knowledge/KnowledgeCenter';
@@ -383,6 +384,13 @@ const router = createBrowserRouter([
       { path: 'hr/assignments', element: <HrCenter /> },
       { path: 'hr/types', element: <HrCenter /> },
       { path: 'hr/payrolls', element: <HrCenter /> },
+      { path: 'hr/shifts', element: <HrAttendanceCenter /> },
+      { path: 'hr/schedule', element: <HrAttendanceCenter /> },
+      { path: 'hr/attendance', element: <HrAttendanceCenter /> },
+      { path: 'hr/summary', element: <HrAttendanceCenter /> },
+      { path: 'hr/leave', element: <HrAttendanceCenter /> },
+      { path: 'hr/overtime', element: <HrAttendanceCenter /> },
+      { path: 'hr/tax', element: <HrAttendanceCenter /> },
       // M4-8 服务工单与 SLA
       { path: 'request/tickets', element: <RequestCenter /> },
       { path: 'request/types', element: <RequestCenter /> },

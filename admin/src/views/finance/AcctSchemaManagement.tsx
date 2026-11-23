@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { accountingApi, currencyApi } from '../../services/api';
 import Permission from '../../components/auth/Permission';
 
@@ -8,6 +8,9 @@ interface SchemaRow {
   id: number;
   name: string;
   standard: string;
+  standard_display: string;
+  purpose: string;
+  purpose_display: string;
   currency: number;
   currency_code: string;
   costing_method: string;
@@ -21,6 +24,7 @@ interface AccountOption {
   id: number;
   code: string;
   name: string;
+  standard: string;
   is_summary: boolean;
   is_active: boolean;
 }
@@ -40,11 +44,23 @@ const COSTING_METHODS = [
   { label: '标准成本', value: 'standard' },
 ];
 
+const STANDARDS = [
+  { label: '企业会计准则（2024）', value: 'cas2024' },
+  { label: '小企业会计准则', value: 'small_business' },
+];
+
+const PURPOSES = [
+  { label: '主账套（业务账）', value: 'primary' },
+  { label: '税务账套', value: 'tax' },
+  { label: '管理账套', value: 'management' },
+];
+
 const DEFAULT_KEYS: { key: string; label: string }[] = [
   { key: 'inventory', label: '库存商品' },
   { key: 'grir', label: '应付暂估（GRIR）' },
   { key: 'payable', label: '应付账款' },
   { key: 'prepaid', label: '预付账款' },
+  { key: 'advance_received', label: '预收款项（合同负债）' },
   { key: 'receivable', label: '应收账款' },
   { key: 'revenue', label: '主营业务收入' },
   { key: 'cogs', label: '主营业务成本' },
@@ -58,9 +74,18 @@ const DEFAULT_KEYS: { key: string; label: string }[] = [
   { key: 'retained_earnings', label: '利润分配—未分配利润' },
   { key: 'current_year_profit', label: '本年利润' },
   { key: 'production_wip', label: '生产成本—基本生产成本' },
+  { key: 'labor_cost', label: '劳务成本 / 职工薪酬' },
   { key: 'inventory_adjustment', label: '待处理财产损溢' },
   { key: 'rounding', label: '尾差调整' },
   { key: 'discount', label: '现金折扣' },
+  { key: 'price_variance', label: '材料成本差异' },
+  { key: 'project_cost', label: '项目成本' },
+  { key: 'fixed_asset', label: '固定资产' },
+  { key: 'accumulated_depreciation', label: '累计折旧' },
+  { key: 'depreciation_expense', label: '折旧费用' },
+  { key: 'disposal_gain_loss', label: '资产处置损益' },
+  { key: 'salary_expense', label: '工资费用' },
+  { key: 'freight_expense', label: '运费' },
 ];
 
 const AcctSchemaManagement: React.FC = () => {
@@ -71,6 +96,7 @@ const AcctSchemaManagement: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<SchemaRow | null>(null);
   const [form] = Form.useForm();
+  const purposeValue: string = Form.useWatch('purpose', form) || 'primary';
 
   const [defaultsSchema, setDefaultsSchema] = useState<SchemaRow | null>(null);
   const [defaults, setDefaults] = useState<Record<string, number | undefined>>({});
@@ -78,9 +104,10 @@ const AcctSchemaManagement: React.FC = () => {
 
   const accountOptions = useMemo(
     () => accounts
-      .filter((row) => !row.is_summary && row.is_active)
+      .filter((row) => !row.is_summary && row.is_active
+        && (!defaultsSchema || row.standard === defaultsSchema.standard))
       .map((row) => ({ label: `${row.code} ${row.name}`, value: row.id })),
-    [accounts],
+    [accounts, defaultsSchema],
   );
 
   const fetchRows = async () => {
@@ -108,7 +135,13 @@ const AcctSchemaManagement: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ standard: 'cas2024', costing_method: 'moving_average', is_default: false, is_active: true });
+    form.setFieldsValue({
+      standard: 'cas2024',
+      purpose: 'primary',
+      costing_method: 'moving_average',
+      is_default: false,
+      is_active: true,
+    });
     setModalOpen(true);
   };
 
@@ -141,6 +174,22 @@ const AcctSchemaManagement: React.FC = () => {
       fetchRows();
     } catch (e: any) {
       message.error(e.message || '删除失败');
+    }
+  };
+
+  const handleBootstrap = async (record: SchemaRow) => {
+    try {
+      const res: any = await accountingApi.bootstrapSchema(record.id);
+      const data = res.data || {};
+      message.success(
+        `已应用准则：新增科目 ${data.accounts_created ?? 0}，默认科目 ${data.defaults_applied ?? 0} 项`,
+      );
+      if (data.missing?.length) {
+        message.warning(`缺少科目映射：${data.missing.join('、')}`);
+      }
+      fetchRows();
+    } catch (e: any) {
+      message.error(e.message || '应用准则失败');
     }
   };
 
@@ -177,7 +226,23 @@ const AcctSchemaManagement: React.FC = () => {
 
   const columns = [
     { title: '方案名称', dataIndex: 'name', key: 'name' },
-    { title: '会计准则', dataIndex: 'standard', key: 'standard', width: 110 },
+    {
+      title: '用途',
+      dataIndex: 'purpose',
+      key: 'purpose',
+      width: 130,
+      render: (v: string, record: SchemaRow) => {
+        if (v === 'tax') return <Tag color="blue">{record.purpose_display}</Tag>;
+        if (v === 'management') return <Tag color="purple">{record.purpose_display}</Tag>;
+        return <Tag color="gold">{record.purpose_display}</Tag>;
+      },
+    },
+    {
+      title: '会计准则',
+      dataIndex: 'standard_display',
+      key: 'standard_display',
+      width: 160,
+    },
     { title: '本位币', dataIndex: 'currency_code', key: 'currency_code', width: 100 },
     { title: '成本方法', dataIndex: 'costing_method_display', key: 'costing_method_display', width: 130 },
     {
@@ -204,9 +269,18 @@ const AcctSchemaManagement: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 260,
+      width: 380,
       render: (_: any, record: SchemaRow) => (
-        <Space>
+        <Space wrap>
+          <Permission required="accounting:schema:update">
+            <Popconfirm
+              title="按账套准则落位科目表并覆盖默认科目映射？"
+              description="已存在的默认科目会被准则标准值覆盖"
+              onConfirm={() => handleBootstrap(record)}
+            >
+              <Button size="small" icon={<ThunderboltOutlined />}>应用准则</Button>
+            </Popconfirm>
+          </Permission>
           <Permission required="accounting:schema:view">
             <Button size="small" icon={<SettingOutlined />} onClick={() => openDefaults(record)}>默认科目</Button>
           </Permission>
@@ -266,9 +340,21 @@ const AcctSchemaManagement: React.FC = () => {
         footer={null}
         destroyOnClose
       >
-        <Form form={form} layout="vertical" onFinish={handleSubmit}>
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleSubmit}
+          onValuesChange={(changed) => {
+            if (changed.purpose && changed.purpose !== 'primary') {
+              form.setFieldValue('is_default', false);
+            }
+          }}
+        >
           <Form.Item name="name" label="方案名称" rules={[{ required: true, message: '请输入方案名称' }]}>
             <Input placeholder="如 主账套" />
+          </Form.Item>
+          <Form.Item name="purpose" label="账套用途" extra="业务单据只过账到主账套；税务/管理账套使用复制凭证与调整分录">
+            <Select options={PURPOSES} />
           </Form.Item>
           <Form.Item name="currency" label="本位币" rules={[{ required: true, message: '请选择本位币' }]}>
             <Select
@@ -277,14 +363,25 @@ const AcctSchemaManagement: React.FC = () => {
               options={currencies.map((row) => ({ label: `${row.code} ${row.name}`, value: row.id }))}
             />
           </Form.Item>
-          <Form.Item name="standard" label="会计准则">
-            <Input />
+          <Form.Item
+            name="standard"
+            label="会计准则"
+            extra="保存后点击列表「应用准则」落位科目表与默认科目"
+          >
+            <Select options={STANDARDS} />
           </Form.Item>
           <Form.Item name="costing_method" label="成本方法">
             <Select options={COSTING_METHODS} />
           </Form.Item>
-          <Form.Item name="is_default" label="主账套" valuePropName="checked" extra="切换主账套会自动取消原主账套">
-            <Switch />
+          <Form.Item
+            name="is_default"
+            label="主账套"
+            valuePropName="checked"
+            extra={purposeValue !== 'primary'
+              ? '税务/管理账套不能设为主账套'
+              : '切换主账套会自动取消原主账套'}
+          >
+            <Switch disabled={purposeValue !== 'primary'} />
           </Form.Item>
           <Form.Item name="is_active" label="启用" valuePropName="checked">
             <Switch />

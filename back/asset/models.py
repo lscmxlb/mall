@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
+from django.db.models import F
 
 from common_doc.models import DocumentModel
 from roles.data_scope import scoped_manager
@@ -24,6 +25,8 @@ class AssetGroup(models.Model):
     class Method(models.TextChoices):
         STRAIGHT_LINE = 'straight_line', '直线法'
         UNITS = 'units', '工作量法'
+        DOUBLE_DECLINING = 'double_declining', '双倍余额递减法'
+        SUM_OF_YEARS = 'sum_of_years', '年数总和法'
 
     code = models.CharField(max_length=50, unique=True, verbose_name='分组编码')
     name = models.CharField(max_length=100, verbose_name='分组名称')
@@ -93,6 +96,10 @@ class Asset(models.Model):
     accumulated_depreciation = models.DecimalField(
         max_digits=18, decimal_places=2, default=0, verbose_name='累计折旧',
     )
+    depreciated_months = models.PositiveIntegerField(
+        default=0, verbose_name='已计提月数',
+        help_text='双倍余额递减/年数总和法按已计提月数确定折旧进度',
+    )
     last_depreciation_period = models.CharField(
         max_length=6, blank=True, default='', verbose_name='最后计提期间',
     )
@@ -127,8 +134,15 @@ class Asset(models.Model):
 
     @property
     def monthly_depreciation(self):
+        """当前口径的月折旧额：双倍余额递减/年数总和按期初净值与已计提月数计算。"""
         if self.method == AssetGroup.Method.UNITS or not self.useful_life_months:
             return Decimal('0.00')
+        if self.method in (
+            AssetGroup.Method.DOUBLE_DECLINING, AssetGroup.Method.SUM_OF_YEARS,
+        ):
+            from .services import _depreciation_amount
+
+            return _depreciation_amount(self)
         return (self.depreciable_base / self.useful_life_months).quantize(MONEY)
 
     @property
@@ -257,13 +271,16 @@ class DepreciationRun(DocumentModel):
             Asset.objects.filter(pk=line.asset_id).update(
                 accumulated_depreciation=line.accumulated_after,
                 last_depreciation_period=self.period,
+                depreciated_months=F('depreciated_months') + 1,
             )
 
     def _rollback(self):
         for line in self.lines.select_related('asset'):
+            asset = line.asset
             Asset.objects.filter(pk=line.asset_id).update(
                 accumulated_depreciation=line.accumulated_before,
                 last_depreciation_period='',
+                depreciated_months=max(0, (asset.depreciated_months or 0) - 1),
             )
 
     def after_void(self, **kwargs):

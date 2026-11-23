@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select,
-  Space, Table, Tag, message,
+  Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space,
+  Switch, Table, Tag, message,
 } from 'antd';
 import {
-  CheckCircleOutlined, CloseCircleOutlined, DeleteOutlined, EditOutlined, PlusOutlined,
-  ReloadOutlined, RollbackOutlined, SyncOutlined,
+  CheckCircleOutlined, CloseCircleOutlined, CopyOutlined, DeleteOutlined, EditOutlined,
+  PlusOutlined, ReloadOutlined, RollbackOutlined, SyncOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { accountingApi, currencyApi } from '../../services/api';
@@ -28,6 +28,8 @@ interface JournalRow {
   description: string;
   schema: number;
   schema_name: string;
+  schema_purpose: string;
+  schema_standard: string;
   currency: number;
   currency_code: string;
   conversion_rate: string;
@@ -36,6 +38,8 @@ interface JournalRow {
   posted: string;
   posted_display: string;
   posting_note: string;
+  copied_from?: number | null;
+  copied_from_no?: string;
   total_debit: string;
   total_credit: string;
   lines: JournalLine[];
@@ -45,6 +49,32 @@ interface Option {
   label: string;
   value: number;
 }
+
+interface AccountRow {
+  id: number;
+  code: string;
+  name: string;
+  standard: string;
+  is_summary: boolean;
+  is_active: boolean;
+}
+
+interface SchemaBrief {
+  id: number;
+  name: string;
+  standard: string;
+  standard_display: string;
+  purpose: string;
+  purpose_display: string;
+  is_default: boolean;
+  is_active: boolean;
+}
+
+const PURPOSE_LABEL: Record<string, string> = {
+  primary: '主账套',
+  tax: '税务账套',
+  management: '管理账套',
+};
 
 const STATUS_COLORS: Record<string, string> = {
   DR: 'default',
@@ -71,17 +101,55 @@ const POSTED_COLORS: Record<string, string> = {
 const JournalManagement: React.FC = () => {
   const [rows, setRows] = useState<JournalRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const [accountOptions, setAccountOptions] = useState<Option[]>([]);
-  const [schemaOptions, setSchemaOptions] = useState<Option[]>([]);
+  const [accounts, setAccounts] = useState<AccountRow[]>([]);
+  const [schemaRows, setSchemaRows] = useState<SchemaBrief[]>([]);
   const [currencyOptions, setCurrencyOptions] = useState<Option[]>([]);
+  const [schemaFilter, setSchemaFilter] = useState<number | undefined>();
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
   const [postedFilter, setPostedFilter] = useState<string | undefined>();
   const [keyword, setKeyword] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<JournalRow | null>(null);
   const [saving, setSaving] = useState(false);
+  const [copySource, setCopySource] = useState<JournalRow | null>(null);
+  const [copySaving, setCopySaving] = useState(false);
   const [form] = Form.useForm();
+  const [copyForm] = Form.useForm();
   const lines = Form.useWatch('lines', form) || [];
+  const formSchemaId = Form.useWatch('schema', form);
+
+  const activeSchema = useMemo(
+    () => schemaRows.find((row) => row.id === formSchemaId)
+      || schemaRows.find((row) => row.is_default)
+      || null,
+    [schemaRows, formSchemaId],
+  );
+
+  const accountOptions = useMemo(
+    () => accounts
+      .filter((row) => !row.is_summary && row.is_active
+        && (!activeSchema || row.standard === activeSchema.standard))
+      .map((row) => ({ label: `${row.code} ${row.name}`, value: row.id })),
+    [accounts, activeSchema],
+  );
+
+  const schemaOptions = useMemo(
+    () => schemaRows.map((row) => ({
+      label: `${row.name}（${PURPOSE_LABEL[row.purpose] || row.purpose}）`,
+      value: row.id,
+    })),
+    [schemaRows],
+  );
+
+  const copyTargets = useMemo(
+    () => schemaRows
+      .filter((row) => row.purpose !== 'primary' && row.is_active)
+      .map((row) => ({
+        label: `${row.name}（${PURPOSE_LABEL[row.purpose] || row.purpose} · ${row.standard_display}）`,
+        value: row.id,
+      })),
+    [schemaRows],
+  );
 
   const totals = useMemo(() => {
     const debit = (lines as any[]).reduce((sum, row) => sum + Number(row?.debit || 0), 0);
@@ -93,6 +161,7 @@ const JournalManagement: React.FC = () => {
     setLoading(true);
     try {
       const params: Record<string, any> = {};
+      if (schemaFilter) params.schema = schemaFilter;
       if (statusFilter) params.doc_status = statusFilter;
       if (postedFilter) params.posted = postedFilter;
       if (keyword.trim()) params.search = keyword.trim();
@@ -112,14 +181,8 @@ const JournalManagement: React.FC = () => {
         accountingApi.schemas({ is_active: 'true' }),
         currencyApi.list({ is_active: 'true' }),
       ]);
-      setAccountOptions(
-        (accountRes.data?.results || [])
-          .filter((row: any) => !row.is_summary)
-          .map((row: any) => ({ label: `${row.code} ${row.name}`, value: row.id })),
-      );
-      setSchemaOptions(
-        (schemaRes.data?.results || []).map((row: any) => ({ label: row.name, value: row.id })),
-      );
+      setAccounts(accountRes.data?.results || []);
+      setSchemaRows(schemaRes.data?.results || []);
       setCurrencyOptions(
         (currencyRes.data?.results || []).map((row: any) => ({
           label: `${row.code} ${row.name}`, value: row.id,
@@ -132,7 +195,7 @@ const JournalManagement: React.FC = () => {
 
   useEffect(() => {
     fetchRows();
-  }, [statusFilter, postedFilter]);
+  }, [schemaFilter, statusFilter, postedFilter]);
 
   useEffect(() => {
     fetchOptions();
@@ -231,10 +294,63 @@ const JournalManagement: React.FC = () => {
     }
   };
 
+  const openCopy = (record: JournalRow) => {
+    setCopySource(record);
+    copyForm.resetFields();
+    copyForm.setFieldsValue({ post: true });
+  };
+
+  const handleCopy = async () => {
+    if (!copySource) return;
+    const values = await copyForm.validateFields();
+    setCopySaving(true);
+    try {
+      const res: any = await accountingApi.copyJournal(copySource.id, {
+        schema: values.schema,
+        post: !!values.post,
+      });
+      if (res.data?.created) {
+        message.success(`已复制到目标账套：${res.data?.journal?.doc_no || ''}`);
+      } else {
+        message.info(`目标账套已存在副本：${res.data?.journal?.doc_no || ''}`);
+      }
+      setCopySource(null);
+      fetchRows();
+    } catch (e: any) {
+      message.error(e?.response?.data?.error || e.message || '复制失败');
+    } finally {
+      setCopySaving(false);
+    }
+  };
+
   const columns = [
     { title: '凭证号', dataIndex: 'doc_no', key: 'doc_no', width: 160 },
     { title: '日期', dataIndex: 'doc_date', key: 'doc_date', width: 110 },
-    { title: '摘要', dataIndex: 'description', key: 'description', ellipsis: true },
+    {
+      title: '账套',
+      key: 'schema',
+      width: 140,
+      render: (_: any, record: JournalRow) => (
+        <Space size={4}>
+          <span>{record.schema_name}</span>
+          {record.schema_purpose && record.schema_purpose !== 'primary' && (
+            <Tag color={record.schema_purpose === 'tax' ? 'blue' : 'purple'}>
+              {PURPOSE_LABEL[record.schema_purpose] || record.schema_purpose}
+            </Tag>
+          )}
+        </Space>
+      ),
+    },
+    { title: '摘要', dataIndex: 'description', key: 'description', ellipsis: true,
+      render: (value: string, record: JournalRow) => (
+        <span>
+          {record.copied_from_no ? (
+            <Tag color="cyan" style={{ marginRight: 6 }}>复制自 {record.copied_from_no}</Tag>
+          ) : null}
+          {value}
+        </span>
+      ),
+    },
     {
       title: '借方合计', dataIndex: 'total_debit', key: 'total_debit', width: 120, align: 'right' as const,
     },
@@ -264,7 +380,7 @@ const JournalManagement: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 300,
+      width: 380,
       render: (_: any, record: JournalRow) => (
         <Space size={4} wrap>
           {record.doc_status === 'DR' && (
@@ -294,6 +410,18 @@ const JournalManagement: React.FC = () => {
               <Permission required="accounting:journal:post">
                 <Button size="small" icon={<SyncOutlined />} onClick={() => handleRepost(record)}>重过账</Button>
               </Permission>
+              {record.schema_purpose === 'primary' && (
+                <Permission required="accounting:journal:create">
+                  <Button
+                    size="small"
+                    icon={<CopyOutlined />}
+                    disabled={copyTargets.length === 0}
+                    onClick={() => openCopy(record)}
+                  >
+                    复制到账套
+                  </Button>
+                </Permission>
+              )}
               <Permission required="accounting:journal:post">
                 <Popconfirm title="确认冲销该凭证？将生成红字分录" onConfirm={() => handleAction(record, 'reverse', '冲销')}>
                   <Button size="small" danger icon={<RollbackOutlined />}>冲销</Button>
@@ -318,7 +446,7 @@ const JournalManagement: React.FC = () => {
     <div>
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h2 style={{ margin: 0 }}>凭证管理</h2>
-        <Space>
+        <Space wrap>
           <Input.Search
             placeholder="凭证号 / 摘要"
             allowClear
@@ -326,6 +454,14 @@ const JournalManagement: React.FC = () => {
             onChange={(e) => setKeyword(e.target.value)}
             onSearch={fetchRows}
             style={{ width: 220 }}
+          />
+          <Select
+            allowClear
+            placeholder="全部账套"
+            style={{ width: 220 }}
+            value={schemaFilter}
+            onChange={setSchemaFilter}
+            options={schemaOptions}
           />
           <Select
             allowClear
@@ -380,13 +516,21 @@ const JournalManagement: React.FC = () => {
         width={960}
         destroyOnClose
       >
-        <Form form={form} layout="vertical">
+        <Form
+          form={form}
+          layout="vertical"
+          onValuesChange={(changed) => {
+            if (changed.schema !== undefined) {
+              form.setFieldValue('lines', [{ debit: 0, credit: 0 }]);
+            }
+          }}
+        >
           <Space align="start" wrap style={{ width: '100%' }}>
             <Form.Item name="doc_date" label="业务日期" rules={[{ required: true, message: '请选择日期' }]}>
               <DatePicker style={{ width: 160 }} />
             </Form.Item>
             <Form.Item name="schema" label="会计方案">
-              <Select options={schemaOptions} allowClear placeholder="默认主账套" style={{ width: 180 }} />
+              <Select options={schemaOptions} allowClear placeholder="默认主账套" style={{ width: 220 }} />
             </Form.Item>
             <Form.Item name="currency" label="源币种">
               <Select options={currencyOptions} allowClear placeholder="默认本位币" style={{ width: 180 }} />
@@ -454,6 +598,38 @@ const JournalManagement: React.FC = () => {
               </div>
             )}
           </Form.List>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={copySource ? `复制凭证 ${copySource.doc_no}` : '复制凭证'}
+        open={!!copySource}
+        onCancel={() => setCopySource(null)}
+        onOk={handleCopy}
+        okText="复制"
+        confirmLoading={copySaving}
+        destroyOnClose
+      >
+        <p style={{ color: '#888' }}>
+          业务单据只入主账套；复制到税务/管理账套后可在目标账套追加调整分录。
+          同一源凭证对同一目标账套只生成一份副本。
+        </p>
+        <Form form={copyForm} layout="vertical">
+          <Form.Item
+            name="schema"
+            label="目标账套"
+            rules={[{ required: true, message: '请选择目标账套' }]}
+          >
+            <Select options={copyTargets} placeholder="税务/管理账套" />
+          </Form.Item>
+          <Form.Item
+            name="post"
+            label="复制后立即过账"
+            valuePropName="checked"
+            extra="科目按编码/名称映射到目标账套准则；缺少对应科目时会整体失败"
+          >
+            <Switch />
+          </Form.Item>
         </Form>
       </Modal>
     </div>

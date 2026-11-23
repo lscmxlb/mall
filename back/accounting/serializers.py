@@ -33,17 +33,19 @@ from .services import AccountingError, default_schema
 class AccountSerializer(serializers.ModelSerializer):
     account_type_display = serializers.CharField(source='get_account_type_display', read_only=True)
     direction_display = serializers.CharField(source='get_direction_display', read_only=True)
+    standard_display = serializers.CharField(source='get_standard_display', read_only=True)
     parent_name = serializers.CharField(source='parent.name', read_only=True, default='')
     has_children = serializers.SerializerMethodField()
 
     class Meta:
         model = Account
         fields = [
-            'id', 'code', 'name', 'account_type', 'account_type_display',
+            'id', 'standard', 'standard_display',
+            'code', 'name', 'account_type', 'account_type_display',
             'direction', 'direction_display', 'parent', 'parent_name',
             'is_summary', 'is_active', 'description', 'has_children',
         ]
-        extra_kwargs = {'direction': {'required': False}}
+        extra_kwargs = {'direction': {'required': False}, 'standard': {'required': False}}
 
     def get_has_children(self, obj):
         return obj.children.exists()
@@ -51,21 +53,36 @@ class AccountSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         parent = attrs.get('parent', getattr(self.instance, 'parent', None))
         account_type = attrs.get('account_type', getattr(self.instance, 'account_type', None))
+        standard = attrs.get('standard', getattr(self.instance, 'standard', Account.Standard.CAS2024))
         if parent is not None and account_type and parent.account_type != account_type:
             raise serializers.ValidationError({'parent': '上级科目的类别必须一致'})
+        if parent is not None and parent.standard != standard:
+            raise serializers.ValidationError({'parent': '上级科目必须属于同一准则'})
+        code = attrs.get('code', getattr(self.instance, 'code', None))
+        if code:
+            qs = Account.objects.filter(standard=standard, code=code.strip())
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    {'code': f'该准则下科目编码 {code} 已存在'},
+                )
         return attrs
 
 
 class AcctSchemaSerializer(serializers.ModelSerializer):
     currency_code = serializers.CharField(source='currency.code', read_only=True)
     currency_name = serializers.CharField(source='currency.name', read_only=True)
+    standard_display = serializers.CharField(source='get_standard_display', read_only=True)
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
     costing_method_display = serializers.CharField(source='get_costing_method_display', read_only=True)
     default_count = serializers.SerializerMethodField()
 
     class Meta:
         model = AcctSchema
         fields = [
-            'id', 'name', 'standard', 'currency', 'currency_code', 'currency_name',
+            'id', 'name', 'standard', 'standard_display', 'purpose', 'purpose_display',
+            'currency', 'currency_code', 'currency_name',
             'costing_method', 'costing_method_display', 'is_default', 'is_active',
             'default_count',
         ]
@@ -136,8 +153,11 @@ class JournalSerializer(serializers.ModelSerializer):
     schema = serializers.PrimaryKeyRelatedField(queryset=AcctSchema.objects.all(), required=False)
     currency = serializers.PrimaryKeyRelatedField(queryset=Currency.objects.all(), required=False)
     schema_name = serializers.CharField(source='schema.name', read_only=True)
+    schema_purpose = serializers.CharField(source='schema.purpose', read_only=True)
+    schema_standard = serializers.CharField(source='schema.standard', read_only=True)
     currency_code = serializers.CharField(source='currency.code', read_only=True)
     batch_no = serializers.CharField(source='batch.doc_no', read_only=True, default='')
+    copied_from_no = serializers.CharField(source='copied_from.doc_no', read_only=True, default='')
     period_label = serializers.SerializerMethodField()
     created_by_name = serializers.CharField(source='created_by.username', read_only=True, default='')
     doc_status_display = serializers.CharField(source='get_doc_status_display', read_only=True)
@@ -149,14 +169,15 @@ class JournalSerializer(serializers.ModelSerializer):
         model = Journal
         fields = [
             'id', 'doc_no', 'doc_date', 'batch', 'batch_no', 'period', 'period_label',
-            'schema', 'schema_name', 'currency', 'currency_code', 'conversion_rate',
+            'schema', 'schema_name', 'schema_purpose', 'schema_standard',
+            'currency', 'currency_code', 'conversion_rate',
             'description', 'doc_status', 'doc_status_display', 'posted', 'posted_display',
             'posting_note', 'created_by', 'created_by_name', 'org', 'created_at', 'updated_at',
-            'total_debit', 'total_credit', 'lines',
+            'copied_from', 'copied_from_no', 'total_debit', 'total_credit', 'lines',
         ]
         read_only_fields = [
             'id', 'doc_no', 'period', 'doc_status', 'posted', 'posting_note',
-            'created_by', 'created_at', 'updated_at',
+            'created_by', 'created_at', 'updated_at', 'copied_from',
         ]
 
     def get_period_label(self, obj):
@@ -177,6 +198,8 @@ class JournalSerializer(serializers.ModelSerializer):
             except AccountingError as exc:
                 raise serializers.ValidationError({'schema': str(exc)})
             attrs['schema'] = schema
+        if not schema.is_active:
+            raise serializers.ValidationError({'schema': '账套已停用，不能录入凭证'})
 
         currency = attrs.get('currency') or (instance.currency if instance else schema.currency)
         if currency is None:

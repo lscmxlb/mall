@@ -14,7 +14,7 @@ def _quantize_money(value):
 
 
 class Account(models.Model):
-    """会计科目（对标 C_ElementValue）：租户科目树，汇总科目不可直接记账。"""
+    """会计科目（对标 C_ElementValue）：租户科目树，按准则分列，汇总科目不可直接记账。"""
 
     class Type(models.TextChoices):
         ASSET = 'asset', '资产'
@@ -29,7 +29,15 @@ class Account(models.Model):
         DEBIT = 'debit', '借方'
         CREDIT = 'credit', '贷方'
 
-    code = models.CharField(max_length=20, unique=True, verbose_name='科目编码')
+    class Standard(models.TextChoices):
+        CAS2024 = 'cas2024', '企业会计准则（2024）'
+        SMALL_BUSINESS = 'small_business', '小企业会计准则'
+
+    standard = models.CharField(
+        max_length=32, choices=Standard.choices, default=Standard.CAS2024,
+        db_index=True, verbose_name='会计准则',
+    )
+    code = models.CharField(max_length=20, verbose_name='科目编码')
     name = models.CharField(max_length=100, verbose_name='科目名称')
     account_type = models.CharField(max_length=16, choices=Type.choices, verbose_name='科目类别')
     direction = models.CharField(max_length=8, choices=Direction.choices, verbose_name='余额方向')
@@ -46,7 +54,11 @@ class Account(models.Model):
     class Meta:
         verbose_name = '会计科目'
         verbose_name_plural = '会计科目'
-        ordering = ['code']
+        ordering = ['standard', 'code']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['standard', 'code'], name='uniq_account_standard_code'),
+        ]
 
     def __str__(self):
         return f'{self.code} {self.name}'
@@ -71,6 +83,8 @@ class Account(models.Model):
                     node = node.parent
                 if self.parent.account_type != self.account_type:
                     errors['parent'] = '上级科目的类别必须一致'
+                if self.parent.standard != self.standard:
+                    errors['parent'] = '上级科目必须属于同一准则'
         if errors:
             raise ValidationError(errors)
 
@@ -85,15 +99,31 @@ class Account(models.Model):
 
 
 class AcctSchema(models.Model):
-    """会计方案（对标 C_AcctSchema）：每租户可多套，主账套唯一。"""
+    """会计方案（对标 C_AcctSchema）：每租户可多套，主账套唯一。
+
+    用途区分主账套（业务唯一入账）、税务账套与管理账套（复制凭证 + 调整分录）。
+    """
 
     class Costing(models.TextChoices):
         MOVING_AVERAGE = 'moving_average', '移动加权平均'
         FIFO = 'fifo', '先进先出'
         STANDARD = 'standard', '标准成本'
 
+    class Purpose(models.TextChoices):
+        PRIMARY = 'primary', '主账套（业务账）'
+        TAX = 'tax', '税务账套'
+        MANAGEMENT = 'management', '管理账套'
+
     name = models.CharField(max_length=64, unique=True, verbose_name='方案名称')
-    standard = models.CharField(max_length=32, default='cas2024', verbose_name='会计准则')
+    standard = models.CharField(
+        max_length=32, default=Account.Standard.CAS2024,
+        choices=Account.Standard.choices, verbose_name='会计准则',
+    )
+    purpose = models.CharField(
+        max_length=16, choices=Purpose.choices, default=Purpose.PRIMARY,
+        verbose_name='账套用途',
+        help_text='业务单据只过账到主账套；税务/管理账套用复制凭证与调整分录',
+    )
     currency = models.ForeignKey(
         'common_doc.Currency', on_delete=models.PROTECT,
         related_name='acct_schemas', verbose_name='本位币',
@@ -120,7 +150,10 @@ class AcctSchema(models.Model):
             raise ValidationError({'currency': '本位币未启用'})
 
     def save(self, *args, **kwargs):
+        if self.purpose != self.Purpose.PRIMARY:
+            self.is_default = False
         if self.is_default:
+            self.purpose = self.Purpose.PRIMARY
             AcctSchema.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
         return super().save(*args, **kwargs)
 
@@ -190,6 +223,64 @@ class SchemaDefaultAccount(models.Model):
                 errors['account'] = '科目未启用'
         if errors:
             raise ValidationError(errors)
+
+
+class CashFlowItem(models.Model):
+    """现金流量表项目（直接法）：按经营/投资/筹资活动分组，流入流出分列。"""
+
+    class Activity(models.TextChoices):
+        OPERATING = 'operating', '经营活动'
+        INVESTING = 'investing', '投资活动'
+        FINANCING = 'financing', '筹资活动'
+
+    class Direction(models.TextChoices):
+        IN = 'in', '流入'
+        OUT = 'out', '流出'
+
+    code = models.CharField(max_length=32, unique=True, verbose_name='项目编码')
+    name = models.CharField(max_length=100, verbose_name='项目名称')
+    activity = models.CharField(
+        max_length=16, choices=Activity.choices, verbose_name='活动类别',
+    )
+    direction = models.CharField(
+        max_length=4, choices=Direction.choices, verbose_name='方向',
+    )
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name='排序')
+    is_active = models.BooleanField(default=True, verbose_name='启用')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '现金流项目'
+        verbose_name_plural = '现金流项目'
+        ordering = ['activity', 'sort_order', 'code']
+
+    def __str__(self):
+        return f'{self.code} {self.name}'
+
+
+class CashFlowAccountMap(models.Model):
+    """科目→现金流项目映射：借方发生（付现）与贷方发生（收现）分别归类。"""
+
+    account = models.OneToOneField(
+        Account, on_delete=models.CASCADE,
+        related_name='cash_flow_map', verbose_name='科目',
+    )
+    debit_item = models.ForeignKey(
+        CashFlowItem, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='debit_accounts', verbose_name='借方现金流项目',
+    )
+    credit_item = models.ForeignKey(
+        CashFlowItem, null=True, blank=True, on_delete=models.PROTECT,
+        related_name='credit_accounts', verbose_name='贷方现金流项目',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '现金流科目映射'
+        verbose_name_plural = '现金流科目映射'
+
+    def __str__(self):
+        return f'{self.account.code}->{self.debit_item_id or "-"}/{self.credit_item_id or "-"}'
 
 
 class Period(models.Model):
@@ -308,6 +399,11 @@ class Journal(DocumentModel):
         verbose_name='折算汇率', help_text='源币 → 本位币；本位币凭证固定为 1',
     )
     description = models.CharField(max_length=300, blank=True, default='', verbose_name='摘要')
+    copied_from = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='copies', verbose_name='复制来源凭证',
+        help_text='从主账套复制到税务/管理账套时记录来源凭证',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='journals_created', verbose_name='制单人',
@@ -362,6 +458,16 @@ class Journal(DocumentModel):
             if self.currency_id != self.schema.currency_id:
                 rate = Decimal(self.conversion_rate or 1)
             lines = list(self.lines.select_related('account'))
+            foreign = [
+                f'{line.account.code} {line.account.name}' for line in lines
+                if line.account.standard != self.schema.standard
+            ]
+            if foreign:
+                raise DocActionError(
+                    f'科目不属于本账套准则（{self.schema.get_standard_display()}）：'
+                    f'{", ".join(foreign[:5])}',
+                    code='journal_not_postable', field='lines',
+                )
             check_budget(
                 schema=self.schema,
                 date_acct=self.doc_date,
@@ -686,6 +792,11 @@ class Invoice(DocumentModel):
         from .budget import check_entries
 
         try:
+            if self.schema.purpose != AcctSchema.Purpose.PRIMARY:
+                raise DocActionError(
+                    '业务单据只能过账到主账套，税务/管理账套请使用复制凭证与调整分录',
+                    code='invoice_not_postable', field='schema',
+                )
             services.period_is_open(self.doc_date, self.doc_type)
             validate_invoice(self)
             if self.direction == Invoice.Direction.PURCHASE and not self.is_return:

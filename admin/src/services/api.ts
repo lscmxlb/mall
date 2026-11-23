@@ -163,6 +163,7 @@ export const accountingApi = {
   schemaDefaults: (id: number) => apiClient.get(`/accounting/schemas/${id}/defaults/`),
   saveSchemaDefaults: (id: number, defaults: Record<string, number>) =>
     apiClient.put(`/accounting/schemas/${id}/defaults/`, { defaults }),
+  bootstrapSchema: (id: number) => apiClient.post(`/accounting/schemas/${id}/bootstrap/`, {}),
   periods: (params?: Record<string, any>) => apiClient.get('/accounting/periods/', params),
   ensurePeriodYear: (year: number) => apiClient.post('/accounting/periods/ensure-year/', { year }),
   periodAction: (id: number, action: 'close' | 'reopen' | 'permanently_close') =>
@@ -177,6 +178,8 @@ export const accountingApi = {
   journalAction: (id: number, action: string) =>
     apiClient.post(`/accounting/journals/${id}/action/`, { action }),
   repostJournal: (id: number) => apiClient.post(`/accounting/journals/${id}/repost/`),
+  copyJournal: (id: number, data: { schema: number; post?: boolean }) =>
+    apiClient.post(`/accounting/journals/${id}/copy/`, data),
   journalBatches: () => apiClient.get('/accounting/journal-batches/'),
   createJournalBatch: (data: any) => apiClient.post('/accounting/journal-batches/create/', data),
   invoices: (params?: Record<string, any>) => apiClient.get('/accounting/invoices/', params),
@@ -194,6 +197,10 @@ export const accountingApi = {
   balanceSheet: (params?: Record<string, any>) => apiClient.get('/accounting/reports/balance-sheet/', params),
   incomeStatement: (params?: Record<string, any>) =>
     apiClient.get('/accounting/reports/income-statement/', params),
+  cashFlow: (params?: Record<string, any>) => apiClient.get('/accounting/reports/cash-flow/', params),
+  cashFlowItems: () => apiClient.get('/accounting/cash-flow/items/'),
+  cashFlowMappings: (params?: Record<string, any>) => apiClient.get('/accounting/cash-flow/mappings/', params),
+  saveCashFlowMappings: (items: any[]) => apiClient.put('/accounting/cash-flow/mappings/', { items }),
   closePeriodWithChecks: (id: number) => apiClient.post(`/accounting/periods/${id}/closing/`, {}),
   yearEndClose: (year: number) => apiClient.post('/accounting/year-end/', { year }),
   // 期末调汇 / 预算 / 分摊（M1-8）
@@ -1064,6 +1071,48 @@ export const hrApi = {
   deletePayroll: (id: number) => apiClient.delete(`/hr/payrolls/${id}/delete/`),
   completePayroll: (id: number) => apiClient.post(`/hr/payrolls/${id}/complete/`),
   voidPayroll: (id: number) => apiClient.post(`/hr/payrolls/${id}/void/`),
+
+  // 考勤
+  shifts: (params?: Record<string, any>) => apiClient.get('/hr/shifts/', params),
+  createShift: (data: any) => apiClient.post('/hr/shifts/create/', data),
+  updateShift: (id: number, data: any) => apiClient.put(`/hr/shifts/${id}/`, data),
+  deleteShift: (id: number) => apiClient.delete(`/hr/shifts/${id}/`),
+  attendanceRule: () => apiClient.get('/hr/attendance-rule/'),
+  updateAttendanceRule: (data: any) => apiClient.put('/hr/attendance-rule/', data),
+  holidays: (params?: Record<string, any>) => apiClient.get('/hr/holidays/', params),
+  createHoliday: (data: any) => apiClient.post('/hr/holidays/create/', data),
+  deleteHoliday: (id: number) => apiClient.delete(`/hr/holidays/${id}/delete/`),
+  shiftAssignments: (params?: Record<string, any>) =>
+    apiClient.get('/hr/shift-assignments/', params),
+  createShiftAssignment: (data: any) =>
+    apiClient.post('/hr/shift-assignments/create/', data),
+  deleteShiftAssignment: (id: number) =>
+    apiClient.delete(`/hr/shift-assignments/${id}/`),
+  attendanceRecords: (params?: Record<string, any>) =>
+    apiClient.get('/hr/attendance/', params),
+  punch: (data: any) => apiClient.post('/hr/attendance/punch/', data),
+  generateAttendance: (data: any) => apiClient.post('/hr/attendance/generate/', data),
+  attendanceSummary: (params?: Record<string, any>) =>
+    apiClient.get('/hr/attendance-summary/', params),
+  generateAttendanceSummary: (data: any) =>
+    apiClient.post('/hr/attendance-summary/generate/', data),
+
+  // 请假 / 加班
+  leaves: (params?: Record<string, any>) => apiClient.get('/hr/leaves/', params),
+  createLeave: (data: any) => apiClient.post('/hr/leaves/create/', data),
+  leaveAction: (id: number, action: string) =>
+    apiClient.post(`/hr/leaves/${id}/action/`, { action }),
+  overtimes: (params?: Record<string, any>) => apiClient.get('/hr/overtimes/', params),
+  createOvertime: (data: any) => apiClient.post('/hr/overtimes/create/', data),
+  overtimeAction: (id: number, action: string) =>
+    apiClient.post(`/hr/overtimes/${id}/action/`, { action }),
+
+  // 个税档案
+  taxProfiles: (params?: Record<string, any>) =>
+    apiClient.get('/hr/tax-profiles/', params),
+  taxProfile: (employeeId: number) => apiClient.get(`/hr/tax-profiles/${employeeId}/`),
+  saveTaxProfile: (employeeId: number, data: any) =>
+    apiClient.put(`/hr/tax-profiles/${employeeId}/`, data),
 };
 
 // --- M4-9 绩效与 SLA ---
@@ -1174,6 +1223,7 @@ export const knowledgeApi = {
   createStopword: (data: any) => apiClient.post('/knowledge/stopwords/', data),
   deleteStopword: (id: number) => apiClient.delete(`/knowledge/stopwords/${id}/`),
 
+  reindex: () => apiClient.post('/knowledge/entries/reindex/'),
   stats: () => apiClient.get('/knowledge/stats/'),
 };
 
