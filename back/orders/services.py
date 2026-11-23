@@ -394,6 +394,9 @@ def pay_order(order, *, payment_method=None, operator=None, transaction_id='', r
             post_mall_order(order)
         except Exception:
             logger.exception('商城订单过账失败 %s', order.order_number)
+        from water_orders.services import handle_order_paid
+
+        handle_order_paid(order)
 
     return payment
 
@@ -442,6 +445,9 @@ def cancel_order(order, *, operator=None, reason=''):
         from coupon.services import restore_order_coupon
 
         restore_order_coupon(order)
+        from water_orders.services import handle_order_cancelled
+
+        handle_order_cancelled(order)
 
     return order
 
@@ -538,6 +544,9 @@ def refund_order(order, *, operator=None, reason=''):
             reverse_mall_order(order)
         except Exception:
             logger.exception('商城订单退款冲销失败 %s', order.order_number)
+        from water_orders.services import handle_order_refunded
+
+        handle_order_refunded(order)
     return order
 
 

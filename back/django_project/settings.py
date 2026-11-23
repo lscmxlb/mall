@@ -49,6 +49,13 @@ INSTALLED_APPS = [
     'articles',
     'products',
     'orders',
+    'regions',
+    'water',
+    'water_delivery',
+    'water_split',
+    'stored_card',
+    'distribution',
+    'water_orders',
     'batch',
     'workflow',
     'tools',
@@ -124,6 +131,8 @@ INSTALLED_APPS = [
     'pricing',
     # M6-1 大宗供应链交易 T1（BULK_TRADE_SPEC）
     'trade',
+    # P4 遗留数据迁移与对账
+    'legacy_migration',
 ]
 
 MIDDLEWARE = [
