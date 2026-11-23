@@ -1718,6 +1718,10 @@ def _legacy_unmapped(data, user_rows):
     delivery_fees = data.get('eb_water_delivery_fee', [])
     inventories = data.get('eb_store_water_inventory', [])
     movements = data.get('eb_water_stock_movement', [])
+    old_orders = data.get('eb_store_order', [])
+    old_carts = data.get('eb_store_order_cart_info', [])
+    order_ids = {str(row.get('id')) for row in old_orders}
+    cart_order_ids = {str(row.get('oid')) for row in old_carts}
     return {
         'user_cash': {
             'users': len(cash_rows),
@@ -1734,6 +1738,15 @@ def _legacy_unmapped(data, user_rows):
             'users': len(integral_rows),
             'amount': str(sum(integral_rows)),
             'note': '已写入 UserIntegralLog 期初日志',
+        },
+        'order_lines': {
+            'orders_without_items': sum(
+                1 for row in old_orders if str(row.get('id')) not in cart_order_ids
+            ),
+            'orphan_cart_rows': sum(
+                1 for row in old_carts if str(row.get('oid')) not in order_ids
+            ),
+            'reason': '旧订单本身无商品明细/购物车行指向已删除订单，金额已按订单头保留',
         },
         'invoices': {
             'headers': len(data.get('eb_user_invoice', [])),
