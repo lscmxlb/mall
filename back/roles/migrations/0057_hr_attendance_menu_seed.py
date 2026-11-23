@@ -58,7 +58,7 @@ def unseed_menus(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('roles', '0055_trade_t5_menu_seed'),
+        ('roles', '0056_water_menu_seed'),
     ]
 
     operations = [
