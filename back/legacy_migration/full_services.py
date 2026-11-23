@@ -14,7 +14,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from authentication.models import WechatBinding
+from authentication.models import LoginAlias, WechatBinding
 from content.models import Category, MediaFile
 from distribution.models import (
     BrokerageDebt,
@@ -244,6 +244,26 @@ def _import_users(ctx, rows):
         user.save()
         ctx.bind('legacy.user', legacy_id, user.pk)
         ctx.bump('users', action)
+
+
+def _import_login_aliases(ctx, rows):
+    candidates = defaultdict(list)
+    for row in rows:
+        uid = _as_int(row.get('uid'))
+        user = ctx.user(uid)
+        if user is None:
+            continue
+        for field in ('account', 'phone'):
+            alias = _trunc(row.get(field), 150)
+            if alias:
+                candidates[alias].append((uid, user.username == alias, user))
+    for alias, entries in candidates.items():
+        exact = next((user for _, is_exact, user in entries if is_exact), None)
+        target = exact or min(entries, key=lambda item: item[0])[2]
+        _, created = LoginAlias.objects.update_or_create(
+            alias=alias, defaults={'user': target, 'source': 'legacy'},
+        )
+        ctx.bump('login_aliases', 'created' if created else 'updated')
 
 
 def _import_integral_openings(ctx, rows):
@@ -1829,6 +1849,7 @@ def import_legacy_full(dump_path, *, strict=False, dry_run=False):
     with transaction.atomic():
         _import_regions(ctx, data.get('eb_water_region', []))
         _import_users(ctx, data.get('eb_user', []))
+        _import_login_aliases(ctx, data.get('eb_user', []))
         _import_integral_openings(ctx, data.get('eb_user', []))
         _ensure_referenced_users(ctx, (
             data.get('eb_water_ticket_account', []),

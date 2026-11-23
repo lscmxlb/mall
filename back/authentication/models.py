@@ -22,3 +22,22 @@ class WechatBinding(models.Model):
 
     def __str__(self):
         return f'{self.user_id} ← {self.openid}'
+
+
+class LoginAlias(models.Model):
+    """旧系统登录名/手机号别名，用于用户名改写后的登录兼容。"""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='login_aliases', verbose_name='用户',
+    )
+    alias = models.CharField(max_length=150, unique=True, verbose_name='登录别名')
+    source = models.CharField(max_length=32, blank=True, default='', verbose_name='来源')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        verbose_name = '登录别名'
+        verbose_name_plural = '登录别名'
+
+    def __str__(self):
+        return self.alias

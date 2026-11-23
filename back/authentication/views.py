@@ -11,6 +11,8 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 import base64
+
+from authentication.models import LoginAlias
 import json
 import logging
 import secrets
@@ -30,7 +32,16 @@ def api_login(request):
     if not username or not password:
         return JsonResponse({'message': '用户名和密码不能为空'}, status=400)
 
-    user = authenticate(request, username=username, password=password)
+    User = get_user_model()
+    login_name = username
+    if not User.objects.filter(username=login_name).exists():
+        alias_user = LoginAlias.objects.filter(alias=username).values_list(
+            'user__username', flat=True,
+        ).first()
+        if alias_user:
+            login_name = alias_user
+
+    user = authenticate(request, username=login_name, password=password)
     if user is None:
         return JsonResponse({'message': '用户名或密码错误'}, status=401)
 

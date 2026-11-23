@@ -143,6 +143,10 @@ def sms_login(request):
         Q(username=phone) | Q(username=f'phone_{phone}') | Q(first_name=phone),
     ).order_by('-is_active', 'id').first()
     if not user:
+        from authentication.models import LoginAlias
+        alias = LoginAlias.objects.filter(alias=phone).select_related('user').first()
+        user = alias.user if alias else None
+    if not user:
         user = User.objects.create(
             username=phone,
             first_name=phone,
