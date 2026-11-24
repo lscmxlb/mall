@@ -103,7 +103,7 @@ def _ensure_tickets(order, targets):
     for target in targets:
         for item in target.items.select_related('product'):
             config = WaterProductConfig.objects.filter(product=item.product, status=True).first()
-            if config is None:
+            if config is None or config.water_type == 3:
                 continue
             quantity = item.quantity or 1
             paid_buckets = max(config.buy_count, config.total_buckets - config.give_buckets) * quantity

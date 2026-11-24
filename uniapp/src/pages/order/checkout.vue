@@ -1,8 +1,29 @@
 <template>
   <view class="page">
     <template v-if="ready">
-      <!-- 收货地址 -->
-      <view class="section" @click="chooseAddress">
+      <!-- 履约方式 -->
+      <view v-if="water && water.is_water" class="section">
+        <view class="section-title">{{ $t("履约方式") }}</view>
+        <view class="delivery-switch">
+          <view
+            class="delivery-option"
+            :class="{ active: deliveryType === 2 }"
+            @click="changeDeliveryType(2)"
+          >
+            {{ $t("配送上门") }}
+          </view>
+          <view
+            class="delivery-option"
+            :class="{ active: deliveryType === 1, disabled: !water.allow_pickup }"
+            @click="water.allow_pickup && changeDeliveryType(1)"
+          >
+            {{ $t("网点自提") }}
+          </view>
+        </view>
+      </view>
+
+      <!-- 收货地址 / 自提网点 -->
+      <view v-if="!water || !water.is_water || deliveryType === 2" class="section" @click="chooseAddress">
         <view class="section-title">{{ $t("收货地址") }}</view>
         <template v-if="selectedAddress">
           <view class="addr-line">
@@ -12,6 +33,22 @@
           <view class="addr-detail">{{ fullAddress(selectedAddress) }}</view>
         </template>
         <view v-else class="addr-empty">{{ $t("+ 选择收货地址") }}</view>
+      </view>
+      <view v-else class="section">
+        <view class="section-title">{{ $t("自提网点") }}</view>
+        <view v-if="pickupStores.length">
+          <view
+            v-for="store in pickupStores"
+            :key="store.id"
+            class="store-option"
+            :class="{ active: pickupStoreId === store.id }"
+            @click="pickupStoreId = store.id"
+          >
+            <text class="store-name">{{ store.name }}</text>
+            <text class="store-addr">{{ storeAddress(store) }}</text>
+          </view>
+        </view>
+        <view v-else class="addr-empty">{{ $t("暂无可用自提网点") }}</view>
       </view>
 
       <!-- 商品清单 -->
@@ -32,6 +69,40 @@
               <text class="goods-price">¥{{ formatPrice(cartItemPrice(item)) }}</text>
               <text class="goods-qty">×{{ item.quantity }}</text>
             </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 循环桶押金 -->
+      <view
+        v-if="water && water.is_water && deliveryType === 2 && water.needed_deposit_buckets > 0"
+        class="section"
+      >
+        <view class="section-title">{{ $t("循环桶押金") }}</view>
+        <view class="deposit-desc">
+          {{ $t("本单共") }} {{ water.total_buckets }} {{ $t("桶，已有押金") }}
+          {{ water.paid_deposit_buckets }} {{ $t("桶，需补") }}
+          {{ water.needed_deposit_buckets }} {{ $t("桶") }}
+        </view>
+        <view class="deposit-row">
+          <view>
+            <view class="deposit-label">{{ $t("缴纳数量") }}</view>
+            <view class="deposit-hint">
+              ¥{{ formatPrice(water.deposit_price) }}/{{ $t("桶，可少缴或暂不缴") }}
+            </view>
+          </view>
+          <view class="stepper">
+            <view
+              class="stepper-btn"
+              :class="{ disabled: depositCount <= 0 }"
+              @click="changeDepositCount(depositCount - 1)"
+            >−</view>
+            <text class="stepper-value">{{ depositCount }}</text>
+            <view
+              class="stepper-btn"
+              :class="{ disabled: depositCount >= water.needed_deposit_buckets }"
+              @click="changeDepositCount(depositCount + 1)"
+            >＋</view>
           </view>
         </view>
       </view>
@@ -83,9 +154,17 @@
           <text>{{ $t("优惠金额") }}</text>
           <text class="discount">-¥{{ preview.discount_amount.toFixed(2) }}</text>
         </view>
+        <view v-if="Number(preview.delivery_fee || 0) > 0" class="sum-row">
+          <text>{{ $t("配送费") }}</text>
+          <text>¥{{ Number(preview.delivery_fee).toFixed(2) }}</text>
+        </view>
+        <view v-if="Number(preview.deposit_amount || 0) > 0" class="sum-row">
+          <text>{{ $t("桶押金") }}</text>
+          <text>¥{{ Number(preview.deposit_amount).toFixed(2) }}</text>
+        </view>
         <view class="sum-row sum-total">
           <text>{{ $t("应付总额") }}</text>
-          <text class="amount">¥{{ preview.final_amount.toFixed(2) }}</text>
+          <text class="amount">¥{{ payableAmount.toFixed(2) }}</text>
         </view>
       </view>
       <view v-else class="section sum-error">{{ $t("订单金额计算失败，请返回购物车重试") }}</view>
@@ -93,9 +172,9 @@
       <!-- 底部提交栏 -->
       <view class="bottom-bar">
         <view class="bottom-total">
-          {{ $t("应付：") }}<text class="amount">¥{{ preview ? preview.final_amount.toFixed(2) : '0.00' }}</text>
+          {{ $t("应付：") }}<text class="amount">¥{{ preview ? payableAmount.toFixed(2) : '0.00' }}</text>
         </view>
-        <view class="bottom-btn" :class="{ disabled: submitting || !selectedAddress || !preview }" @click="submit">
+        <view class="bottom-btn" :class="{ disabled: submitDisabled }" @click="submit">
           {{ submitting ? $t('提交中…') : $t('提交订单') }}
         </view>
       </view>
@@ -104,15 +183,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { requireLogin } from '@/store/auth';
 import { refreshCartBadge } from '@/store/cart';
 import { pickedAddress } from '@/store/address';
 import { cartApi, cartItemPrice, type CartItem } from '@/api/cart';
 import { addressApi, fullAddress, type UserAddress } from '@/api/address';
-import { orderApi, type CouponCandidate, type OrderPreview } from '@/api/order';
+import { orderApi, type CouponCandidate, type OrderPreview, type WaterQuote } from '@/api/order';
 import { formatPrice, mediaUrl } from '@/api/product';
+import { storeApi, type StoreInfo } from '@/api/store';
 import { t } from '@/i18n';
 
 const items = ref<CartItem[]>([]);
@@ -126,7 +206,21 @@ const candidates = ref<CouponCandidate[]>([]);
 const selectedCouponId = ref<number | null>(null);
 const selectedCandidate = ref<CouponCandidate | null>(null);
 const autoApplied = ref(false);
+const deliveryType = ref(2);
+const pickupStores = ref<StoreInfo[]>([]);
+const pickupStoreId = ref<number | null>(null);
+const depositCount = ref(0);
+const water = ref<WaterQuote | null>(null);
 let userTouchedCoupon = false;
+
+const payableAmount = computed(
+  () => Number(preview.value?.pay_amount ?? preview.value?.final_amount ?? 0),
+);
+const submitDisabled = computed(() => {
+  if (submitting.value || !preview.value) return true;
+  const isPickup = !!water.value?.is_water && deliveryType.value === 1;
+  return isPickup ? !pickupStoreId.value : !selectedAddress.value;
+});
 
 let selectedIds: number[] = [];
 let loadedOnce = false;
@@ -187,24 +281,38 @@ async function loadData() {
   }
 }
 
+async function runPreview(
+  couponUserId: number | null = selectedCouponId.value,
+  opts: { nextDeliveryType?: number; nextDepositCount?: number } = {},
+) {
+  const payload: {
+    items: { product_id: number; sku_id?: number | null; quantity: number }[];
+    coupon_user_id?: number;
+    delivery_type: number;
+    deposit_count?: number;
+  } = {
+    items: items.value.map((i) => ({
+      product_id: i.product_id,
+      sku_id: i.sku_id,
+      quantity: i.quantity,
+    })),
+    delivery_type: opts.nextDeliveryType ?? deliveryType.value,
+  };
+  if (opts.nextDepositCount !== undefined) payload.deposit_count = opts.nextDepositCount;
+  if (couponUserId) payload.coupon_user_id = couponUserId;
+  const result = await orderApi.preview(payload);
+  preview.value = result;
+  water.value = result.water || null;
+  if (result.water) depositCount.value = result.water.deposit_count;
+  candidates.value = result.coupon_candidates || [];
+  selectedCandidate.value =
+    candidates.value.find((item) => item.id === couponUserId) || null;
+  return result;
+}
+
 async function loadPreview(couponUserId: number | null = selectedCouponId.value) {
   try {
-    const payload: {
-      items: { product_id: number; sku_id?: number | null; quantity: number }[];
-      coupon_user_id?: number;
-    } = {
-      items: items.value.map((i) => ({
-        product_id: i.product_id,
-        sku_id: i.sku_id,
-        quantity: i.quantity,
-      })),
-    };
-    if (couponUserId) payload.coupon_user_id = couponUserId;
-    const result = await orderApi.preview(payload);
-    preview.value = result;
-    candidates.value = result.coupon_candidates || [];
-    selectedCandidate.value =
-      candidates.value.find((item) => item.id === couponUserId) || null;
+    const result = await runPreview(couponUserId);
 
     // 首次预览：自动匹配最优券并二次试算（用户手动改选后不再覆盖）
     if (
@@ -215,14 +323,70 @@ async function loadPreview(couponUserId: number | null = selectedCouponId.value)
     ) {
       autoApplied.value = true;
       selectedCouponId.value = result.auto_coupon_id;
-      await loadPreview(result.auto_coupon_id);
+      await runPreview(result.auto_coupon_id, {
+        nextDepositCount: result.water?.deposit_count,
+      });
+    }
+    if (water.value?.allow_pickup) {
+      void loadPickupStores(selectedAddress.value?.city);
     }
   } catch (e) {
     preview.value = null;
+    water.value = null;
     candidates.value = [];
     selectedCandidate.value = null;
     uni.showToast({ title: (e as Error).message, icon: 'none' });
   }
+}
+
+async function loadPickupStores(city?: string) {
+  try {
+    const res = await storeApi.list(city ? { city, pickup: true } : { pickup: true });
+    pickupStores.value = res.results || [];
+    if (!pickupStoreId.value) {
+      pickupStoreId.value = pickupStores.value[0]?.id ?? null;
+    }
+  } catch {
+    pickupStores.value = [];
+  }
+}
+
+async function changeDeliveryType(next: number) {
+  if (next === deliveryType.value) return;
+  if (next === 1 && !water.value?.allow_pickup) return;
+  deliveryType.value = next;
+  try {
+    await runPreview(undefined, {
+      nextDeliveryType: next,
+      nextDepositCount: next === 1 ? 0 : undefined,
+    });
+    if (next === 1 && pickupStores.value.length === 0) {
+      await loadPickupStores(selectedAddress.value?.city);
+    }
+  } catch (e) {
+    uni.showToast({ title: (e as Error).message, icon: 'none' });
+  }
+}
+
+async function changeDepositCount(next: number) {
+  if (!water.value) return;
+  const bounded = Math.max(0, Math.min(next, water.value.needed_deposit_buckets));
+  depositCount.value = bounded;
+  try {
+    await runPreview(undefined, {
+      nextDeliveryType: deliveryType.value,
+      nextDepositCount: bounded,
+    });
+  } catch (e) {
+    uni.showToast({ title: (e as Error).message, icon: 'none' });
+  }
+}
+
+function storeAddress(store: StoreInfo): string {
+  return (
+    store.full_address ||
+    [store.province, store.city, store.district, store.address].filter(Boolean).join(' ')
+  );
 }
 
 function chooseCoupon() {
@@ -237,16 +401,21 @@ function chooseCoupon() {
     itemList: ['不使用优惠券', ...options],
     success: (res) => {
       userTouchedCoupon = true;
+      const nextDepositCount = deliveryType.value === 2 ? depositCount.value : 0;
       if (res.tapIndex === 0) {
         selectedCouponId.value = null;
         selectedCandidate.value = null;
-        loadPreview(null);
+        runPreview(null, { nextDepositCount }).catch((e) => {
+          uni.showToast({ title: (e as Error).message, icon: 'none' });
+        });
         return;
       }
       const target = candidates.value[res.tapIndex - 1];
       if (!target) return;
       selectedCouponId.value = target.id;
-      loadPreview(target.id);
+      runPreview(target.id, { nextDepositCount }).catch((e) => {
+        uni.showToast({ title: (e as Error).message, icon: 'none' });
+      });
     },
   });
 }
@@ -265,8 +434,14 @@ function chooseAddress() {
 
 async function submit() {
   if (submitting.value) return;
-  if (!selectedAddress.value) {
+  const isWater = !!water.value?.is_water;
+  const isPickup = isWater && deliveryType.value === 1;
+  if (!isPickup && !selectedAddress.value) {
     uni.showToast({ title: t('请选择收货地址'), icon: 'none' });
+    return;
+  }
+  if (isPickup && !pickupStoreId.value) {
+    uni.showToast({ title: t('请选择自提网点'), icon: 'none' });
     return;
   }
   if (!preview.value) {
@@ -281,15 +456,21 @@ async function submit() {
       payment_method: 'wechat',
       notes: notes.value || undefined,
       coupon_user_id: selectedCouponId.value || undefined,
-      receiver: {
-        name: addr.name,
-        phone: addr.phone,
-        province: addr.province,
-        city: addr.city,
-        district: addr.district,
-        detail: addr.detail,
-        postal_code: addr.postal_code || '',
-      },
+      delivery_type: deliveryType.value,
+      deposit_count: isWater ? depositCount.value : 0,
+      pickup_store_id: isPickup ? pickupStoreId.value : null,
+      receiver:
+        isPickup || !addr
+          ? undefined
+          : {
+              name: addr.name,
+              phone: addr.phone,
+              province: addr.province,
+              city: addr.city,
+              district: addr.district,
+              detail: addr.detail,
+              postal_code: addr.postal_code || '',
+            },
       items: items.value.map((i) => ({
         product_id: i.product_id,
         sku_id: i.sku_id,
@@ -328,6 +509,69 @@ async function submit() {
   font-size: 26rpx;
   color: #666;
   margin-bottom: 16rpx;
+}
+.delivery-switch {
+  display: flex;
+  gap: 20rpx;
+}
+.delivery-option {
+  flex: 1;
+  text-align: center;
+  padding: 16rpx 0;
+  font-size: 26rpx;
+  color: #333;
+  border: 1rpx solid #ddd;
+  border-radius: 10rpx;
+}
+.delivery-option.active {
+  color: #ff5000;
+  border-color: #ff5000;
+  background: #fff2ee;
+}
+.delivery-option.disabled {
+  color: #bbb;
+}
+.store-option {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f5f5f5;
+}
+.store-option:last-child {
+  border-bottom: none;
+}
+.store-option.active .store-name {
+  color: #ff5000;
+}
+.store-name {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #333;
+}
+.store-addr {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  color: #999;
+}
+.deposit-desc {
+  font-size: 24rpx;
+  color: #666;
+  line-height: 1.5;
+  margin-bottom: 16rpx;
+}
+.deposit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.deposit-label {
+  font-size: 26rpx;
+  color: #333;
+}
+.deposit-hint {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #999;
 }
 .addr-line {
   display: flex;
@@ -461,6 +705,29 @@ async function submit() {
   color: #07c160;
   font-size: 32rpx;
   font-weight: 700;
+}
+.stepper {
+  display: flex;
+  align-items: center;
+}
+.stepper-btn {
+  width: 56rpx;
+  height: 56rpx;
+  line-height: 52rpx;
+  text-align: center;
+  border: 1rpx solid #ddd;
+  border-radius: 8rpx;
+  font-size: 32rpx;
+  color: #333;
+}
+.stepper-btn.disabled {
+  color: #ccc;
+  border-color: #eee;
+}
+.stepper-value {
+  min-width: 72rpx;
+  text-align: center;
+  font-size: 28rpx;
 }
 .sum-row {
   display: flex;

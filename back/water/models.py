@@ -75,16 +75,39 @@ class LeaseBillingStatus(models.IntegerChoices):
 
 
 class WaterProductConfig(models.Model):
-    """桶装水买赠套餐配置；套餐归一到基础商品账户。"""
+    """桶装水商品配置；套餐归一到基础商品账户。"""
+
+    WATER_TYPE_CHOICES = [
+        (0, '普通商品'),
+        (1, '水票'),
+        (2, '促销套餐'),
+        (3, '配送费'),
+    ]
 
     product = models.OneToOneField(
         'products.Product', on_delete=models.CASCADE,
         related_name='water_config', verbose_name='基础商品',
     )
+    water_type = models.SmallIntegerField(
+        choices=WATER_TYPE_CHOICES, default=0, verbose_name='业务类型',
+    )
+    is_bucket_deposit = models.BooleanField(default=False, verbose_name='循环桶押金')
+    deposit_price = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, verbose_name='单桶押金',
+    )
     buy_count = models.PositiveIntegerField(default=0, verbose_name='购买水票张数')
     give_buckets = models.PositiveIntegerField(default=0, verbose_name='赠送桶数')
     total_buckets = models.PositiveIntegerField(default=0, verbose_name='到账总桶数')
     expire_days = models.PositiveIntegerField(default=365, verbose_name='有效期天数')
+    delivery_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, verbose_name='单次配送费',
+    )
+    delivery_fee_once = models.BooleanField(default=True, verbose_name='配送费一单一程只收一次')
+    min_delivery_buckets = models.PositiveIntegerField(default=0, verbose_name='起送桶数')
+    credit_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, verbose_name='商品固定信用额度',
+    )
+    allow_pickup = models.BooleanField(default=True, verbose_name='允许网点自提')
     sort = models.PositiveIntegerField(default=0, verbose_name='排序')
     status = models.BooleanField(default=True, verbose_name='是否启用')
     created_at = models.DateTimeField(auto_now_add=True)

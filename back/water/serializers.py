@@ -21,15 +21,35 @@ from .models import (
 
 class WaterProductConfigSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.title', read_only=True)
+    water_type_display = serializers.CharField(source='get_water_type_display', read_only=True)
 
     class Meta:
         model = WaterProductConfig
         fields = [
-            'id', 'product', 'product_name', 'buy_count', 'give_buckets',
-            'total_buckets', 'expire_days', 'sort', 'status',
-            'created_at', 'updated_at',
+            'id', 'product', 'product_name', 'water_type', 'water_type_display',
+            'is_bucket_deposit', 'deposit_price', 'buy_count', 'give_buckets',
+            'total_buckets', 'expire_days', 'delivery_fee', 'delivery_fee_once',
+            'min_delivery_buckets', 'credit_amount', 'allow_pickup',
+            'sort', 'status', 'created_at', 'updated_at',
         ]
         read_only_fields = ['created_at', 'updated_at']
+
+    def validate(self, attrs):
+        water_type = attrs.get(
+            'water_type', getattr(self.instance, 'water_type', 0),
+        )
+        buy_count = attrs.get('buy_count', getattr(self.instance, 'buy_count', 0))
+        give_buckets = attrs.get(
+            'give_buckets', getattr(self.instance, 'give_buckets', 0),
+        )
+        attrs['total_buckets'] = buy_count + give_buckets
+        if attrs.get('deposit_price', 0) is not None and attrs.get('deposit_price', 0) < 0:
+            raise serializers.ValidationError({'deposit_price': '单桶押金不能为负'})
+        if attrs.get('delivery_fee', 0) is not None and attrs.get('delivery_fee', 0) < 0:
+            raise serializers.ValidationError({'delivery_fee': '配送费不能为负'})
+        if attrs.get('credit_amount', 0) is not None and attrs.get('credit_amount', 0) < 0:
+            raise serializers.ValidationError({'credit_amount': '信用额度不能为负'})
+        return attrs
 
 
 class TicketAccountSerializer(serializers.ModelSerializer):

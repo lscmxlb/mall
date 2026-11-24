@@ -7,7 +7,7 @@ import {
   ArrowLeftOutlined, DollarOutlined, UploadOutlined, DeleteOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
-import { productApi, categoryApi, tagApi, uomApi } from '../../services/api';
+import { productApi, categoryApi, tagApi, uomApi, waterProductConfigApi } from '../../services/api';
 import SkuManagement from './SkuManagement';
 import RichTextEditor from './product/RichTextEditor';
 import ProductPreview from './product/ProductPreview';
@@ -41,7 +41,24 @@ interface ProductFormData {
   batch_number?: string;
   params?: { name: string; value: string }[];
   service_tags?: string[];
+  water_type?: number;
+  is_bucket_deposit?: boolean;
+  deposit_price?: number;
+  buy_count?: number;
+  give_buckets?: number;
+  expire_days?: number;
+  delivery_fee?: number;
+  delivery_fee_once?: boolean;
+  min_delivery_buckets?: number;
+  credit_amount?: number;
+  allow_pickup?: boolean;
 }
+
+const WATER_BUSINESS_FIELDS = new Set([
+  'water_type', 'is_bucket_deposit', 'deposit_price', 'buy_count', 'give_buckets',
+  'expire_days', 'delivery_fee', 'delivery_fee_once', 'min_delivery_buckets',
+  'credit_amount', 'allow_pickup',
+]);
 
 const SERVICE_TAG_PRESETS = [
   '正品保证', '快速配送', '售后无忧', '本地极速达',
@@ -66,8 +83,14 @@ const ProductForm: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState('basic');
   const [videoUploading, setVideoUploading] = useState(false);
+  const [waterConfigId, setWaterConfigId] = useState<number | null>(null);
 
   const hasSpecs = Form.useWatch('has_specs', form);
+  const waterType = Form.useWatch('water_type', form);
+  const bucketDeposit = Form.useWatch('is_bucket_deposit', form);
+  const buyCount = Form.useWatch('buy_count', form);
+  const giveBuckets = Form.useWatch('give_buckets', form);
+  const waterTotalBuckets = Number(buyCount || 0) + Number(giveBuckets || 0);
   const watchTitle = Form.useWatch('title', form);
   const watchSummary = Form.useWatch('summary', form);
   const watchContent = Form.useWatch('content', form);
@@ -131,13 +154,52 @@ const ProductForm: React.FC = () => {
         batch_number: product.batch_number || undefined,
         params: Array.isArray(product.params) ? product.params : [],
         service_tags: Array.isArray(product.service_tags) ? product.service_tags : [],
+        ...(product.water_config ? {
+          water_type: product.water_config.water_type,
+          is_bucket_deposit: product.water_config.is_bucket_deposit,
+          deposit_price: Number(product.water_config.deposit_price) || 0,
+          buy_count: product.water_config.buy_count,
+          give_buckets: product.water_config.give_buckets,
+          expire_days: product.water_config.expire_days,
+          delivery_fee: Number(product.water_config.delivery_fee) || 0,
+          delivery_fee_once: product.water_config.delivery_fee_once,
+          min_delivery_buckets: product.water_config.min_delivery_buckets,
+          credit_amount: Number(product.water_config.credit_amount) || 0,
+          allow_pickup: product.water_config.allow_pickup,
+        } : {}),
       });
+      setWaterConfigId(product.water_config?.id ?? null);
       setFeaturedImageUrl(product.featured_image?.absolute_url || product.featured_image?.url || null);
       const min = product.price_min ?? product.price;
       setEditPriceLabel(min !== undefined && min !== null && min !== '' ? String(min) : '');
     } catch (error) {
       console.error('加载产品详情失败:', error);
       message.error('加载产品详情失败');
+    }
+  };
+
+  const saveWaterConfig = async (productId: number, values: ProductFormData) => {
+    const waterTypeValue = Number(values.water_type ?? 0);
+    if (!waterTypeValue && !waterConfigId) return;
+    const payload = {
+      product: productId,
+      water_type: waterTypeValue,
+      is_bucket_deposit: !!values.is_bucket_deposit,
+      deposit_price: Number(values.deposit_price ?? 0),
+      buy_count: Number(values.buy_count ?? 0),
+      give_buckets: Number(values.give_buckets ?? 0),
+      expire_days: Number(values.expire_days ?? 365),
+      delivery_fee: Number(values.delivery_fee ?? 0),
+      delivery_fee_once: values.delivery_fee_once !== false,
+      min_delivery_buckets: Number(values.min_delivery_buckets ?? 0),
+      credit_amount: Number(values.credit_amount ?? 0),
+      allow_pickup: values.allow_pickup !== false,
+    };
+    if (waterConfigId) {
+      await waterProductConfigApi.update(waterConfigId, payload);
+    } else {
+      const res: any = await waterProductConfigApi.create(payload);
+      setWaterConfigId(res.data?.id ?? res.data?.data?.id ?? null);
     }
   };
 
@@ -181,6 +243,7 @@ const ProductForm: React.FC = () => {
 
       if (isEditing) {
         await productApi.update(Number(params.id), payload);
+        await saveWaterConfig(Number(params.id), values);
         message.success('产品更新成功');
         loadProduct(Number(params.id));
       } else {
@@ -189,6 +252,9 @@ const ProductForm: React.FC = () => {
         }
         const res = await productApi.create(payload);
         const newId = res.data?.id;
+        if (newId) {
+          await saveWaterConfig(newId, values);
+        }
         message.success(values.has_specs ? '产品创建成功，请在编辑页配置 SKU' : '产品创建成功');
         navigate(newId ? `/products/${newId}/edit` : '/products');
       }
@@ -204,7 +270,9 @@ const ProductForm: React.FC = () => {
   const onFinishFailed = ({ errorFields }: any) => {
     const first = errorFields?.[0]?.name?.[0];
     if (typeof first === 'string') {
-      setActiveTab(DETAIL_FIELDS.has(first) ? 'detail' : 'basic');
+      setActiveTab(
+        DETAIL_FIELDS.has(first) ? 'detail' : WATER_BUSINESS_FIELDS.has(first) ? 'water' : 'basic',
+      );
     }
   };
 
@@ -487,6 +555,77 @@ const ProductForm: React.FC = () => {
         </div>
       ),
     },
+    {
+      key: 'water',
+      label: '水业务',
+      forceRender: true,
+      children: (
+        <div style={{ paddingTop: 8 }}>
+          <Alert
+            style={{ marginBottom: 16 }}
+            type="info"
+            showIcon
+            message="水票/促销套餐商品需配置业务类型与买赠规则；押金、配送费在结算页自动计算。"
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
+            <Form.Item name="water_type" label="业务类型">
+              <Select>
+                <Option value={0}>普通商品</Option>
+                <Option value={1}>水票</Option>
+                <Option value={2}>促销套餐</Option>
+                <Option value={3}>配送费</Option>
+              </Select>
+            </Form.Item>
+            <Form.Item name="allow_pickup" label="允许自提" valuePropName="checked">
+              <Checkbox>支持网点自提</Checkbox>
+            </Form.Item>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
+            <Form.Item name="is_bucket_deposit" label="循环桶押金" valuePropName="checked">
+              <Checkbox>收取循环桶押金</Checkbox>
+            </Form.Item>
+            {bucketDeposit && (
+              <Form.Item name="deposit_price" label="单桶押金（元）">
+                <InputNumber min={0} precision={2} style={{ width: '100%' }} />
+              </Form.Item>
+            )}
+            <Form.Item name="credit_amount" label="固定信用额度（元）" tooltip="0 表示不授予">
+              <InputNumber min={0} precision={2} style={{ width: '100%' }} />
+            </Form.Item>
+          </div>
+
+          {(waterType === 1 || waterType === 2) && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 24 }}>
+              <Form.Item name="buy_count" label="购买桶数">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="give_buckets" label="赠送桶数">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item label="到账总桶数">
+                <Input value={waterTotalBuckets} disabled />
+              </Form.Item>
+              <Form.Item name="expire_days" label="水票有效期（天）">
+                <InputNumber min={1} style={{ width: '100%' }} />
+              </Form.Item>
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
+            <Form.Item name="delivery_fee" label="单次配送费（元）" tooltip="0 表示免配送费">
+              <InputNumber min={0} precision={2} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="min_delivery_buckets" label="起送桶数" tooltip="0 表示不限制">
+              <InputNumber min={0} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="delivery_fee_once" label="配送费收取方式" valuePropName="checked">
+              <Checkbox>一单一程只收一次</Checkbox>
+            </Form.Item>
+          </div>
+        </div>
+      ),
+    },
     ...(isEditing ? [{
       key: 'specs',
       label: '规格库存',
@@ -544,6 +683,17 @@ const ProductForm: React.FC = () => {
           max_purchase_quantity: 0,
           params: [],
           service_tags: isEditing ? [] : DEFAULT_SERVICE_TAGS,
+          water_type: 0,
+          is_bucket_deposit: false,
+          deposit_price: 0,
+          buy_count: 0,
+          give_buckets: 0,
+          expire_days: 365,
+          delivery_fee: 0,
+          delivery_fee_once: true,
+          min_delivery_buckets: 0,
+          credit_amount: 0,
+          allow_pickup: true,
         }}
       >
         <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />

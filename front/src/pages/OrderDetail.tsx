@@ -244,6 +244,18 @@ export default function OrderDetailPage() {
             <span style={{ color: '#f50' }}>-¥{Number(order.discount_amount).toFixed(2)}</span>
           </div>
         )}
+        {Number(order.delivery_fee) > 0 && (
+          <div className="h5-order-detail-info-row">
+            <span>配送费</span>
+            <span>¥{Number(order.delivery_fee).toFixed(2)}</span>
+          </div>
+        )}
+        {Number(order.deposit_amount) > 0 && (
+          <div className="h5-order-detail-info-row">
+            <span>桶押金</span>
+            <span>¥{Number(order.deposit_amount).toFixed(2)}</span>
+          </div>
+        )}
         <div className="h5-order-detail-info-row h5-order-detail-info-total">
           <span>实付金额</span>
           <span>¥{Number(order.final_amount).toFixed(2)}</span>

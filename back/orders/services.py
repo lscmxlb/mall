@@ -229,7 +229,8 @@ def transition_order(order, to_status, operator=None, reason=''):
 def create_order(*, user, validated_items, channel_code='mall', receiver=None,
                  payment_method='', order_type='product', notes='',
                  coupon_user_id=None, extra_fields=None,
-                 store=None, store_contact=None):
+                 store=None, store_contact=None,
+                 delivery_type=2, deposit_count=None, pickup_store_id=None):
     """创建订单：取号 → 计价 → 分组合并/拆单 → 落单（渠道扩展）→ 库存锁定（sale_lock）。
 
     validated_items: [{product, sku, quantity}]（由序列化层校验商品状态/可用库存后传入）
@@ -241,10 +242,31 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
     channel = Channel.objects.filter(code=channel_code, is_active=True).first()
     if channel is None:
         raise ValueError(f'渠道 {channel_code} 不存在或未启用')
-    if channel_code == 'mall' and not receiver:
+    if channel_code == 'mall' and not receiver and not (delivery_type == 1 and pickup_store_id):
         raise ValueError('商城渠道下单必须提供收货信息')
     if channel_code == 'store' and store is None:
         raise ValueError('门店渠道下单必须指定自提门店')
+
+    from water.pricing import quote_water_order, validate_water_delivery
+
+    water_quote = quote_water_order(
+        user, validated_items,
+        delivery_type=delivery_type, deposit_count=deposit_count,
+    )
+    validate_water_delivery(water_quote, delivery_type)
+    if delivery_type == 1 and not water_quote['is_water']:
+        raise ValueError('仅水商品支持网点自提')
+    pickup_store = None
+    if water_quote['is_water'] and delivery_type == 1:
+        from store.models import Store
+
+        pickup_store = Store.objects.filter(
+            pk=pickup_store_id, status='open', is_pickup_point=True,
+        ).first()
+        if pickup_store is None:
+            raise ValueError('请选择营业中的自提网点')
+    water_delivery_fee = water_quote['delivery_fee']
+    water_deposit_amount = water_quote['deposit_amount']
 
     order_number = next_number('sale_order')
 
@@ -294,7 +316,11 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             order_number=order_number,
             total_amount=total_amount,
             discount_amount=discount_amount,
-            final_amount=total_amount - discount_amount,
+            delivery_fee=water_delivery_fee,
+            deposit_amount=water_deposit_amount,
+            final_amount=(
+                total_amount - discount_amount + water_delivery_fee + water_deposit_amount
+            ),
             payment_method=payment_method,
             order_type=order_type,
             notes=notes,
@@ -343,12 +369,59 @@ def create_order(*, user, validated_items, channel_code='mall', receiver=None,
             _create_items_and_lock(order, item_snapshots, warehouse, user)
             _log(order, 'created', f'订单创建（{channel.name}），锁定库存待支付', user)
 
+        if water_quote['is_water']:
+            _create_water_detail(
+                order, user, water_quote, validated_items,
+                delivery_type=delivery_type, pickup_store=pickup_store,
+                receiver=receiver, notes=notes,
+            )
+
         OrderStatusHistory.objects.create(
             order=order, from_status='', to_status='pending', operator=user,
             reason=f'{channel.name}下单',
         )
 
     return order
+
+
+def _create_water_detail(order, user, quote, validated_items, *,
+                         delivery_type, pickup_store, receiver, notes):
+    """下单即生成水业务明细；金额在支付前固定，支付后按明细记押金、生成履约单。"""
+    from water_orders.models import WaterOrderDetail
+
+    product = next(
+        (item['product'] for item in validated_items
+         if item.get('product') and item['product'].pk in {
+             line['product_id'] for line in quote['items']
+         }),
+        None,
+    )
+    if product is None:
+        return None
+    region = None
+    if pickup_store is None:
+        from regions.services import resolve_region
+
+        region = resolve_region(city=(receiver or {}).get('city'))
+    detail = WaterOrderDetail.objects.create(
+        order=order,
+        store=pickup_store or (region.default_store if region else None),
+        product=product,
+        delivery_type=delivery_type,
+        total_buckets=quote['total_buckets'],
+        deposit_count=quote['deposit_count'],
+        deposit_amount=quote['deposit_amount'],
+        delivery_fee=quote['delivery_fee'],
+        address_name=(receiver or {}).get('name', ''),
+        address_phone=(receiver or {}).get('phone', ''),
+        province=(receiver or {}).get('province', ''),
+        city=(receiver or {}).get('city', ''),
+        district=(receiver or {}).get('district', ''),
+        address_detail=(receiver or {}).get('detail', ''),
+        remark=notes or '',
+        created_by=user,
+    )
+    return detail
 
 
 def pay_order(order, *, payment_method=None, operator=None, transaction_id='', remark=''):

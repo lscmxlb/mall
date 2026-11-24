@@ -19,7 +19,7 @@ class OrderSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             'id', 'order_number', 'user', 'channel', 'status', 'order_type',
-            'total_amount', 'discount_amount', 'final_amount',
+            'total_amount', 'discount_amount', 'delivery_fee', 'deposit_amount', 'final_amount',
             'payment_method', 'notes', 'created_at', 'updated_at'
         ]
         read_only_fields = ['order_number', 'created_at', 'updated_at']
@@ -85,7 +85,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             'id', 'order_number', 'merchant', 'merchant_name',
             'parent_order_id', 'is_sub_order', 'sub_orders_count',
             'channel_code', 'channel_name', 'status', 'status_display', 'order_type',
-            'total_amount', 'final_amount',
+            'total_amount', 'delivery_fee', 'deposit_amount', 'final_amount',
             'items_count', 'created_at',
         ]
 
@@ -117,6 +117,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     store = serializers.SerializerMethodField()
     review = serializers.SerializerMethodField()
     aftersale = serializers.SerializerMethodField()
+    water_detail = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -124,14 +125,34 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'id', 'order_number', 'user', 'merchant', 'parent_order_id',
             'channel_code', 'channel_name',
             'status', 'order_type',
-            'total_amount', 'discount_amount', 'final_amount',
+            'total_amount', 'discount_amount', 'delivery_fee', 'deposit_amount', 'final_amount',
             'payment_method', 'notes', 'merchant_remark',
             'appointment_time', 'service_address', 'latitude', 'longitude', 'distance',
             'receiver', 'shipping_address', 'store',
             'items', 'sub_orders', 'payments', 'refunds', 'contract',
-            'review', 'aftersale',
+            'review', 'aftersale', 'water_detail',
             'created_at', 'updated_at',
         ]
+
+    def get_water_detail(self, obj):
+        detail = getattr(obj, 'water_detail', None)
+        if detail is None:
+            return None
+        return {
+            'delivery_type': detail.delivery_type,
+            'delivery_type_display': detail.get_delivery_type_display(),
+            'total_buckets': detail.total_buckets,
+            'prepaid_buckets': detail.prepaid_buckets,
+            'deposit_count': detail.deposit_count,
+            'deposit_amount': str(detail.deposit_amount),
+            'delivery_fee': str(detail.delivery_fee),
+            'store_id': detail.store_id,
+            'store_name': detail.store.name if detail.store else '',
+            'delivery_order_id': detail.delivery_order_id,
+            'delivery_status': (
+                detail.delivery_order.status if detail.delivery_order else None
+            ),
+        }
 
     def get_items(self, obj):
         """拆单主单无自有商品：聚合子单商品供既有前端零改动渲染。"""
@@ -275,6 +296,15 @@ class OrderCreateSerializer(serializers.ModelSerializer):
     contact_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
     contact_phone = serializers.CharField(write_only=True, required=False, allow_blank=True)
     pickup_remark = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    delivery_type = serializers.ChoiceField(
+        choices=[(1, '自提'), (2, '配送上门')], required=False, default=2,
+    )
+    deposit_count = serializers.IntegerField(
+        write_only=True, required=False, allow_null=True, min_value=0,
+    )
+    pickup_store_id = serializers.IntegerField(
+        write_only=True, required=False, allow_null=True,
+    )
 
     class Meta:
         model = Order
@@ -283,6 +313,7 @@ class OrderCreateSerializer(serializers.ModelSerializer):
             'items', 'city', 'coupon_user_id', 'channel_code',
             'receiver', 'shipping_address', 'billing_address',
             'store_id', 'contact_name', 'contact_phone', 'pickup_remark',
+            'delivery_type', 'deposit_count', 'pickup_store_id',
             'appointment_time', 'service_address', 'latitude', 'longitude',
         ]
 
@@ -412,6 +443,9 @@ class OrderCreateSerializer(serializers.ModelSerializer):
         contact_name = validated_data.pop('contact_name', '')
         contact_phone = validated_data.pop('contact_phone', '')
         pickup_remark = validated_data.pop('pickup_remark', '')
+        delivery_type = validated_data.pop('delivery_type', 2)
+        deposit_count = validated_data.pop('deposit_count', None)
+        pickup_store_id = validated_data.pop('pickup_store_id', None)
         user = self.context['request'].user
 
         store = None
@@ -441,6 +475,9 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 coupon_user_id=coupon_user_id,
                 store=store,
                 store_contact=store_contact,
+                delivery_type=delivery_type,
+                deposit_count=deposit_count,
+                pickup_store_id=pickup_store_id,
                 **validated_data,
             )
         except ValueError as e:

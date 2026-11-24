@@ -169,6 +169,7 @@ def order_preview(request):
 
     total_amount = 0
     items_preview = []
+    validated_items = []
     errors = []
 
     for idx, item in enumerate(items_data):
@@ -226,9 +227,28 @@ def order_preview(request):
             'subtotal': item_total,
             'stock': avail,
         })
+        validated_items.append({'product': product, 'quantity': quantity})
 
     if errors:
         return Response({'errors': errors}, status=400)
+
+    from water.pricing import quote_water_order, validate_water_delivery
+
+    try:
+        delivery_type = int(request.data.get('delivery_type') or 2)
+    except (TypeError, ValueError):
+        return Response({'errors': ['履约方式不正确']}, status=400)
+    if delivery_type not in (1, 2):
+        return Response({'errors': ['履约方式不正确']}, status=400)
+    deposit_count = request.data.get('deposit_count')
+    try:
+        water_quote = quote_water_order(
+            request.user, validated_items,
+            delivery_type=delivery_type, deposit_count=deposit_count,
+        )
+        validate_water_delivery(water_quote, delivery_type)
+    except ValueError as exc:
+        return Response({'errors': [str(exc)]}, status=400)
 
     # 计算优惠券折扣（显式选择则校验；未选择时返回当前金额可用的券供前端自动匹配）
     from coupon.models import CouponUser
@@ -277,13 +297,24 @@ def order_preview(request):
         for item in candidates
     ]
 
-    final_amount = round(total_amount - discount_amount, 2)
+    delivery_fee = float(water_quote['delivery_fee'])
+    deposit_amount = float(water_quote['deposit_amount'])
+    pay_amount = round(total_amount - discount_amount + delivery_fee + deposit_amount, 2)
 
     return Response({
         'items': items_preview,
         'total_amount': round(total_amount, 2),
+        'goods_amount': round(total_amount, 2),
         'discount_amount': discount_amount,
-        'final_amount': final_amount,
+        'delivery_fee': delivery_fee,
+        'deposit_amount': deposit_amount,
+        'final_amount': pay_amount,
+        'pay_amount': pay_amount,
+        'water': {
+            **water_quote,
+            'deposit_amount': str(water_quote['deposit_amount']),
+            'delivery_fee': str(water_quote['delivery_fee']),
+        },
         'coupon': coupon_info,
         'coupon_candidates': coupon_candidates,
         'auto_coupon_id': auto_coupon_id,

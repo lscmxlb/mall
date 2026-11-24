@@ -41,6 +41,23 @@
         </view>
       </view>
 
+      <!-- 水业务信息 -->
+      <view v-if="waterConfig && waterConfig.water_type > 0" class="card water-card">
+        <text class="card-title">{{ waterTypeLabel }}</text>
+        <view v-if="waterConfig.buy_count > 0 || waterConfig.give_buckets > 0" class="water-line">
+          <text>买 {{ waterConfig.buy_count }} 赠 {{ waterConfig.give_buckets }} · 共 {{ waterTotalBuckets }} 桶</text>
+        </view>
+        <view v-if="waterConfig.expire_days > 0" class="water-line">
+          <text>水票有效期 {{ waterConfig.expire_days }} 天</text>
+        </view>
+        <view v-if="waterConfig.is_bucket_deposit && Number(waterConfig.deposit_price) > 0" class="water-line">
+          <text>循环桶押金 ¥{{ formatPrice(waterConfig.deposit_price) }}/桶，可退</text>
+        </view>
+        <view class="water-line water-line-muted">
+          <text>{{ deliveryFeeText }}</text>
+        </view>
+      </view>
+
       <!-- 服务保障 -->
       <view v-if="serviceTags.length" class="card service-card">
         <text v-for="tag in serviceTags" :key="tag" class="service-tag">✓ {{ tag }}</text>
@@ -286,6 +303,31 @@ const serviceTags = computed(() =>
   (product.value?.service_tags || []).filter((tag) => !!tag && !!tag.trim()),
 );
 
+const waterConfig = computed(() =>
+  product.value?.water_config?.status ? product.value.water_config : null,
+);
+const waterTotalBuckets = computed(() => {
+  const cfg = waterConfig.value;
+  if (!cfg) return 0;
+  return cfg.total_buckets || cfg.buy_count + cfg.give_buckets;
+});
+const waterTypeLabel = computed(() => {
+  const type = waterConfig.value?.water_type;
+  if (type === 1) return t('水票套餐');
+  if (type === 2) return t('促销套餐');
+  return t('配送费商品');
+});
+const deliveryFeeText = computed(() => {
+  const cfg = waterConfig.value;
+  if (!cfg) return '';
+  const fee = Number(cfg.delivery_fee) > 0
+    ? `${t('配送费')} ¥${formatPrice(cfg.delivery_fee)}/${t('单')}`
+    : t('免配送费');
+  const min = cfg.min_delivery_buckets > 0 ? ` · ${cfg.min_delivery_buckets} ${t('桶起送')}` : '';
+  const pickup = cfg.allow_pickup ? ` · ${t('支持网点自提')}` : '';
+  return `${fee}${min}${pickup}`;
+});
+
 // 与 H5 同顺序合并系统字段与自定义参数，空值跳过
 const paramRows = computed<{ label: string; value: string }[]>(() => {
   const rows: { label: string; value: string }[] = [];
@@ -415,6 +457,16 @@ async function handleAddToCart() {
   width: 100%;
   height: 420rpx;
   background: #000;
+}
+.water-line {
+  font-size: 26rpx;
+  color: #333;
+  line-height: 40rpx;
+  margin-top: 8rpx;
+}
+.water-line-muted {
+  color: #999;
+  font-size: 24rpx;
 }
 .service-card {
   display: flex;

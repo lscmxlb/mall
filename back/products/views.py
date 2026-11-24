@@ -15,7 +15,9 @@ def product_list(request):
     """
     获取产品列表（支持分页、搜索、筛选）
     """
-    qs = Product.objects.select_related('featured_image', 'created_by', 'mall_listing').prefetch_related('categories', 'tags', 'skus', 'skus__specs')
+    qs = Product.objects.select_related(
+        'featured_image', 'created_by', 'mall_listing', 'water_config',
+    ).prefetch_related('categories', 'tags', 'skus', 'skus__specs')
 
     # 状态可见性：staff 可按 status 筛选（不传则全部）；公开端仅已发布且在商城在售（D11）
     is_staff = request.user.is_authenticated and request.user.is_staff
@@ -35,6 +37,11 @@ def product_list(request):
     category_id = request.GET.get('category_id')
     if category_id:
         qs = qs.filter(categories__id=category_id)
+
+    # 水业务类型筛选（0 普通 / 1 水票 / 2 促销套餐 / 3 配送费）
+    water_type = request.GET.get('water_type')
+    if water_type not in (None, ''):
+        qs = qs.filter(water_config__water_type=water_type, water_config__status=True)
 
     # 入驻商归属筛选（D8：归属单一来源=listing.merchant；merchant_id=self 查自营）
     merchant_id = request.GET.get('merchant_id')
@@ -96,6 +103,7 @@ def product_create(request):
     serializer = ProductCreateSerializer(data=request.data)
     if serializer.is_valid():
         product = serializer.save()
+        product = Product.objects.select_related('water_config', 'mall_listing').get(pk=product.pk)
         response_serializer = ProductSerializer(product, context={'request': request})
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -107,7 +115,7 @@ def product_detail(request, pk):
     获取产品详情（公开端仅可见已发布且在商城在售的商品；staff 全可见）
     """
     try:
-        product = Product.objects.select_related('mall_listing').get(pk=pk)
+        product = Product.objects.select_related('mall_listing', 'water_config').get(pk=pk)
     except Product.DoesNotExist:
         return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -133,6 +141,7 @@ def product_update(request, pk):
     serializer = ProductCreateSerializer(product, data=request.data, partial=True)
     if serializer.is_valid():
         product = serializer.save()
+        product = Product.objects.select_related('water_config', 'mall_listing').get(pk=product.pk)
         response_serializer = ProductSerializer(product, context={'request': request})
         return Response(response_serializer.data)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)

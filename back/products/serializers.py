@@ -54,6 +54,7 @@ class ProductSerializer(serializers.ModelSerializer):
     price_max = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
     content = serializers.SerializerMethodField()
+    water_config = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -68,12 +69,25 @@ class ProductSerializer(serializers.ModelSerializer):
             'min_order_quantity', 'max_purchase_quantity',
             'video_url', 'share_image_url', 'origin', 'manufacturer',
             'approval_number', 'batch_number', 'params', 'service_tags',
-            'skus', 'price_min', 'price_max', 'stock',
+            'water_config', 'skus', 'price_min', 'price_max', 'stock',
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
 
     def get_content(self, obj):
         return sanitize_product_html(obj.content, self.context.get('request'))
+
+    def get_water_config(self, obj):
+        config = getattr(obj, 'water_config', None)
+        if config is None:
+            return None
+        request = self.context.get('request')
+        if config.status is False and not (
+            request and request.user.is_authenticated and request.user.is_staff
+        ):
+            return None
+        from water.serializers import WaterProductConfigSerializer
+
+        return WaterProductConfigSerializer(config, context=self.context).data
 
     def get_is_featured(self, obj):
         listing = getattr(obj, 'mall_listing', None)

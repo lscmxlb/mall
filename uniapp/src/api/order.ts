@@ -84,6 +84,8 @@ export interface Order {
   channel_name?: string;
   total_amount: string;
   discount_amount?: string;
+  delivery_fee?: string;
+  deposit_amount?: string;
   final_amount: string;
   items_count?: number;
   created_at: string;
@@ -124,6 +126,33 @@ export interface CouponCandidate {
   end_at: string;
 }
 
+export interface WaterQuoteItem {
+  product_id: number;
+  product_name: string;
+  buy_count: number;
+  give_buckets: number;
+  total_buckets: number;
+  expire_days: number;
+  deposit_price: string;
+  needed_buckets: number;
+  deposit_count: number;
+}
+
+export interface WaterQuote {
+  is_water: boolean;
+  delivery_type: number;
+  total_buckets: number;
+  paid_deposit_buckets: number;
+  needed_deposit_buckets: number;
+  deposit_count: number;
+  deposit_price: string;
+  deposit_amount: string;
+  delivery_fee: string;
+  min_delivery_buckets: number;
+  allow_pickup: boolean;
+  items: WaterQuoteItem[];
+}
+
 export interface OrderPreview {
   items: {
     product_id: number;
@@ -136,8 +165,13 @@ export interface OrderPreview {
     stock: number;
   }[];
   total_amount: number;
+  goods_amount?: number;
   discount_amount: number;
+  delivery_fee?: number;
+  deposit_amount?: number;
   final_amount: number;
+  pay_amount?: number;
+  water?: WaterQuote;
   coupon?: PreviewCoupon | { error: string } | null;
   coupon_candidates?: CouponCandidate[];
   auto_coupon_id?: number | null;
@@ -159,6 +193,11 @@ export interface CreateOrderPayload {
   };
   items: { product_id: number; sku_id?: number | null; quantity: number }[];
   coupon_user_id?: number | null;
+  /** 1=网点自提 / 2=配送上门（默认） */
+  delivery_type?: number;
+  /** 本单缴纳押金桶数 */
+  deposit_count?: number;
+  pickup_store_id?: number | null;
   /** mall=商城（默认）/ store=门店自提 */
   channel_code?: 'mall' | 'store';
   store_id?: number;
@@ -214,6 +253,8 @@ export const orderApi = {
   preview: (data: {
     items: { product_id: number; sku_id?: number | null; quantity: number }[];
     coupon_user_id?: number | null;
+    delivery_type?: number;
+    deposit_count?: number;
   }) => http.post<OrderPreview>('/api/orders/preview/', data),
 
   /** 订单列表（可按状态筛选） */

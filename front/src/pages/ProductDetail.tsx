@@ -142,6 +142,10 @@ export default function ProductDetailPage() {
   (product.params || []).forEach((p) => pushParam(p.name, p.value));
 
   const serviceTags = (product.service_tags || []).filter((t) => t && t.trim());
+  const waterConfig = product.water_config?.status ? product.water_config : null;
+  const waterTotalBuckets = waterConfig
+    ? (waterConfig.total_buckets || waterConfig.buy_count + waterConfig.give_buckets)
+    : 0;
   const featuredImageUrl = product.featured_image?.url ? mediaUrl(product.featured_image.url) : '';
   const firstImageUrl =
     featuredImageUrl ||
@@ -199,6 +203,37 @@ export default function ProductDetailPage() {
           <div className="h5-product-summary">{product.summary}</div>
         )}
       </div>
+
+      {/* 水业务权益 */}
+      {waterConfig && waterConfig.water_type > 0 && (
+        <div className="h5-product-water" style={{ margin: '8px 12px', padding: 12, background: '#fff', borderRadius: 8 }}>
+          <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>
+            {waterConfig.water_type === 1 ? '水票套餐' : waterConfig.water_type === 2 ? '促销套餐' : '配送费商品'}
+          </div>
+          {(waterConfig.buy_count > 0 || waterConfig.give_buckets > 0) && (
+            <div style={{ fontSize: 13, color: '#333', marginBottom: 6 }}>
+              买 {waterConfig.buy_count} 赠 {waterConfig.give_buckets} · 共 {waterTotalBuckets} 桶
+            </div>
+          )}
+          {waterConfig.expire_days > 0 && (
+            <div style={{ fontSize: 12, color: '#888', marginBottom: 4 }}>
+              水票有效期 {waterConfig.expire_days} 天
+            </div>
+          )}
+          {waterConfig.is_bucket_deposit && Number(waterConfig.deposit_price) > 0 && (
+            <div style={{ fontSize: 12, color: '#888', marginBottom: 4 }}>
+              循环桶押金 ¥{Number(waterConfig.deposit_price).toFixed(2)}/桶，可退
+            </div>
+          )}
+          <div style={{ fontSize: 12, color: '#888' }}>
+            {Number(waterConfig.delivery_fee) > 0
+              ? `配送费 ¥${Number(waterConfig.delivery_fee).toFixed(2)}/单`
+              : '免配送费'}
+            {waterConfig.min_delivery_buckets > 0 ? ` · ${waterConfig.min_delivery_buckets} 桶起送` : ''}
+            {waterConfig.allow_pickup ? ' · 支持网点自提' : ''}
+          </div>
+        </div>
+      )}
 
       {/* 服务保障 */}
       {serviceTags.length > 0 && (

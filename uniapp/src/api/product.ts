@@ -16,6 +16,24 @@ export interface ProductParam {
   value: string;
 }
 
+export interface WaterProductConfig {
+  id: number;
+  water_type: number;
+  water_type_display?: string;
+  is_bucket_deposit: boolean;
+  deposit_price: string;
+  buy_count: number;
+  give_buckets: number;
+  total_buckets: number;
+  expire_days: number;
+  delivery_fee: string;
+  delivery_fee_once: boolean;
+  min_delivery_buckets: number;
+  credit_amount: string;
+  allow_pickup: boolean;
+  status: boolean;
+}
+
 export interface Product {
   id: number;
   title: string;
@@ -44,6 +62,7 @@ export interface Product {
   dimensions?: string | null;
   uom_name?: string;
   min_order_quantity?: number;
+  water_config?: WaterProductConfig | null;
 }
 
 export interface ProductImage {

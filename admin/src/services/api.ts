@@ -46,6 +46,13 @@ export const productApi = {
   paramsTemplates: () => apiClient.get('/products/params-templates/'),
 };
 
+// 水业务商品配置
+export const waterProductConfigApi = {
+  list: (params?: Record<string, any>) => apiClient.get('/water/product-configs/', params),
+  create: (data: any) => apiClient.post('/water/product-configs/', data),
+  update: (id: number, data: any) => apiClient.put(`/water/product-configs/${id}/`, data),
+};
+
 // Order API
 export const orderApi = {
   list: (params?: Record<string, any>) => apiClient.get('/orders/', params),

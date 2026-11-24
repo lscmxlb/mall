@@ -79,6 +79,12 @@ class Order(ShadowDocStatusMixin, models.Model):
     order_type = models.CharField(max_length=20, choices=ORDER_TYPES, default='product', verbose_name='订单类型')
     total_amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='总金额')
     discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='折扣金额')
+    delivery_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, verbose_name='配送费',
+    )
+    deposit_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, verbose_name='桶押金',
+    )
     final_amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='实付金额')
     payment_method = models.CharField(max_length=50, verbose_name='支付方式')
     notes = models.TextField(blank=True, verbose_name='备注')

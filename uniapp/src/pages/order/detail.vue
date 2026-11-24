@@ -73,6 +73,14 @@
         <text class="info-label">{{ $t("优惠金额") }}</text>
         <text class="info-value discount">-¥{{ Number(order.discount_amount).toFixed(2) }}</text>
       </view>
+      <view v-if="Number(order.delivery_fee) > 0" class="info-row">
+        <text class="info-label">{{ $t("配送费") }}</text>
+        <text class="info-value">¥{{ Number(order.delivery_fee).toFixed(2) }}</text>
+      </view>
+      <view v-if="Number(order.deposit_amount) > 0" class="info-row">
+        <text class="info-label">{{ $t("桶押金") }}</text>
+        <text class="info-value">¥{{ Number(order.deposit_amount).toFixed(2) }}</text>
+      </view>
       <view class="info-row">
         <text class="info-label">{{ $t("实付金额") }}</text>
         <text class="info-value amount">¥{{ Number(order.final_amount).toFixed(2) }}</text>
