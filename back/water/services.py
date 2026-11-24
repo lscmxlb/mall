@@ -23,6 +23,7 @@ SIGN_RULES = {
     TicketType.BUY: 1,
     TicketType.GIFT: 1,
     TicketType.COUPON_GIFT: 1,
+    TicketType.AD_EXCHANGE: 1,
     TicketType.VERIFY: -1,
     TicketType.REFUND: -1,
     TicketType.ADMIN_ADJUST: 0,
@@ -341,3 +342,49 @@ def release_credit(pool, count):
     pool.credit_used -= released
     pool.save(update_fields=['credit_used', 'updated_at'])
     return released
+
+def ad_points_balance(user):
+    from users.models_p1 import UserIntegralLog
+
+    return UserIntegralLog.objects.filter(user=user).aggregate(
+        total=Sum('amount'),
+    )['total'] or 0
+
+
+@transaction.atomic
+def exchange_ad_points(user, rule, *, operator='admin'):
+    """扣广告积分并发放水票；来源幂等由兑换记录承担。"""
+    from users.models_p1 import UserIntegralLog
+
+    from .models import AdExchangeRecord
+
+    if not rule.status:
+        raise ValueError('兑换规则已停用')
+    if rule.points_cost <= 0 or rule.buckets <= 0:
+        raise ValueError('兑换规则配置不合法')
+    balance = ad_points_balance(user)
+    if balance < rule.points_cost:
+        raise ValueError(f'积分不足：当前 {balance}，需要 {rule.points_cost}')
+    if rule.daily_limit > 0:
+        today = timezone.localdate()
+        used = AdExchangeRecord.objects.filter(
+            user=user, rule=rule, status=1, created_at__date=today,
+        ).count()
+        if used >= rule.daily_limit:
+            raise ValueError(f'今日兑换次数已达上限（{rule.daily_limit} 次）')
+    record = AdExchangeRecord.objects.create(
+        user=user, rule=rule, points_cost=rule.points_cost,
+        buckets=rule.buckets, status=0, operator=operator, remark='广告积分换水',
+    )
+    log = UserIntegralLog.objects.create(
+        user=user, type='spend', source='other', amount=-rule.points_cost,
+        balance=balance - rule.points_cost, reason=f'积分换水：{rule.name}',
+    )
+    ticket_log, _ = apply_ticket_change(
+        user, rule.product, rule.buckets, TicketType.AD_EXCHANGE,
+        remark=f'积分换水：{rule.name}',
+    )
+    record.status = 1
+    record.ticket_log = ticket_log
+    record.save(update_fields=['status', 'ticket_log'])
+    return record, log

@@ -302,6 +302,16 @@ class YsepayTradePaidSerializer(serializers.Serializer):
     notify_time = serializers.IntegerField(required=False, default=0, min_value=0)
 
 
+class YsepayDeliverSerializer(serializers.Serializer):
+    fail_msg = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    delivered_at = serializers.IntegerField(required=False, allow_null=True)
+
+
+class YsepayConfirmSerializer(serializers.Serializer):
+    source = serializers.IntegerField(required=False, default=1, min_value=1, max_value=2)
+    confirmed_at = serializers.IntegerField(required=False, allow_null=True)
+
+
 class DivRegisterSerializer(serializers.Serializer):
     split_order = serializers.IntegerField()
     out_order_id = serializers.CharField(max_length=32)

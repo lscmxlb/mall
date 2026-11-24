@@ -4,6 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
+from core.query_filters import QueryFilterMixin
+
 from orders.models import Order
 from regions.models import Region
 
@@ -50,6 +52,8 @@ from .serializers import (
     YsepayBankImportSerializer,
     YsepayBankReconcileMarkSerializer,
     YsepayBankStatementSerializer,
+    YsepayConfirmSerializer,
+    YsepayDeliverSerializer,
     YsepayDivLogSerializer,
     YsepayTradePaidSerializer,
     YsepayTradeRegisterSerializer,
@@ -59,7 +63,7 @@ from .serializers import (
 User = get_user_model()
 
 
-class SplitAccountViewSet(viewsets.ModelViewSet):
+class SplitAccountViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = SplitAccount.objects.all()
     serializer_class = SplitAccountSerializer
     permission_classes = [IsAdminUser]
@@ -67,28 +71,28 @@ class SplitAccountViewSet(viewsets.ModelViewSet):
     search_fields = ['account_name', 'contact_name', 'phone', 'ysepay_merc_id']
 
 
-class FundPoolViewSet(viewsets.ModelViewSet):
+class FundPoolViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = FundPool.objects.all()
     serializer_class = FundPoolSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['pool_type', 'status']
 
 
-class SplitRuleViewSet(viewsets.ModelViewSet):
+class SplitRuleViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = SplitRule.objects.select_related('product', 'region').prefetch_related('items__account').all()
     serializer_class = SplitRuleSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['product', 'region', 'status']
 
 
-class SplitRuleItemViewSet(viewsets.ModelViewSet):
+class SplitRuleItemViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = SplitRuleItem.objects.select_related('rule', 'account').all()
     serializer_class = SplitRuleItemSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['rule', 'account', 'fund_pool_code', 'is_custody', 'is_subsidy']
 
 
-class SplitOrderViewSet(viewsets.ModelViewSet):
+class SplitOrderViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = SplitOrder.objects.select_related('order', 'region', 'rule').prefetch_related('records__account').all()
     serializer_class = SplitOrderSerializer
     permission_classes = [IsAdminUser]
@@ -169,14 +173,14 @@ class SplitOrderViewSet(viewsets.ModelViewSet):
         )
 
 
-class SplitRecordViewSet(viewsets.ReadOnlyModelViewSet):
+class SplitRecordViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = SplitRecord.objects.select_related('split_order', 'account').all()
     serializer_class = SplitRecordSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['split_order', 'account', 'fund_pool_code', 'settle_status', 'is_custody']
 
 
-class DepositCustodyViewSet(viewsets.ModelViewSet):
+class DepositCustodyViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = DepositCustody.objects.select_related('account', 'user', 'order').all()
     serializer_class = DepositCustodySerializer
     permission_classes = [IsAdminUser]
@@ -224,28 +228,28 @@ class DepositCustodyViewSet(viewsets.ModelViewSet):
         )
 
 
-class SplitRefundLogViewSet(viewsets.ReadOnlyModelViewSet):
+class SplitRefundLogViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = SplitRefundLog.objects.select_related('split_order', 'order').all()
     serializer_class = SplitRefundLogSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['split_order', 'legacy_order_id', 'is_full']
 
 
-class SplitSettleLogViewSet(viewsets.ReadOnlyModelViewSet):
+class SplitSettleLogViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = SplitSettleLog.objects.select_related('account').all()
     serializer_class = SplitSettleLogSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['account', 'status']
 
 
-class CompanyBalanceViewSet(viewsets.ReadOnlyModelViewSet):
+class CompanyBalanceViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = CompanyBalance.objects.select_related('account').all()
     serializer_class = CompanyBalanceSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['account']
 
 
-class SplitDailyReportViewSet(viewsets.ReadOnlyModelViewSet):
+class SplitDailyReportViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = SplitDailyReport.objects.select_related('region').all()
     serializer_class = SplitDailyReportSerializer
     permission_classes = [IsAdminUser]
@@ -266,7 +270,7 @@ class SplitDailyReportViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(SplitDailyReportSerializer(reports, many=True).data, status=status.HTTP_201_CREATED)
 
 
-class YsepayTradeViewSet(viewsets.ModelViewSet):
+class YsepayTradeViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = YsepayTrade.objects.select_related('order').all()
     serializer_class = YsepayTradeSerializer
     permission_classes = [IsAdminUser]
@@ -291,6 +295,28 @@ class YsepayTradeViewSet(viewsets.ModelViewSet):
         )
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
+    def deliver(self, request, pk=None):
+        trade = self.get_object()
+        serializer = YsepayDeliverSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            trade = services.mark_trade_delivered(trade, **serializer.validated_data)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(YsepayTradeSerializer(trade).data)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
+    def confirm(self, request, pk=None):
+        trade = self.get_object()
+        serializer = YsepayConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            trade = services.mark_trade_confirmed(trade, **serializer.validated_data)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(YsepayTradeSerializer(trade).data)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
     def paid(self, request, pk=None):
         trade = self.get_object()
         serializer = YsepayTradePaidSerializer(data=request.data)
@@ -302,7 +328,7 @@ class YsepayTradeViewSet(viewsets.ModelViewSet):
         )
 
 
-class YsepayDivLogViewSet(viewsets.ReadOnlyModelViewSet):
+class YsepayDivLogViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = YsepayDivLog.objects.select_related('order').all()
     serializer_class = YsepayDivLogSerializer
     permission_classes = [IsAdminUser]
@@ -318,7 +344,7 @@ class YsepayDivLogViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(YsepayDivLogSerializer(div).data)
 
 
-class YsepayBankImportViewSet(viewsets.ReadOnlyModelViewSet):
+class YsepayBankImportViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = YsepayBankImport.objects.all()
     serializer_class = YsepayBankImportSerializer
     permission_classes = [IsAdminUser]
@@ -338,14 +364,14 @@ class YsepayBankImportViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
 
-class YsepayBankStatementViewSet(viewsets.ReadOnlyModelViewSet):
+class YsepayBankStatementViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = YsepayBankStatement.objects.select_related('import_batch').all()
     serializer_class = YsepayBankStatementSerializer
     permission_classes = [IsAdminUser]
     filterset_fields = ['import_batch', 'merc_id', 'trade_date', 'direction', 'serial_no']
 
 
-class YsepayBankReconcileMarkViewSet(viewsets.ModelViewSet):
+class YsepayBankReconcileMarkViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = YsepayBankReconcileMark.objects.all()
     serializer_class = YsepayBankReconcileMarkSerializer
     permission_classes = [IsAdminUser]

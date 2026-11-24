@@ -98,6 +98,11 @@ import WaterCustomers from '../views/water/WaterCustomers';
 import WaterReports from '../views/water/WaterReports';
 import WaterReconcile from '../views/water/WaterReconcile';
 import WaterPackages from '../views/water/WaterPackages';
+import WaterEnterprise from '../views/water/WaterEnterprise';
+import WaterPoints from '../views/water/WaterPoints';
+import WaterSalesman from '../views/water/WaterSalesman';
+import WaterLeader from '../views/water/WaterLeader';
+import WaterBankReconcile from '../views/water/WaterBankReconcile';
 
 // Phase 3 P3 - 新增
 import DiyPageList from '../views/diy/DiyPageList';
@@ -144,6 +149,7 @@ import BudgetManagement from '../views/finance/BudgetManagement';
 import DistributionManagement from '../views/finance/DistributionManagement';
 import FundManagement from '../views/finance/FundManagement';
 import PolicyManagement from '../views/workflow/PolicyManagement';
+import WecomApproval from '../views/workflow/WecomApproval';
 
 // Phase 3 生产 P3-5 - 新增
 import BomManagement from '../views/production/BomManagement';
@@ -263,6 +269,7 @@ const router = createBrowserRouter([
       // 工作流路由
       { path: 'workflow/approvals', element: <ApprovalCenter /> },
       { path: 'workflow/processes', element: <ApprovalProcesses /> },
+      { path: 'workflow/wecom', element: <WecomApproval /> },
       { path: 'workflow/nodes/:flowId', element: <ApprovalNodeManagement /> },
       { path: 'workflow/assignments/:recordId', element: <ApprovalAssignmentManagement /> },
       // 入驻商管理路由
@@ -324,6 +331,11 @@ const router = createBrowserRouter([
       { path: 'water/regions', element: <WaterRegions /> },
       { path: 'water/customers', element: <WaterCustomers /> },
       { path: 'water/reports', element: <WaterReports /> },
+      { path: 'water/enterprise', element: <WaterEnterprise /> },
+      { path: 'water/points', element: <WaterPoints /> },
+      { path: 'water/salesmen', element: <WaterSalesman /> },
+      { path: 'water/leaders', element: <WaterLeader /> },
+      { path: 'water/bank-reconcile', element: <WaterBankReconcile /> },
       // Phase 3 P3 - 新增路由
       { path: 'diy-pages', element: <DiyPageList /> },
       { path: 'diy-pages/:id/edit', element: <DiyPageEditor /> },

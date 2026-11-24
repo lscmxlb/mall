@@ -81,6 +81,11 @@ class Product(ContentBase):
     # P5 扩展字段
     min_order_quantity = models.PositiveIntegerField('起购数量', default=1, help_text='最少购买数量')
     max_purchase_quantity = models.PositiveIntegerField('限购数量', default=0, help_text='0表示不限购')
+    visible_group = models.ForeignKey(
+        'users.CustomerGroup', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='visible_products', verbose_name='可见客户分组',
+        help_text='空表示普通客户可见；政企商品请选择对应政企分组',
+    )
 
     class Meta:
         app_label = 'products'

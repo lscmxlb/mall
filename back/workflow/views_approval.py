@@ -350,3 +350,77 @@ def flow_delete(request, pk):
             status=status.HTTP_400_BAD_REQUEST,
         )
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# --- 企业微信审批对接 ---
+from rest_framework.decorators import permission_classes
+from rest_framework.permissions import AllowAny
+from .models import WecomApprovalSetting, WecomApprovalSync
+from .serializers_approval import WecomApprovalSettingSerializer, WecomApprovalSyncSerializer
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:view')
+def wecom_setting_list(request):
+    if request.method == 'GET':
+        rows = WecomApprovalSetting.objects.all()
+        return Response({'count': rows.count(), 'results': WecomApprovalSettingSerializer(rows, many=True).data})
+    serializer = WecomApprovalSettingSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PUT'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:update')
+def wecom_setting_update(request, pk):
+    row = WecomApprovalSetting.objects.filter(pk=pk).first()
+    if row is None:
+        return Response({'error': '配置不存在'}, status=404)
+    serializer = WecomApprovalSettingSerializer(row, data=request.data, partial=True)
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@require_permission('workflow:policy:view')
+def wecom_sync_list(request):
+    if request.method == 'GET':
+        qs = WecomApprovalSync.objects.select_related('record')
+        record = request.GET.get('record')
+        sync_status = request.GET.get('status')
+        if record:
+            qs = qs.filter(record_id=record)
+        if sync_status:
+            qs = qs.filter(status=sync_status)
+        return Response({'count': qs.count(), 'results': WecomApprovalSyncSerializer(qs, many=True).data})
+    serializer = WecomApprovalSyncSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def wecom_callback(request):
+    """企业微信审批状态回调：校验配置 Token 后更新映射状态。"""
+    token = request.data.get('token') or request.GET.get('token')
+    sp_no = request.data.get('sp_no') or request.data.get('spNo')
+    if not token or not sp_no:
+        return Response({'error': '缺少 token 或 sp_no'}, status=status.HTTP_400_BAD_REQUEST)
+    if not WecomApprovalSetting.objects.filter(callback_token=token, enabled=True).exists():
+        return Response({'error': 'Token 无效'}, status=status.HTTP_403_FORBIDDEN)
+    row = WecomApprovalSync.objects.filter(sp_no=sp_no).first()
+    if row is None:
+        return Response({'error': '审批单映射不存在'}, status=status.HTTP_404_NOT_FOUND)
+    sync_status = int(request.data.get('status', 1))
+    row.status = sync_status if sync_status in (0, 1, 2) else 2
+    row.message = str(request.data.get('message', ''))[:255]
+    row.raw = request.data if isinstance(request.data, dict) else {}
+    row.save(update_fields=['status', 'message', 'raw', 'updated_at'])
+    return Response(WecomApprovalSyncSerializer(row).data)

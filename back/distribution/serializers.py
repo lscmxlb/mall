@@ -13,6 +13,7 @@ from .models import (
     SalesmanSetting,
     SpreadApply,
     SpreadRelation,
+    Withdrawal,
 )
 
 User = get_user_model()
@@ -261,3 +262,56 @@ class AuditSerializer(serializers.Serializer):
         queryset=GroupLeaderApply._meta.get_field('store').related_model.objects.all(),
         required=False, allow_null=True,
     )
+
+class WithdrawalSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source='user.username', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    method_display = serializers.CharField(source='get_method_display', read_only=True)
+    audit_by_name = serializers.CharField(source='audit_by.username', read_only=True, default='')
+
+    class Meta:
+        model = Withdrawal
+        fields = (
+            'id', 'user', 'username', 'amount', 'fee', 'net_amount', 'method',
+            'method_display', 'real_name', 'bank_name', 'bank_account',
+            'alipay_account', 'status', 'status_display', 'remark', 'audit_remark',
+            'audit_by', 'audit_by_name', 'audit_at', 'created_at', 'updated_at',
+        )
+        read_only_fields = (
+            'fee', 'net_amount', 'status', 'audit_remark', 'audit_by',
+            'audit_at', 'created_at', 'updated_at',
+        )
+
+
+class WithdrawalApplySerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    method = serializers.ChoiceField(choices=Withdrawal.METHOD_CHOICES, default='bank')
+    real_name = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
+    bank_name = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    bank_account = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
+    alipay_account = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
+    remark = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+
+
+class WithdrawalAuditSerializer(serializers.Serializer):
+    approved = serializers.BooleanField()
+    remark = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+
+
+class TeamPerformanceMemberSerializer(serializers.Serializer):
+    user_id = serializers.IntegerField()
+    username = serializers.CharField()
+    name = serializers.CharField()
+    level = serializers.IntegerField()
+    commission_total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    commission_month = serializers.DecimalField(max_digits=12, decimal_places=2)
+    has_order = serializers.BooleanField()
+
+
+class TeamPerformanceSerializer(serializers.Serializer):
+    direct_count = serializers.IntegerField()
+    team_count = serializers.IntegerField()
+    commission_total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    commission_month = serializers.DecimalField(max_digits=12, decimal_places=2)
+    order_member_count = serializers.IntegerField()
+    members = TeamPerformanceMemberSerializer(many=True)

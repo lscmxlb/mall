@@ -10,6 +10,7 @@ class TicketType(models.IntegerChoices):
     REFUND = 4, '退款扣回'
     ADMIN_ADJUST = 5, '后台调整'
     COUPON_GIFT = 6, '券赠送'
+    AD_EXCHANGE = 7, '广告积分兑换'
 
 
 class TicketAccountStatus(models.IntegerChoices):
@@ -601,3 +602,91 @@ class BucketLeaseBilling(models.Model):
 
     def __str__(self):
         return f'{self.contract.contract_no} {self.period_start}~{self.period_end}'
+
+class EnterpriseCustomer(models.Model):
+    """政企客户档案：客户分组决定商品可见范围，储值卡面额决定企业可购卡种。"""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='enterprise_profile', verbose_name='客户账号',
+    )
+    company_name = models.CharField(max_length=120, verbose_name='企业名称')
+    unified_social_code = models.CharField(max_length=32, blank=True, verbose_name='统一社会信用代码')
+    contact_name = models.CharField(max_length=50, blank=True, verbose_name='联系人')
+    contact_phone = models.CharField(max_length=20, blank=True, verbose_name='联系电话')
+    credit_limit = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0, verbose_name='企业授信额度',
+    )
+    stored_card_faces = models.ManyToManyField(
+        'stored_card.StoredCardFace', blank=True,
+        related_name='enterprise_customers', verbose_name='企业储值卡面额',
+    )
+    status = models.BooleanField(default=True, verbose_name='是否启用')
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('-id',)
+        verbose_name = '政企客户'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return self.company_name
+
+
+class AdExchangeRule(models.Model):
+    """广告积分/元宝换水规则；兑换时按规则扣积分并发放水票。"""
+
+    name = models.CharField(max_length=80, verbose_name='规则名称')
+    product = models.ForeignKey(
+        'products.Product', on_delete=models.PROTECT,
+        related_name='ad_exchange_rules', verbose_name='兑换商品',
+    )
+    points_cost = models.PositiveIntegerField(verbose_name='消耗积分')
+    buckets = models.PositiveIntegerField(default=1, verbose_name='兑换桶数')
+    daily_limit = models.PositiveIntegerField(default=0, verbose_name='每人每日上限（0不限）')
+    status = models.BooleanField(default=True, verbose_name='是否启用')
+    sort = models.PositiveIntegerField(default=0, verbose_name='排序')
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('sort', 'id')
+        verbose_name = '积分换水规则'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return self.name
+
+
+class AdExchangeRecord(models.Model):
+    STATUS_CHOICES = [(0, '待处理'), (1, '兑换成功'), (2, '兑换失败')]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='ad_exchange_records', verbose_name='用户',
+    )
+    rule = models.ForeignKey(
+        AdExchangeRule, on_delete=models.PROTECT,
+        related_name='records', verbose_name='兑换规则',
+    )
+    points_cost = models.PositiveIntegerField(verbose_name='消耗积分')
+    buckets = models.PositiveIntegerField(verbose_name='兑换桶数')
+    status = models.SmallIntegerField(choices=STATUS_CHOICES, default=0, verbose_name='状态')
+    ticket_log = models.ForeignKey(
+        'water.TicketLog', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='ad_exchange_records', verbose_name='水票流水',
+    )
+    operator = models.CharField(max_length=50, blank=True, verbose_name='操作人')
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('-id',)
+        verbose_name = '积分换水记录'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return f'{self.user_id} {self.rule_id} {self.buckets}'

@@ -69,9 +69,44 @@ export interface WaterSummary {
   pending_debts: WaterDebt[];
   paid_deposits: WaterDeposit[];
   deposit_balance: WaterDepositBalance;
+  points_balance?: number;
   recent_logs: WaterTicketLog[];
+}
+
+export interface AdExchangeRule {
+  id: number;
+  name: string;
+  product: number;
+  product_name?: string;
+  points_cost: number;
+  buckets: number;
+  daily_limit: number;
+  status: boolean;
+  sort: number;
+  remark?: string;
+}
+
+export interface AdExchangeRecord {
+  id: number;
+  rule: number;
+  rule_name: string;
+  points_cost: number;
+  buckets: number;
+  status: number;
+  status_display?: string;
+  remark?: string;
+  created_at: string;
+}
+
+export interface AdExchangePayload {
+  points_balance: number;
+  rules: AdExchangeRule[];
+  records: AdExchangeRecord[];
 }
 
 export const waterApi = {
   getMySummary: () => h5Api.get<WaterSummary>('/api/water/my/summary/'),
+  getAdExchange: () => h5Api.get<AdExchangePayload>('/api/water/ad-exchange/'),
+  exchangeAdPoints: (rule: number) =>
+    h5Api.post<AdExchangeRecord>('/api/water/ad-exchange/', { rule }),
 };

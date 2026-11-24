@@ -406,3 +406,67 @@ class ApprovalPolicy(models.Model):
 
     def __str__(self):
         return f'{self.get_doc_type_display()} - {self.name}'
+
+def _wecom_default_token():
+    import uuid
+    return uuid.uuid4().hex
+
+
+class WecomApprovalSetting(models.Model):
+    """企业微信审批对接配置；不落库 Secret，密钥走服务端环境变量。"""
+
+    name = models.CharField('配置名称', max_length=100, unique=True)
+    corp_id = models.CharField('企业 ID', max_length=64, blank=True, default='')
+    agent_id = models.CharField('应用 AgentId', max_length=32, blank=True, default='')
+    template_id = models.CharField('审批模板 ID', max_length=128, blank=True, default='')
+    callback_token = models.CharField(
+        '回调校验 Token', max_length=64, unique=True, default=_wecom_default_token,
+    )
+    enabled = models.BooleanField('是否启用', default=False)
+    remark = models.CharField('备注', max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '企业微信审批配置'
+        verbose_name_plural = verbose_name
+        ordering = ('id',)
+
+    def __str__(self):
+        return self.name
+
+
+class WecomApprovalSync(models.Model):
+    """审批单与企业微信审批单的映射及同步结果。"""
+
+    ACTION_CHOICES = (
+        ('submit', '提交审批'),
+        ('approve', '审批通过'),
+        ('reject', '审批驳回'),
+        ('comment', '审批意见'),
+    )
+    STATUS_CHOICES = (
+        (0, '待同步'),
+        (1, '同步成功'),
+        (2, '同步失败'),
+    )
+
+    record = models.ForeignKey(
+        ApprovalRecord, on_delete=models.CASCADE,
+        related_name='wecom_syncs', verbose_name='审批单',
+    )
+    sp_no = models.CharField('企业微信审批单号', max_length=128, unique=True)
+    action = models.CharField('动作', max_length=16, choices=ACTION_CHOICES, default='submit')
+    status = models.SmallIntegerField('状态', choices=STATUS_CHOICES, default=0)
+    message = models.CharField('结果说明', max_length=255, blank=True, default='')
+    raw = models.JSONField('回调原文', default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '企业微信审批同步'
+        verbose_name_plural = verbose_name
+        ordering = ('-id',)
+
+    def __str__(self):
+        return self.sp_no

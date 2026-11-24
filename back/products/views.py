@@ -8,6 +8,15 @@ from content.models import MediaFile
 from listings.services import ensure_mall_listing, set_shelf_status
 from .models import Product, ProductImage
 from .serializers import ProductSerializer, ProductListSerializer, ProductCreateSerializer, ProductImageSerializer
+from users.models import user_customer_group_id
+
+
+def _filter_visible_group(qs, user):
+    group_id = user_customer_group_id(user)
+    if group_id:
+        return qs.filter(visible_group_id=group_id)
+    return qs.filter(visible_group__isnull=True)
+
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -27,6 +36,7 @@ def product_list(request):
             qs = qs.filter(status=status_param)
     else:
         qs = qs.filter(status='published', mall_listing__status='on_sale')
+        qs = _filter_visible_group(qs, request.user)
 
     # 搜索
     title = request.GET.get('title') or request.GET.get('q')
@@ -122,7 +132,10 @@ def product_detail(request, pk):
     is_staff = request.user.is_authenticated and request.user.is_staff
     if not is_staff:
         listing = getattr(product, 'mall_listing', None)
-        if product.status != 'published' or listing is None or listing.status != 'on_sale':
+        group_id = user_customer_group_id(request.user)
+        visible_group_id = product.visible_group_id
+        group_ok = visible_group_id == group_id if group_id else visible_group_id is None
+        if product.status != 'published' or listing is None or listing.status != 'on_sale' or not group_ok:
             return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
 
     serializer = ProductSerializer(product, context={'request': request})

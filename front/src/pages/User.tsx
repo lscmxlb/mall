@@ -3,6 +3,9 @@ import { Button, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { orderApi } from '../api/order';
+import { userApi } from '../api/user';
+import { couponApi } from '../api/coupon';
+import { distributionApi } from '../api/distribution';
 
 
 const orderMenu = [
@@ -15,6 +18,8 @@ const orderMenu = [
 
 const serviceMenu = [
   { icon: '水', label: '我的水账户', link: '/h5/water' },
+  { icon: '💧', label: '水业务工作台', link: '/h5/water/workbench' },
+  { icon: '🎁', label: '积分换水', link: '/h5/points' },
   { icon: '♡', label: '我的收藏', link: '/h5/favorites' },
   { icon: '🎫', label: '优惠券', link: '/h5/coupons' },
   { icon: '📍', label: '收货地址', link: '/h5/addresses' },
@@ -29,11 +34,23 @@ export default function UserPage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [pendingCount, setPendingCount] = useState(0);
+  const [balance, setBalance] = useState('0.00');
+  const [integral, setIntegral] = useState(0);
+  const [couponCount, setCouponCount] = useState(0);
 
   useEffect(() => {
     if (user) {
       orderApi.getList({ status: 'pending', page: 1, page_size: 1 })
         .then((res) => setPendingCount(res.count || 0))
+        .catch(() => {});
+      distributionApi.getBrokerageSummary()
+        .then((res) => setBalance(res.available || '0.00'))
+        .catch(() => {});
+      userApi.getIntegralBalance()
+        .then((res) => setIntegral(res.balance || 0))
+        .catch(() => {});
+      couponApi.getMyCoupons({ status: 'unused', page_size: 1 })
+        .then((res) => setCouponCount(res.count || 0))
         .catch(() => {});
     }
   }, [user]);
@@ -80,16 +97,16 @@ export default function UserPage() {
 
       {/* Stats card */}
       <div className="h5-stats-card">
-        <div className="h5-stats-item">
-          <span className="h5-stats-value">0</span>
-          <span>余额</span>
+        <div className="h5-stats-item" onClick={() => navigate('/h5/water/workbench')}>
+          <span className="h5-stats-value">{balance}</span>
+          <span>佣金余额</span>
         </div>
-        <div className="h5-stats-item">
-          <span className="h5-stats-value">0</span>
+        <div className="h5-stats-item" onClick={() => navigate('/h5/points')}>
+          <span className="h5-stats-value">{integral}</span>
           <span>积分</span>
         </div>
-        <div className="h5-stats-item">
-          <span className="h5-stats-value">0</span>
+        <div className="h5-stats-item" onClick={() => navigate('/h5/coupons')}>
+          <span className="h5-stats-value">{couponCount}</span>
           <span>优惠券</span>
         </div>
       </div>

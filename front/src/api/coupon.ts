@@ -3,7 +3,7 @@ import { h5Api } from './client';
 export interface Coupon {
   id: number;
   name: string;
-  type: 'discount' | 'percentage' | 'free_shipping';
+  type: 'discount' | 'percentage' | 'free_shipping' | 'gift_buckets' | 'new_user' | 'share';
   value: number;
   min_order_amount?: number;
   max_discount?: number;
@@ -25,6 +25,11 @@ export interface UserCoupon {
   coupon_description?: string;
   coupon_start_at: string;
   coupon_end_at: string;
+  coupon_gift_buckets?: number;
+  coupon_share_enabled?: boolean;
+  coupon_share_reward_points?: number;
+  share_code?: string;
+  is_locked?: boolean;
   status: 'unused' | 'used' | 'expired';
   status_display?: string;
   order_number?: string | null;
@@ -47,4 +52,12 @@ export const couponApi = {
   // Calculate discount
   calculate: (couponUserId: number, orderAmount: number) =>
     h5Api.post(`/api/coupons/${couponUserId}/calculate/`, { order_amount: orderAmount }),
+
+  // Share / gift buckets
+  createShare: (couponUserId: number) =>
+    h5Api.post<{ code: string; claimed: boolean }>(`/api/coupons/${couponUserId}/share/`),
+  claimShare: (code: string) =>
+    h5Api.post(`/api/coupons/share/${code}/claim/`),
+  redeemGift: (couponUserId: number) =>
+    h5Api.post(`/api/coupons/${couponUserId}/redeem-gift/`),
 };

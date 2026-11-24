@@ -400,3 +400,51 @@ class GroupLeaderApply(models.Model):
 
     def __str__(self):
         return f'{self.applicant_id} {self.apply_type} {self.status}'
+
+class WithdrawalStatus(models.IntegerChoices):
+    PENDING = 0, '待审核'
+    APPROVED = 1, '已通过'
+    REJECTED = 2, '已拒绝'
+
+
+class Withdrawal(models.Model):
+    """佣金/余额提现申请：申请时冻结扣减，拒绝时退回。"""
+
+    METHOD_CHOICES = (
+        ('bank', '银行卡'),
+        ('alipay', '支付宝'),
+        ('weixin', '微信'),
+        ('balance', '余额'),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='withdrawals', verbose_name='用户',
+    )
+    amount = models.DecimalField('申请金额', max_digits=12, decimal_places=2)
+    fee = models.DecimalField('手续费', max_digits=12, decimal_places=2, default=0)
+    net_amount = models.DecimalField('到账金额', max_digits=12, decimal_places=2, default=0)
+    method = models.CharField('提现方式', max_length=16, choices=METHOD_CHOICES, default='bank')
+    real_name = models.CharField('真实姓名', max_length=50, blank=True, default='')
+    bank_name = models.CharField('开户行', max_length=100, blank=True, default='')
+    bank_account = models.CharField('银行卡号', max_length=64, blank=True, default='')
+    alipay_account = models.CharField('支付宝账号', max_length=64, blank=True, default='')
+    status = models.SmallIntegerField('状态', choices=WithdrawalStatus.choices, default=WithdrawalStatus.PENDING)
+    remark = models.CharField('备注', max_length=255, blank=True, default='')
+    audit_remark = models.CharField('审核备注', max_length=255, blank=True, default='')
+    audit_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='withdrawal_audits', verbose_name='审核人',
+    )
+    audit_at = models.DateTimeField('审核时间', null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('-id',)
+        indexes = [models.Index(fields=['user', 'status'])]
+        verbose_name = '提现申请'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return f'{self.user_id} {self.amount}'

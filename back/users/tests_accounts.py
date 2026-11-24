@@ -79,3 +79,18 @@ class AccountCrudTest(TestCase):
         resp = self.client.delete(f'/api/users/{self.admin.pk}/delete/')
         self.assertEqual(resp.status_code, 403)
         self.assertTrue(User.objects.filter(pk=self.admin.pk).exists())
+
+    def test_customer_group_writes_customer_profile(self):
+        from users.models import CustomerGroup, CustomerProfile
+
+        group = CustomerGroup.objects.create(name='政企A', code='ent-a')
+        self.client.force_login(self.admin)
+        resp = self.client.patch(
+            f'/api/users/{self.buyer.pk}/update/', {'customer_group': group.pk}, format='json',
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data['customer_group'], group.pk)
+        self.assertEqual(resp.data['customer_group_name'], '政企A')
+        self.assertTrue(
+            CustomerProfile.objects.filter(user=self.buyer, customer_group=group).exists(),
+        )

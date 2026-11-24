@@ -15,6 +15,21 @@
       <button v-if="!loggedIn" class="btn-mini" size="mini" @click="goLogin">{{ $t("登录") }}</button>
     </view>
 
+    <view v-if="loggedIn" class="stats">
+      <view class="stat" @click="goWorkbench">
+        <text class="stat-value">¥{{ brokerAvailable }}</text>
+        <text class="stat-label">{{ $t("佣金余额") }}</text>
+      </view>
+      <view class="stat" @click="goPoints">
+        <text class="stat-value">{{ integralBalance }}</text>
+        <text class="stat-label">{{ $t("积分") }}</text>
+      </view>
+      <view class="stat" @click="goMyCoupons">
+        <text class="stat-value">{{ couponCount }}</text>
+        <text class="stat-label">{{ $t("优惠券") }}</text>
+      </view>
+    </view>
+
     <view class="menu">
       <view v-for="item in profileMenus" :key="item.key" class="menu-item" @click="onMenu(item)">
         <view class="menu-label">
@@ -46,6 +61,9 @@ import { i18nState, setLocale, t } from '@/i18n';
 import { appnavApi, type AppNavItem } from '@/api/appnav';
 import { applyTabbarConfig } from '@/store/appnav';
 import { messageApi } from '@/api/message';
+import { couponApi } from '@/api/coupon';
+import { distributionApi } from '@/api/distribution';
+import { userApi } from '@/api/user';
 import { openSiteLink } from '@/utils/siteLink';
 
 interface ProfileMenu {
@@ -63,6 +81,8 @@ interface ProfileMenu {
     | 'stores'
     | 'erp'
     | 'water'
+    | 'workbench'
+    | 'points'
     | 'nav';
   nav?: AppNavItem;
   badge?: number;
@@ -70,6 +90,9 @@ interface ProfileMenu {
 
 const centerNavs = ref<AppNavItem[]>([]);
 const unreadMessages = ref(0);
+const brokerAvailable = ref('0.00');
+const integralBalance = ref(0);
+const couponCount = ref(0);
 const erpMenu: ProfileMenu = { key: 'erp', label: '商家工作台', action: 'erp' };
 const storeMenu: ProfileMenu = { key: 'stores', label: '附近门店', action: 'stores' };
 const couponMenus: ProfileMenu[] = [
@@ -78,6 +101,8 @@ const couponMenus: ProfileMenu[] = [
 ];
 const serviceMenus: ProfileMenu[] = [
   { key: 'water', label: '我的水账户', action: 'water' },
+  { key: 'workbench', label: '水业务工作台', action: 'workbench' },
+  { key: 'points', label: '积分换水', action: 'points' },
   { key: 'aftersale', label: '我的售后', action: 'aftersale' },
   { key: 'reviews', label: '我的评价', action: 'reviews' },
 ];
@@ -125,7 +150,25 @@ onShow(() => {
   refreshCartBadge();
   loadCenterNavs();
   loadUnreadMessages();
+  loadStats();
 });
+
+async function loadStats() {
+  if (!authState.token) {
+    brokerAvailable.value = '0.00';
+    integralBalance.value = 0;
+    couponCount.value = 0;
+    return;
+  }
+  const [broker, integral, coupons] = await Promise.allSettled([
+    distributionApi.brokerageSummary(),
+    userApi.integralBalance(),
+    couponApi.my('unused'),
+  ]);
+  if (broker.status === 'fulfilled') brokerAvailable.value = broker.value.available || '0.00';
+  if (integral.status === 'fulfilled') integralBalance.value = integral.value.balance || 0;
+  if (coupons.status === 'fulfilled') couponCount.value = coupons.value.count || 0;
+}
 
 async function loadUnreadMessages() {
   if (!authState.token) {
@@ -171,6 +214,14 @@ function onMenu(item: ProfileMenu) {
   }
   if (item.action === 'water') {
     goWater();
+    return;
+  }
+  if (item.action === 'workbench') {
+    goWorkbench();
+    return;
+  }
+  if (item.action === 'points') {
+    goPoints();
     return;
   }
   if (item.action === 'aftersale') {
@@ -259,6 +310,16 @@ function goWater() {
   uni.navigateTo({ url: '/pages/water/account' });
 }
 
+function goWorkbench() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/water/workbench' });
+}
+
+function goPoints() {
+  if (!requireLogin()) return;
+  uni.navigateTo({ url: '/pages/water/points' });
+}
+
 function goAftersales() {
   if (!requireLogin()) return;
   uni.navigateTo({ url: '/pages/aftersale/list' });
@@ -341,6 +402,32 @@ function logout() {
   background: #ff5000;
   color: #fff;
   font-size: 24rpx;
+}
+.stats {
+  margin-top: 24rpx;
+  display: flex;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 28rpx 0;
+}
+.stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.stat + .stat {
+  border-left: 1rpx solid #f2f2f2;
+}
+.stat-value {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #ff5000;
+}
+.stat-label {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #999;
 }
 .menu {
   margin-top: 24rpx;

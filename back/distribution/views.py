@@ -1,9 +1,12 @@
 from django.db.models import Q
 from rest_framework import mixins, status, viewsets
+from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
+
+from core.query_filters import QueryFilterMixin
 
 from . import services
 from .models import (
@@ -18,6 +21,7 @@ from .models import (
     SalesmanSetting,
     SpreadApply,
     SpreadRelation,
+    Withdrawal,
 )
 from .serializers import (
     AuditSerializer,
@@ -41,6 +45,10 @@ from .serializers import (
     SpreadApplySerializer,
     SpreadBindSerializer,
     SpreadRelationSerializer,
+    TeamPerformanceSerializer,
+    WithdrawalApplySerializer,
+    WithdrawalAuditSerializer,
+    WithdrawalSerializer,
 )
 
 
@@ -48,7 +56,7 @@ def _error(detail):
     return Response({'detail': str(detail)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class OwnedViewSet(viewsets.ReadOnlyModelViewSet):
+class OwnedViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     owner_field = 'user'
     permission_classes = [IsAuthenticated]
 
@@ -59,7 +67,7 @@ class OwnedViewSet(viewsets.ReadOnlyModelViewSet):
         return qs.filter(**{self.owner_field: self.request.user})
 
 
-class BrokerageRuleViewSet(viewsets.ModelViewSet):
+class BrokerageRuleViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = BrokerageRule.objects.select_related('base_product')
     serializer_class = BrokerageRuleSerializer
     permission_classes = [IsAdminUser]
@@ -138,14 +146,14 @@ class BrokerageDebtViewSet(OwnedViewSet):
         return Response(self.get_serializer(debt).data)
 
 
-class SalesmanSettingViewSet(viewsets.ModelViewSet):
+class SalesmanSettingViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = SalesmanSetting.objects.all()
     serializer_class = SalesmanSettingSerializer
     permission_classes = [IsAdminUser]
     search_fields = ('key',)
 
 
-class SalesmanCustomerViewSet(viewsets.ModelViewSet):
+class SalesmanCustomerViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = SalesmanCustomer.objects.select_related('salesman', 'customer')
     permission_classes = [IsAuthenticated]
     filterset_fields = ('follow_status', 'bind_status', 'is_history', 'customer')
@@ -255,7 +263,8 @@ class SalesmanAccountViewSet(OwnedViewSet):
 
 
 class SpreadApplyViewSet(
-    mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet,
+    QueryFilterMixin, mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
 ):
     queryset = SpreadApply.objects.select_related('applicant', 'audit_by', 'leader_supervisor')
     serializer_class = SpreadApplySerializer
@@ -293,7 +302,8 @@ class SpreadApplyViewSet(
 
 
 class LeaderApplyViewSet(
-    mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet,
+    QueryFilterMixin, mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
 ):
     queryset = LeaderApply.objects.select_related('applicant', 'supervisor', 'audit_by', 'store')
     serializer_class = LeaderApplySerializer
@@ -330,7 +340,8 @@ class LeaderApplyViewSet(
 
 
 class GroupLeaderApplyViewSet(
-    mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet,
+    QueryFilterMixin, mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
 ):
     queryset = GroupLeaderApply.objects.select_related('applicant', 'store', 'audit_by')
     serializer_class = GroupLeaderApplySerializer
@@ -371,3 +382,54 @@ class GroupLeaderApplyViewSet(
         except ValueError as exc:
             return _error(exc)
         return Response(self.get_serializer(apply).data)
+
+class TeamPerformanceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from django.contrib.auth import get_user_model
+
+        target = request.user
+        if request.user.is_staff and request.query_params.get('user'):
+            target = get_user_model().objects.filter(pk=request.query_params['user']).first() or target
+        depth = int(request.query_params.get('depth') or 3)
+        data = services.team_performance(target, depth=max(1, min(depth, 5)))
+        return Response(TeamPerformanceSerializer(data).data)
+
+
+class WithdrawalViewSet(
+    QueryFilterMixin, mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = Withdrawal.objects.select_related('user', 'audit_by')
+    serializer_class = WithdrawalSerializer
+    permission_classes = [IsAuthenticated]
+    filterset_fields = ('status', 'method', 'user')
+    search_fields = ('real_name', 'bank_account', 'alipay_account')
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.user.is_staff:
+            return qs
+        return qs.filter(user=self.request.user)
+
+    def create(self, request, *args, **kwargs):
+        serializer = WithdrawalApplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            row = services.apply_withdrawal(request.user, **serializer.validated_data)
+        except ValueError as exc:
+            return _error(exc)
+        return Response(self.get_serializer(row).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
+    def audit(self, request, pk=None):
+        serializer = WithdrawalAuditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            row = services.audit_withdrawal(
+                self.get_object(), audit_by=request.user, **serializer.validated_data,
+            )
+        except ValueError as exc:
+            return _error(exc)
+        return Response(self.get_serializer(row).data)

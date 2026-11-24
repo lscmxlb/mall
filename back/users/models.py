@@ -2,6 +2,66 @@ from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 
+
+class CustomerGroup(models.Model):
+    """客户分类；政企客户通过 is_enterprise 标记，同时用于发券与商品可见范围。"""
+
+    name = models.CharField(max_length=50, unique=True, verbose_name='分组名称')
+    code = models.CharField(max_length=30, unique=True, verbose_name='分组编码')
+    is_enterprise = models.BooleanField(default=False, verbose_name='政企客户')
+    status = models.BooleanField(default=True, verbose_name='是否启用')
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('id',)
+        verbose_name = '客户分组'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return self.name
+
+
+class CustomerProfile(models.Model):
+    """真实账号（AUTH_USER_MODEL）的客户属性扩展。"""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='customer_profile', verbose_name='用户',
+    )
+    customer_group = models.ForeignKey(
+        CustomerGroup, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='members', verbose_name='客户分组',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('id',)
+        verbose_name = '客户资料'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return f'{self.user_id} - {self.customer_group_id or "-"}'
+
+
+def user_customer_group_id(user):
+    if not getattr(user, 'is_authenticated', False):
+        return None
+    profile = getattr(user, 'customer_profile', None)
+    return profile.customer_group_id if profile else None
+
+
+def set_user_customer_group(user, group_id):
+    if group_id:
+        CustomerProfile.objects.update_or_create(
+            user=user, defaults={'customer_group_id': group_id},
+        )
+    else:
+        CustomerProfile.objects.filter(user=user).update(customer_group=None)
+
+
 class User(AbstractUser):
     """
     自定义用户模型
@@ -22,7 +82,7 @@ class User(AbstractUser):
     user_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='normal', verbose_name='用户状态')
     is_deleted = models.BooleanField(default=False, verbose_name='是否注销')
     deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='注销时间')
-    
+
     # 解决反向关系冲突
     groups = models.ManyToManyField(
         'auth.Group',

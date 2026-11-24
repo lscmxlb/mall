@@ -10,7 +10,11 @@ from core.query_filters import QueryFilterMixin
 from products.models import Product
 
 from . import bucket_services, operations, services
+from users.models import CustomerGroup, set_user_customer_group
+
 from .models import (
+    AdExchangeRecord,
+    AdExchangeRule,
     BucketCredit,
     BucketDebt,
     BucketDeposit,
@@ -20,11 +24,15 @@ from .models import (
     BucketLeaseContract,
     BucketLifecycleLog,
     DepositLog,
+    EnterpriseCustomer,
     TicketAccount,
     TicketLog,
     WaterProductConfig,
 )
 from .serializers import (
+    AdExchangeRecordSerializer,
+    AdExchangeRequestSerializer,
+    AdExchangeRuleSerializer,
     BillingStatusSerializer,
     BucketBatchRegisterSerializer,
     BucketCreditSerializer,
@@ -38,11 +46,13 @@ from .serializers import (
     BucketTransitionSerializer,
     CreditChangeSerializer,
     CreditGrantSerializer,
+    CustomerGroupSerializer,
     DebtPaySerializer,
     DepositLogSerializer,
     DepositPaySerializer,
     DepositRefundSerializer,
     EmptyBucketReturnSerializer,
+    EnterpriseCustomerSerializer,
     LeaseBillingSerializer,
     RedemptionLookupSerializer,
     RedemptionRedeemSerializer,
@@ -80,6 +90,131 @@ class WaterProductConfigViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.Mode
     serializer_class = WaterProductConfigSerializer
     filterset_fields = ['product', 'status', 'water_type']
     search_fields = ['product__title']
+
+
+class CustomerGroupViewSet(QueryFilterMixin, viewsets.ModelViewSet):
+    queryset = CustomerGroup.objects.all()
+    serializer_class = CustomerGroupSerializer
+    permission_classes = [IsAdminUser]
+    filterset_fields = ['is_enterprise', 'status']
+    search_fields = ['name', 'code', 'remark']
+
+
+class EnterpriseCustomerViewSet(QueryFilterMixin, viewsets.ModelViewSet):
+    queryset = EnterpriseCustomer.objects.select_related(
+        'user', 'user__customer_profile__customer_group',
+    ).prefetch_related(
+        'stored_card_faces',
+    )
+    serializer_class = EnterpriseCustomerSerializer
+    permission_classes = [IsAdminUser]
+    filterset_fields = ['status']
+    search_fields = ['company_name', 'contact_name', 'contact_phone', 'user__username', 'user__first_name']
+
+    def perform_create(self, serializer):
+        row = serializer.save()
+        group_id = self.request.data.get('customer_group')
+        if group_id:
+            set_user_customer_group(row.user, group_id)
+
+    def perform_update(self, serializer):
+        row = serializer.save()
+        group_id = self.request.data.get('customer_group')
+        if group_id is not None:
+            set_user_customer_group(row.user, group_id or None)
+
+
+class AdExchangeRuleViewSet(QueryFilterMixin, viewsets.ModelViewSet):
+    queryset = AdExchangeRule.objects.select_related('product').all()
+    serializer_class = AdExchangeRuleSerializer
+    permission_classes = [IsAdminUser]
+    filterset_fields = ['status', 'product']
+    search_fields = ['name', 'product__title']
+
+
+class AdExchangeRecordViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
+    queryset = AdExchangeRecord.objects.select_related('user', 'rule').all()
+    serializer_class = AdExchangeRecordSerializer
+    permission_classes = [IsAdminUser]
+    filterset_fields = ['status', 'rule', 'user']
+    search_fields = ['user__username', 'user__first_name', 'rule__name']
+
+
+class ProductScopeView(APIView):
+    """按客户分组批量设置商品可见范围；group 为空表示普通客户可见。"""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        group_id = request.query_params.get('group') or None
+        qs = Product.objects.filter(is_deleted=False) if hasattr(Product, 'is_deleted') else Product.objects.all()
+        if group_id:
+            qs = qs.filter(visible_group_id=group_id)
+        else:
+            qs = qs.filter(visible_group__isnull=True)
+        return Response({
+            'count': qs.count(),
+            'results': [
+                {'id': row.id, 'title': row.title, 'status': row.status}
+                for row in qs.order_by('id')[:500]
+            ],
+        })
+
+    def post(self, request):
+        group_id = request.data.get('group') or None
+        product_ids = request.data.get('product_ids') or []
+        if group_id and not CustomerGroup.objects.filter(pk=group_id).exists():
+            return Response({'error': '客户分组不存在'}, status=status.HTTP_400_BAD_REQUEST)
+        updated = Product.objects.filter(pk__in=product_ids).update(visible_group_id=group_id)
+        return Response({'updated': updated, 'group': group_id})
+
+
+class AdExchangeView(APIView):
+    """广告积分换水：后台可代兑换，客户端仅能兑换本人账号。"""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if not user.is_staff and request.query_params.get('user'):
+            return Response({'error': '无权查看其他用户'}, status=status.HTTP_403_FORBIDDEN)
+        if user.is_staff and request.query_params.get('user'):
+            user = User.objects.filter(pk=request.query_params['user']).first()
+            if user is None:
+                return Response({'error': '用户不存在'}, status=status.HTTP_404_NOT_FOUND)
+        rules = AdExchangeRule.objects.select_related('product').filter(status=True)
+        records = AdExchangeRecord.objects.select_related('rule', 'user').filter(
+            user=user,
+        ).order_by('-id')[:20]
+        return Response({
+            'points_balance': services.ad_points_balance(user),
+            'rules': AdExchangeRuleSerializer(rules, many=True).data,
+            'records': AdExchangeRecordSerializer(records, many=True).data,
+        })
+
+    def post(self, request):
+        serializer = AdExchangeRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        rule = AdExchangeRule.objects.filter(pk=data['rule']).first()
+        if rule is None:
+            return Response({'error': '兑换规则不存在'}, status=status.HTTP_404_NOT_FOUND)
+        user = request.user
+        operator = request.user.username
+        if not request.user.is_staff:
+            if data.get('user') and data['user'] != request.user.pk:
+                return Response({'error': '只能兑换本人账号'}, status=status.HTTP_403_FORBIDDEN)
+        else:
+            if data.get('user'):
+                user = User.objects.filter(pk=data['user']).first()
+                if user is None:
+                    return Response({'error': '用户不存在'}, status=status.HTTP_404_NOT_FOUND)
+            operator = data.get('operator') or request.user.username
+        try:
+            record, _ = services.exchange_ad_points(user, rule, operator=operator)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(AdExchangeRecordSerializer(record).data, status=status.HTTP_201_CREATED)
 
 
 class TicketAccountViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
@@ -602,5 +737,6 @@ class MyWaterSummaryView(APIView):
             'pending_debts': BucketDebtSerializer(debts, many=True).data,
             'paid_deposits': BucketDepositSerializer(deposits, many=True).data,
             'deposit_balance': services.outstanding_deposit_count(user),
+            'points_balance': services.ad_points_balance(user),
             'recent_logs': TicketLogSerializer(logs, many=True).data,
         })

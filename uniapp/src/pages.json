@@ -286,6 +286,29 @@
 				"enablePullDownRefresh": true,
 				"backgroundColor": "#f5f5f5"
 			}
+		},
+		{
+			"path": "pages/water/points",
+			"style": {
+				"navigationBarTitleText": "积分换水",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/water/workbench",
+			"style": {
+				"navigationBarTitleText": "水业务工作台",
+				"enablePullDownRefresh": true,
+				"backgroundColor": "#f5f5f5"
+			}
+		},
+		{
+			"path": "pages/coupon/share",
+			"style": {
+				"navigationBarTitleText": "领取优惠券",
+				"backgroundColor": "#f5f5f5"
+			}
 		}
 	],
 	"tabBar": {

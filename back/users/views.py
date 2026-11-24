@@ -27,7 +27,7 @@ def _is_manager(request):
 @permission_classes([IsAuthenticated])
 def user_list(request):
     """用户列表：管理员见全量，普通用户只看得见自己。"""
-    users = User.objects.select_related('admin_profile').order_by('id')
+    users = User.objects.select_related('admin_profile', 'customer_profile__customer_group').order_by('id')
     if not _is_manager(request):
         users = users.filter(pk=request.user.pk)
     return Response(AccountSerializer(users, many=True).data)
@@ -57,7 +57,7 @@ def user_create(request):
 def user_detail(request, pk):
     """单个用户详情（管理员或本人）。"""
     try:
-        user = User.objects.select_related('admin_profile').get(pk=pk)
+        user = User.objects.select_related('admin_profile', 'customer_profile__customer_group').get(pk=pk)
     except User.DoesNotExist:
         return Response({'error': '用户不存在'}, status=status.HTTP_404_NOT_FOUND)
     if not (_is_manager(request) or user.pk == request.user.pk):

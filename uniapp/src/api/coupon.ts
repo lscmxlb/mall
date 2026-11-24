@@ -1,7 +1,13 @@
 /** 优惠券：领券中心 / 我的券 / 订单可用券匹配（M5-1） */
 import { http } from './client';
 
-export type CouponType = 'discount' | 'percentage' | 'free_shipping';
+export type CouponType =
+  | 'discount'
+  | 'percentage'
+  | 'free_shipping'
+  | 'gift_buckets'
+  | 'new_user'
+  | 'share';
 export type CouponUserStatus = 'unused' | 'used' | 'expired';
 
 /** 可领取券（Coupon） */
@@ -40,6 +46,11 @@ export interface UserCoupon {
   order_number?: string | null;
   used_at?: string | null;
   created_at: string;
+  coupon_gift_buckets?: number;
+  coupon_share_enabled?: boolean;
+  coupon_share_reward_points?: number;
+  share_code?: string;
+  is_locked?: boolean;
 }
 
 /** 订单可用券（预览返回，金额已按当前订单算好） */
@@ -90,6 +101,20 @@ export const couponApi = {
     http.post<CouponCalculateResult>(`/api/coupons/${couponUserId}/calculate/`, {
       order_amount: orderAmount,
     }),
+
+  /** 生成分享码（重复调用返回同一个码） */
+  createShare: (couponUserId: number) =>
+    http.post<{ code: string }>(`/api/coupons/${couponUserId}/share/`),
+
+  /** 通过分享码领取好友分享的优惠券 */
+  claimShare: (code: string) =>
+    http.post<{ message: string; coupon_user: UserCoupon }>(
+      `/api/coupons/share/${code}/claim/`,
+    ),
+
+  /** 兑换赠桶券 */
+  redeemGift: (couponUserId: number) =>
+    http.post<{ message: string }>(`/api/coupons/${couponUserId}/redeem-gift/`),
 };
 
 /** 券面额文案：满减 ¥x / 折扣 x折 / 包邮 */

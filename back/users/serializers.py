@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User as AuthUser
-from .models import User
+from .models import User, user_customer_group_id, set_user_customer_group
 
 class UserSerializer(serializers.ModelSerializer):
     """
@@ -68,10 +68,16 @@ class AccountSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     is_staff = serializers.BooleanField(required=False)
     is_superuser = serializers.BooleanField(required=False)
+    customer_group = serializers.IntegerField(required=False, allow_null=True)
+    customer_group_name = serializers.SerializerMethodField()
     date_joined = serializers.DateTimeField(read_only=True)
     last_login = serializers.DateTimeField(read_only=True, required=False)
     role_name = serializers.SerializerMethodField()
     password = serializers.CharField(write_only=True, min_length=6, required=False)
+
+    def get_customer_group_name(self, obj):
+        profile = getattr(obj, 'customer_profile', None)
+        return profile.customer_group.name if profile and profile.customer_group_id else ''
 
     def get_role_name(self, obj):
         if obj.groups.exists():
@@ -95,6 +101,8 @@ class AccountSerializer(serializers.Serializer):
             'is_active': user.is_active,
             'is_staff': user.is_staff,
             'is_superuser': user.is_superuser,
+            'customer_group': user_customer_group_id(user),
+            'customer_group_name': self.get_customer_group_name(user),
             'date_joined': user.date_joined,
             'last_login': user.last_login,
             'role_name': self.get_role_name(user),
@@ -105,8 +113,9 @@ class AccountSerializer(serializers.Serializer):
         password = validated_data.pop('password', None) or ''
         name = validated_data.pop('name', '')
         phone = validated_data.pop('phone', '')
-        for readonly in ('nickname', 'gender', 'city', 'address', 'role_name'):
+        for readonly in ('nickname', 'gender', 'city', 'address', 'role_name', 'customer_group_name'):
             validated_data.pop(readonly, None)
+        group_id = validated_data.pop('customer_group', None)
         user = get_user_model()(**validated_data)
         user.first_name = name
         if password:
@@ -114,6 +123,7 @@ class AccountSerializer(serializers.Serializer):
         else:
             user.set_unusable_password()
         user.save()
+        set_user_customer_group(user, group_id)
         _set_profile_phone(user, phone)
         return user
 
@@ -121,8 +131,10 @@ class AccountSerializer(serializers.Serializer):
         name = validated_data.pop('name', None)
         phone = validated_data.pop('phone', None)
         password = validated_data.pop('password', None)
-        for readonly in ('nickname', 'gender', 'city', 'address', 'role_name', 'id'):
+        for readonly in ('nickname', 'gender', 'city', 'address', 'role_name', 'id', 'customer_group_name'):
             validated_data.pop(readonly, None)
+        has_group = 'customer_group' in validated_data
+        group_id = validated_data.pop('customer_group', None)
         for field, value in validated_data.items():
             setattr(user, field, value)
         if name is not None:
@@ -130,6 +142,8 @@ class AccountSerializer(serializers.Serializer):
         if password:
             user.set_password(password)
         user.save()
+        if has_group:
+            set_user_customer_group(user, group_id)
         if phone is not None:
             _set_profile_phone(user, phone)
         return user

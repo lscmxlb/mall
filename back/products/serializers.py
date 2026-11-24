@@ -69,7 +69,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'min_order_quantity', 'max_purchase_quantity',
             'video_url', 'share_image_url', 'origin', 'manufacturer',
             'approval_number', 'batch_number', 'params', 'service_tags',
-            'water_config', 'skus', 'price_min', 'price_max', 'stock',
+            'visible_group', 'water_config', 'skus', 'price_min', 'price_max', 'stock',
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
 
@@ -191,7 +191,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             'min_order_quantity', 'max_purchase_quantity', 'skus', 'price', 'tax_rate', 'uom',
             'video_url', 'share_image_url', 'origin', 'manufacturer',
             'approval_number', 'batch_number',
-            'params', 'service_tags',
+            'params', 'service_tags', 'visible_group',
         ]
 
     def validate_content(self, value):

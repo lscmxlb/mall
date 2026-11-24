@@ -465,3 +465,98 @@ class LeaseBillingSerializer(serializers.Serializer):
     period_start = serializers.DateField()
     period_end = serializers.DateField()
     remark = serializers.CharField(required=False, allow_blank=True, default='')
+
+class CustomerGroupSerializer(serializers.ModelSerializer):
+    members_count = serializers.SerializerMethodField()
+    products_count = serializers.SerializerMethodField()
+
+    class Meta:
+        from users.models import CustomerGroup
+        model = CustomerGroup
+        fields = [
+            'id', 'name', 'code', 'is_enterprise', 'status', 'remark',
+            'members_count', 'products_count', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+    def get_members_count(self, obj):
+        return obj.members.count()
+
+    def get_products_count(self, obj):
+        return obj.visible_products.count()
+
+
+class EnterpriseCustomerSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source='user.username', read_only=True)
+    user_name = serializers.SerializerMethodField()
+    phone = serializers.SerializerMethodField()
+    customer_group = serializers.SerializerMethodField()
+    customer_group_name = serializers.SerializerMethodField()
+    stored_card_face_names = serializers.SerializerMethodField()
+
+    def get_customer_group(self, obj):
+        profile = getattr(obj.user, 'customer_profile', None)
+        return profile.customer_group_id if profile else None
+
+    def get_customer_group_name(self, obj):
+        profile = getattr(obj.user, 'customer_profile', None)
+        return profile.customer_group.name if profile and profile.customer_group_id else ''
+
+    class Meta:
+        from .models import EnterpriseCustomer
+        model = EnterpriseCustomer
+        fields = [
+            'id', 'user', 'username', 'user_name', 'phone',
+            'company_name', 'unified_social_code', 'contact_name', 'contact_phone',
+            'credit_limit', 'stored_card_faces', 'stored_card_face_names',
+            'customer_group', 'customer_group_name', 'status', 'remark',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+    def get_user_name(self, obj):
+        return user_display_name(obj.user)
+
+    def get_phone(self, obj):
+        return user_phone(obj.user)
+
+    def get_stored_card_face_names(self, obj):
+        return [face.name for face in obj.stored_card_faces.all()]
+
+
+class AdExchangeRuleSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.title', read_only=True)
+
+    class Meta:
+        from .models import AdExchangeRule
+        model = AdExchangeRule
+        fields = [
+            'id', 'name', 'product', 'product_name', 'points_cost', 'buckets',
+            'daily_limit', 'status', 'sort', 'remark', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+
+class AdExchangeRecordSerializer(serializers.ModelSerializer):
+    user_name = serializers.SerializerMethodField()
+    rule_name = serializers.CharField(source='rule.name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        from .models import AdExchangeRecord
+        model = AdExchangeRecord
+        fields = [
+            'id', 'user', 'user_name', 'rule', 'rule_name', 'points_cost',
+            'buckets', 'status', 'status_display', 'ticket_log', 'operator',
+            'remark', 'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_user_name(self, obj):
+        return user_display_name(obj.user)
+
+
+class AdExchangeRequestSerializer(serializers.Serializer):
+    rule = serializers.IntegerField()
+    user = serializers.IntegerField(required=False)
+    operator = serializers.CharField(required=False, allow_blank=True, default='admin')

@@ -484,3 +484,33 @@ def build_daily_report(day=None, region=None):
         )
         reports.append(report)
     return reports
+
+@transaction.atomic
+def mark_trade_delivered(trade, *, delivered_at=None, fail_msg=''):
+    """记录担保交易发货结果：deliver_status 0未发 1已发 2失败。"""
+    trade = YsepayTrade.objects.select_for_update().get(pk=trade.pk)
+    if trade.status != YsepayTradeStatus.PAID:
+        raise ValueError('仅已支付交易可发货')
+    ts = int(delivered_at or timezone.now().timestamp())
+    if fail_msg:
+        trade.deliver_status = 2
+        trade.deliver_fail_msg = fail_msg[:255]
+    else:
+        trade.deliver_status = 1
+        trade.deliver_time = ts
+        trade.deliver_fail_msg = ''
+    trade.save(update_fields=['deliver_status', 'deliver_time', 'deliver_fail_msg', 'updated_at'])
+    return trade
+
+
+@transaction.atomic
+def mark_trade_confirmed(trade, *, source=1, confirmed_at=None):
+    """人工/查询兜底确认收货；程序不自动确认。"""
+    trade = YsepayTrade.objects.select_for_update().get(pk=trade.pk)
+    if trade.status != YsepayTradeStatus.PAID:
+        raise ValueError('仅已支付交易可确认收货')
+    ts = int(confirmed_at or timezone.now().timestamp())
+    trade.confirm_time = ts
+    trade.confirm_source = source
+    trade.save(update_fields=['confirm_time', 'confirm_source', 'updated_at'])
+    return trade

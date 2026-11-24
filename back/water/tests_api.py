@@ -482,3 +482,85 @@ class WaterP1ApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['count'], 1)
         self.assertEqual(response.data['results'][0]['user'], self.customer.pk)
+
+
+class AdExchangeApiTests(APITestCase):
+    def setUp(self):
+        from users.models_p1 import UserIntegralLog
+        from .models import AdExchangeRule
+
+        self.user = User.objects.create_user(username='ad-user', password='x')
+        self.other = User.objects.create_user(username='ad-other', password='x')
+        self.staff = User.objects.create_user(username='ad-admin', password='x', is_staff=True)
+        self.user_token = Token.objects.create(user=self.user)
+        self.staff_token = Token.objects.create(user=self.staff)
+        self.product = Product.objects.create(
+            title='积分兑换水', content='test', created_by=self.staff,
+        )
+        self.rule = AdExchangeRule.objects.create(
+            name='100积分换1桶', product=self.product, points_cost=100, buckets=1,
+        )
+        UserIntegralLog.objects.create(
+            user=self.user, type='earn', source='other', amount=300, balance=300,
+        )
+
+    def auth(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+
+    def test_self_service_get_returns_own_balance_and_records(self):
+        self.auth(self.user_token)
+        response = self.client.get('/api/water/ad-exchange/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['points_balance'], 300)
+        self.assertEqual(len(response.data['rules']), 1)
+        self.assertEqual(response.data['records'], [])
+
+        response = self.client.get('/api/water/ad-exchange/', {'user': self.other.pk})
+        self.assertEqual(response.status_code, 403)
+
+    def test_self_service_exchange_deducts_points_and_issues_ticket(self):
+        self.auth(self.user_token)
+        response = self.client.post(
+            '/api/water/ad-exchange/', {'rule': self.rule.pk}, format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['user'], self.user.pk)
+        self.assertEqual(services.ad_points_balance(self.user), 200)
+        account = TicketAccount.objects.get(user=self.user, product=self.product)
+        self.assertEqual(account.remaining_buckets, 1)
+
+    def test_self_service_cannot_exchange_for_another_user(self):
+        self.auth(self.user_token)
+        response = self.client.post(
+            '/api/water/ad-exchange/',
+            {'rule': self.rule.pk, 'user': self.other.pk},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(services.ad_points_balance(self.user), 300)
+        self.assertFalse(TicketAccount.objects.filter(user=self.other).exists())
+
+    def test_staff_can_exchange_for_customer(self):
+        self.auth(self.staff_token)
+        response = self.client.post(
+            '/api/water/ad-exchange/',
+            {'rule': self.rule.pk, 'user': self.user.pk},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['user'], self.user.pk)
+        self.assertEqual(services.ad_points_balance(self.user), 200)
+        self.assertEqual(response.data['operator'], 'admin')
+
+    def test_insufficient_points_returns_400(self):
+        from users.models_p1 import UserIntegralLog
+
+        UserIntegralLog.objects.create(
+            user=self.other, type='earn', source='other', amount=50, balance=50,
+        )
+        self.auth(Token.objects.create(user=self.other))
+        response = self.client.post(
+            '/api/water/ad-exchange/', {'rule': self.rule.pk}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('积分不足', response.data['error'])

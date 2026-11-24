@@ -14,6 +14,9 @@ import Orders from './pages/Orders';
 import OrderDetail from './pages/OrderDetail';
 import User from './pages/User';
 import WaterAccount from './pages/WaterAccount';
+import WaterWorkbench from './pages/WaterWorkbench';
+import PointsExchange from './pages/PointsExchange';
+import CouponShare from './pages/CouponShare';
 import Addresses from './pages/Addresses';
 import Coupons from './pages/Coupons';
 import Favorites from './pages/Favorites';
@@ -42,8 +45,11 @@ export default function H5App() {
             <Route path="/h5/orders/:id" element={<OrderDetail />} />
             <Route path="/h5/user" element={<User />} />
             <Route path="/h5/water" element={<WaterAccount />} />
+            <Route path="/h5/water/workbench" element={<WaterWorkbench />} />
+            <Route path="/h5/points" element={<PointsExchange />} />
             <Route path="/h5/addresses" element={<Addresses />} />
             <Route path="/h5/coupons" element={<Coupons />} />
+            <Route path="/h5/coupons/share/:code" element={<CouponShare />} />
             <Route path="/h5/favorites" element={<Favorites />} />
             <Route path="/h5/aftersale" element={<AftersaleList />} />
             <Route path="/h5/aftersale/apply/:orderId" element={<AftersaleApply />} />

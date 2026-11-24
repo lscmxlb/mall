@@ -21,7 +21,7 @@
         :class="{ inactive: item.status !== 'unused' }"
       >
         <view class="coupon-left">
-          <text class="coupon-value">{{ couponValueText(item.coupon_type, item.coupon_value) }}</text>
+          <text class="coupon-value">{{ valueText(item) }}</text>
           <text class="coupon-threshold">{{ couponThresholdText(item.min_order_amount) }}</text>
         </view>
         <view class="coupon-right">
@@ -35,9 +35,25 @@
           <text v-if="item.status === 'used' && item.order_number" class="coupon-order">
             {{ $t("订单") }} {{ item.order_number }}
           </text>
+          <view
+            v-if="item.status === 'unused' && !item.is_locked && (item.coupon_share_enabled || (item.coupon_gift_buckets || 0) > 0)"
+            class="coupon-actions"
+          >
+            <view v-if="item.coupon_share_enabled" class="coupon-btn" @click="handleShare(item)">
+              {{ item.share_code ? $t('复制分享链接') : $t('分享') }}
+              <text v-if="(item.coupon_share_reward_points || 0) > 0"> +{{ item.coupon_share_reward_points }}{{ $t('积分') }}</text>
+            </view>
+            <view
+              v-if="(item.coupon_gift_buckets || 0) > 0"
+              class="coupon-btn gift"
+              @click="handleGift(item)"
+            >
+              {{ $t('兑换') }} {{ item.coupon_gift_buckets }} {{ $t('桶') }}
+            </view>
+          </view>
         </view>
         <view class="coupon-status" :class="'st-' + item.status">
-          {{ statusText(item.status) }}
+          {{ item.is_locked && item.status === 'unused' ? $t('未解锁') : statusText(item.status) }}
         </view>
       </view>
     </view>
@@ -115,6 +131,41 @@ function statusText(status: CouponUserStatus): string {
   if (status === 'used') return t('已使用');
   if (status === 'expired') return t('已过期');
   return t('未使用');
+}
+
+function valueText(item: UserCoupon): string {
+  if (item.coupon_type === 'gift_buckets') return `${item.coupon_gift_buckets || 0}${t('桶')}`;
+  return couponValueText(item.coupon_type, item.coupon_value);
+}
+
+async function handleShare(item: UserCoupon) {
+  try {
+    let code = item.share_code;
+    if (!code) {
+      const res = await couponApi.createShare(item.id);
+      code = res.code;
+    }
+    const origin =
+      typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    const link = origin ? `${origin}/h5/coupons/share/${code}` : code;
+    uni.setClipboardData({
+      data: link,
+      success: () => uni.showToast({ title: t('分享链接已复制'), icon: 'none' }),
+    });
+    load();
+  } catch (e) {
+    uni.showToast({ title: (e as Error).message, icon: 'none' });
+  }
+}
+
+async function handleGift(item: UserCoupon) {
+  try {
+    await couponApi.redeemGift(item.id);
+    uni.showToast({ title: t('赠桶已到账'), icon: 'success' });
+    load();
+  } catch (e) {
+    uni.showToast({ title: (e as Error).message, icon: 'none' });
+  }
 }
 
 function formatDateTime(value?: string | null): string {
@@ -214,6 +265,23 @@ function goCenter() {
   margin-top: 8rpx;
   font-size: 22rpx;
   color: #bbb;
+}
+.coupon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+.coupon-btn {
+  padding: 8rpx 20rpx;
+  border-radius: 24rpx;
+  border: 1rpx solid #ff5000;
+  color: #ff5000;
+  font-size: 22rpx;
+}
+.coupon-btn.gift {
+  border-color: #389e0d;
+  color: #389e0d;
 }
 .coupon-status {
   position: absolute;

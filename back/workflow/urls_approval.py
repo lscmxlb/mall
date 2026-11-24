@@ -18,6 +18,11 @@ urlpatterns = [
          name='approval_reassign'),
     path('approvals/<int:pk>/return-to/', views_approval.approval_return_to,
          name='approval_return_to'),
+    # 企业微信审批对接
+    path('wecom/settings/', views_approval.wecom_setting_list, name='wecom_setting_list'),
+    path('wecom/settings/<int:pk>/update/', views_approval.wecom_setting_update, name='wecom_setting_update'),
+    path('wecom/syncs/', views_approval.wecom_sync_list, name='wecom_sync_list'),
+    path('wecom/callback/', views_approval.wecom_callback, name='wecom_callback'),
     # 审批流配置（P2-5，随审批策略配置单元，经 workflow:policy:* 授权）
     path('flows/', views_approval.flow_list, name='workflow_flow_list'),
     path('flows/create/', views_approval.flow_create, name='workflow_flow_create'),

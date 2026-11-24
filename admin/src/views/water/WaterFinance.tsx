@@ -27,6 +27,24 @@ const BATCH_STATUS: Record<number, string> = { 0: '未启用', 1: '已启用', 2
 const ACCOUNT_TYPES = [
   { value: 1, label: '公司' }, { value: 2, label: '个人' }, { value: 3, label: '事业部' },
 ];
+const ONBOARD_STATUS: Record<number, string> = {
+  0: '未进件', 1: '草稿', 2: '已上送', 3: '审核中', 4: '审核拒绝',
+  5: '入网成功', 6: '签约中', 7: '签约完成', 8: '签约拒绝',
+};
+const ONBOARD_OPTIONS = Object.entries(ONBOARD_STATUS).map(([value, label]) => ({
+  value: Number(value), label,
+}));
+const onboardColor = (v: number) => {
+  if (v === 5 || v === 7) return 'green';
+  if (v === 4 || v === 8) return 'red';
+  if (v >= 2) return 'blue';
+  return 'default';
+};
+const WITHDRAW_STATUS: Record<number, { color: string; text: string }> = {
+  0: { color: 'orange', text: '待审核' },
+  1: { color: 'green', text: '已通过' },
+  2: { color: 'red', text: '已拒绝' },
+};
 
 const FacesTab: React.FC = () => {
   const [reloadToken, setReloadToken] = useState(0);
@@ -361,6 +379,13 @@ const AccountsTab: React.FC = () => {
     { title: '银行账号', dataIndex: 'bank_account', width: 180 },
     { title: '提现费率', dataIndex: 'withdraw_fee_rate', width: 100 },
     {
+      title: '银盛进件', dataIndex: 'ysepay_onboard_status', width: 110,
+      render: (v: number) => <Tag color={onboardColor(v)}>{ONBOARD_STATUS[v] || v}</Tag>,
+    },
+    { title: '银盛商户号', dataIndex: 'ysepay_merc_id', width: 160 },
+    { title: '银盛客户号', dataIndex: 'ysepay_cust_id', width: 150 },
+    { title: '最近错误', dataIndex: 'ysepay_last_error', width: 200, ellipsis: true },
+    {
       title: '状态', dataIndex: 'status', width: 90,
       render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag>,
     },
@@ -384,7 +409,7 @@ const AccountsTab: React.FC = () => {
         loading={list.loading}
         columns={columns}
         dataSource={list.rows}
-        scroll={{ x: 1250 }}
+        scroll={{ x: 1850 }}
         pagination={{ current: list.page, pageSize: 20, total: list.total, onChange: list.setPage }}
       />
       <Modal
@@ -407,6 +432,17 @@ const AccountsTab: React.FC = () => {
           <Form.Item name="withdraw_fee_rate" label="提现费率（0.01 = 1%）">
             <InputNumber min={0} max={1} step={0.001} style={{ width: '100%' }} />
           </Form.Item>
+          <Form.Item name="ysepay_onboard_status" label="银盛进件状态">
+            <Select options={ONBOARD_OPTIONS} />
+          </Form.Item>
+          <Form.Item name="ysepay_merc_id" label="银盛商户号"><Input /></Form.Item>
+          <Form.Item name="ysepay_remote_status" label="银盛侧状态原值"><Input /></Form.Item>
+          <Form.Item name="ysepay_third_flow_id" label="业务流水号"><Input /></Form.Item>
+          <Form.Item name="ysepay_sys_flow_id" label="入网申请流水号"><Input /></Form.Item>
+          <Form.Item name="ysepay_cust_id" label="银盛客户号"><Input /></Form.Item>
+          <Form.Item name="ysepay_sign_id" label="合同签约ID"><Input /></Form.Item>
+          <Form.Item name="ysepay_auth_id" label="银盛权限ID"><Input /></Form.Item>
+          <Form.Item name="ysepay_last_error" label="最近错误"><Input /></Form.Item>
           <Form.Item name="status" label="状态">
             <Select><Option value={true}>启用</Option><Option value={false}>停用</Option></Select>
           </Form.Item>
@@ -569,6 +605,185 @@ const SplitRecordsTab: React.FC = () => {
   );
 };
 
+const RefundTab: React.FC = () => {
+  const [reloadToken, setReloadToken] = useState(0);
+  const list = usePagedList(
+    (query) => apiClient.get('/water-split/refund-logs/', query),
+    {},
+    reloadToken,
+  );
+
+  return (
+    <div>
+      <Space style={{ marginBottom: 16 }}>
+        <Button icon={<ReloadOutlined />} onClick={() => setReloadToken((v) => v + 1)}>刷新</Button>
+      </Space>
+      <Table
+        size="middle"
+        rowKey="id"
+        loading={list.loading}
+        dataSource={list.rows}
+        scroll={{ x: 1200 }}
+        pagination={{ current: list.page, pageSize: 20, total: list.total, onChange: list.setPage }}
+        columns={[
+          { title: 'ID', dataIndex: 'id', width: 70 },
+          { title: '分账单', dataIndex: 'split_order', width: 90 },
+          { title: '订单', dataIndex: 'order', width: 90 },
+          { title: '售后单', dataIndex: 'refund_id', width: 90 },
+          { title: '本次退款', dataIndex: 'refund_price', width: 110, render: amountText },
+          { title: '订单实付', dataIndex: 'order_pay_price', width: 110, render: amountText },
+          { title: '扣回比例', dataIndex: 'ratio_delta', width: 100 },
+          { title: '累计比例', dataIndex: 'cum_ratio', width: 100 },
+          {
+            title: '全额退款', dataIndex: 'is_full', width: 100,
+            render: (v: boolean) => <Tag color={v ? 'red' : 'default'}>{v ? '是' : '否'}</Tag>,
+          },
+          { title: '时间', dataIndex: 'created_at', width: 180 },
+        ]}
+      />
+    </div>
+  );
+};
+
+const BalanceTab: React.FC = () => {
+  const [reloadToken, setReloadToken] = useState(0);
+  const list = usePagedList(
+    (query) => apiClient.get('/water-split/balances/', query),
+    {},
+    reloadToken,
+  );
+
+  return (
+    <div>
+      <Space style={{ marginBottom: 16 }}>
+        <Button icon={<ReloadOutlined />} onClick={() => setReloadToken((v) => v + 1)}>刷新</Button>
+      </Space>
+      <Table
+        size="middle"
+        rowKey="id"
+        loading={list.loading}
+        dataSource={list.rows}
+        scroll={{ x: 1200 }}
+        pagination={{ current: list.page, pageSize: 20, total: list.total, onChange: list.setPage }}
+        columns={[
+          { title: 'ID', dataIndex: 'id', width: 70 },
+          { title: '分账方', dataIndex: 'account_name', width: 200 },
+          { title: '累计应收', dataIndex: 'total_income', width: 130, render: amountText },
+          { title: '累计已结算', dataIndex: 'total_settled', width: 130, render: amountText },
+          { title: '累计手续费', dataIndex: 'total_fee', width: 130, render: amountText },
+          { title: '累计补贴支出', dataIndex: 'total_subsidy', width: 130, render: amountText },
+          {
+            title: '当前待结算余额', dataIndex: 'balance', width: 150,
+            render: (v: any) => <strong>{amountText(v)}</strong>,
+          },
+          { title: '更新时间', dataIndex: 'updated_at', width: 180 },
+        ]}
+      />
+    </div>
+  );
+};
+
+const WithdrawalTab: React.FC = () => {
+  const [status, setStatus] = useState<number | undefined>(undefined);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [auditing, setAuditing] = useState<any>(null);
+  const [form] = Form.useForm();
+  const list = usePagedList(
+    (query) => apiClient.get('/distribution/withdrawals/', query),
+    clean({ status }),
+    reloadToken,
+  );
+
+  const audit = async (approved: boolean) => {
+    const values = await form.validateFields();
+    try {
+      await apiClient.post(`/distribution/withdrawals/${auditing.id}/audit/`, {
+        approved,
+        remark: values.remark || '',
+      });
+      message.success(approved ? '提现已通过' : '提现已拒绝');
+      setAuditing(null);
+      form.resetFields();
+      setReloadToken((v) => v + 1);
+    } catch (error: any) {
+      message.error(error?.message || '审核失败');
+    }
+  };
+
+  return (
+    <div>
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Select
+          allowClear
+          placeholder="审核状态"
+          style={{ width: 140 }}
+          value={status}
+          onChange={setStatus}
+          options={Object.entries(WITHDRAW_STATUS).map(([value, item]) => ({ value: Number(value), label: item.text }))}
+        />
+        <Button icon={<ReloadOutlined />} onClick={() => setReloadToken((v) => v + 1)}>刷新</Button>
+      </Space>
+      <Table
+        size="middle"
+        rowKey="id"
+        loading={list.loading}
+        dataSource={list.rows}
+        scroll={{ x: 1600 }}
+        pagination={{ current: list.page, pageSize: 20, total: list.total, onChange: list.setPage }}
+        columns={[
+          { title: 'ID', dataIndex: 'id', width: 70 },
+          { title: '用户', dataIndex: 'username', width: 150 },
+          { title: '申请金额', dataIndex: 'amount', width: 110, render: amountText },
+          { title: '手续费', dataIndex: 'fee', width: 100, render: amountText },
+          { title: '到账金额', dataIndex: 'net_amount', width: 110, render: amountText },
+          { title: '方式', dataIndex: 'method_display', width: 100 },
+          { title: '姓名', dataIndex: 'real_name', width: 100 },
+          {
+            title: '收款信息', key: 'payee', width: 240,
+            render: (_: any, row: any) => (
+              row.method === 'bank' ? `${row.bank_name || '-'} ${row.bank_account || ''}` : row.alipay_account || '-'
+            ),
+          },
+          {
+            title: '状态', dataIndex: 'status', width: 100,
+            render: (v: number) => (
+              <Tag color={WITHDRAW_STATUS[v]?.color}>{WITHDRAW_STATUS[v]?.text || v}</Tag>
+            ),
+          },
+          { title: '申请备注', dataIndex: 'remark', width: 160, ellipsis: true },
+          { title: '审核备注', dataIndex: 'audit_remark', width: 160, ellipsis: true },
+          { title: '审核人', dataIndex: 'audit_by_name', width: 110 },
+          { title: '申请时间', dataIndex: 'created_at', width: 170 },
+          {
+            title: '操作', key: 'action', width: 90,
+            render: (_: any, row: any) => (
+              row.status === 0 ? (
+                <Button type="link" size="small" onClick={() => { setAuditing(row); form.resetFields(); }}>审核</Button>
+              ) : <span style={{ color: '#8c8c8c' }}>已处理</span>
+            ),
+          },
+        ]}
+      />
+      <Modal
+        title={`提现审核 - ${auditing?.username || ''}`}
+        open={!!auditing}
+        onCancel={() => setAuditing(null)}
+        footer={[
+          <Button key="cancel" onClick={() => setAuditing(null)}>取消</Button>,
+          <Button key="reject" danger onClick={() => audit(false)}>拒绝</Button>,
+          <Button key="approve" type="primary" onClick={() => audit(true)}>通过</Button>,
+        ]}
+        destroyOnClose
+      >
+        <p>申请金额：{amountText(auditing?.amount)}，到账金额：{amountText(auditing?.net_amount)}</p>
+        <Form form={form} layout="vertical">
+          <Form.Item name="remark" label="审核备注"><Input.TextArea rows={3} /></Form.Item>
+        </Form>
+      </Modal>
+    </div>
+  );
+};
+
 const DistributionTab: React.FC = () => {
   const [reloadToken, setReloadToken] = useState(0);
   const rules = usePagedList(
@@ -672,6 +887,9 @@ const WaterFinance: React.FC = () => (
         { key: 'rules', label: '分账规则', children: <SplitRulesTab /> },
         { key: 'orders', label: '分账订单', children: <SplitOrdersTab /> },
         { key: 'records', label: '分账明细', children: <SplitRecordsTab /> },
+        { key: 'refunds', label: '退款分叉', children: <RefundTab /> },
+        { key: 'balances', label: '分账余额', children: <BalanceTab /> },
+        { key: 'withdrawals', label: '提现审核', children: <WithdrawalTab /> },
         { key: 'distribution', label: '分销佣金', children: <DistributionTab /> },
       ]}
     />

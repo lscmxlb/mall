@@ -1,3 +1,4 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
@@ -12,6 +13,8 @@ from .views import (
     SalesmanSettingViewSet,
     SpreadApplyViewSet,
     SpreadRelationViewSet,
+    TeamPerformanceView,
+    WithdrawalViewSet,
 )
 
 router = DefaultRouter()
@@ -26,5 +29,8 @@ router.register('salesman-accounts', SalesmanAccountViewSet, basename='salesman-
 router.register('spread-applies', SpreadApplyViewSet, basename='spread-apply')
 router.register('leader-applies', LeaderApplyViewSet, basename='leader-apply')
 router.register('group-leader-applies', GroupLeaderApplyViewSet, basename='group-leader-apply')
+router.register('withdrawals', WithdrawalViewSet, basename='withdrawal')
 
-urlpatterns = router.urls
+urlpatterns = router.urls + [
+    path('team-performance/', TeamPerformanceView.as_view(), name='team-performance'),
+]

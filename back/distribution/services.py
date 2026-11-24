@@ -455,3 +455,135 @@ def audit_group_leader_apply(apply, *, approve, auditor, remark=''):
     apply.audit_remark = remark
     apply.save()
     return apply
+
+# --- 团队业绩 / 提现 ---
+
+def team_members(user, *, depth=3):
+    """按推广关系向下穿透，返回 [(member, level)]，去重防环。"""
+    visited = {user.pk}
+    queue = [(user, 0)]
+    result = []
+    while queue:
+        current, level = queue.pop(0)
+        if level >= depth:
+            continue
+        relations = (
+            SpreadRelation.objects.filter(spreader=current)
+            .select_related('user')
+            .order_by('bound_at', 'id')
+        )
+        for relation in relations:
+            if relation.user_id in visited:
+                continue
+            visited.add(relation.user_id)
+            result.append((relation.user, level + 1))
+            queue.append((relation.user, level + 1))
+    return result
+
+
+def team_performance(user, *, month=None, depth=3):
+    """团队业绩：直属/全团队人数、有效佣金、本月佣金、下单人数。"""
+    now = month or timezone.now()
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    members = team_members(user, depth=depth)
+    member_ids = [member.pk for member, _ in members]
+    level_map = {member.pk: level for member, level in members}
+
+    logs = BrokerageLog.objects.filter(
+        user_id__in=member_ids, status=BrokerageLogStatus.VALID,
+    )
+    totals = {
+        row['user_id']: row['total'] or Decimal('0')
+        for row in logs.values('user_id').annotate(total=Sum('number'))
+    }
+    month_totals = {
+        row['user_id']: row['total'] or Decimal('0')
+        for row in logs.filter(created_at__gte=month_start)
+        .values('user_id').annotate(total=Sum('number'))
+    }
+    order_users = set(
+        logs.filter(order_sn__gt='').values_list('user_id', flat=True).distinct()
+    )
+
+    rows = []
+    for member, level in members:
+        rows.append({
+            'user_id': member.pk,
+            'username': member.username,
+            'name': member.get_full_name() or member.username,
+            'level': level,
+            'commission_total': _money(totals.get(member.pk, 0)),
+            'commission_month': _money(month_totals.get(member.pk, 0)),
+            'has_order': member.pk in order_users,
+        })
+    rows.sort(key=lambda item: (item['level'], -item['commission_total'], item['user_id']))
+    return {
+        'direct_count': sum(1 for _, level in members if level == 1),
+        'team_count': len(members),
+        'commission_total': _money(sum(totals.values(), start=Decimal('0'))),
+        'commission_month': _money(sum(month_totals.values(), start=Decimal('0'))),
+        'order_member_count': len(order_users),
+        'members': rows,
+    }
+
+
+@transaction.atomic
+def apply_withdrawal(user, amount, *, method='bank', fee_rate=0, real_name='',
+                     bank_name='', bank_account='', alipay_account='', remark=''):
+    from .models import Withdrawal, WithdrawalStatus  # noqa: F401
+
+    try:
+        amount = _money(amount)
+        fee_rate = Decimal(str(fee_rate or 0))
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError('提现金额不合法') from exc
+    if amount <= 0:
+        raise ValueError('提现金额必须大于 0')
+    if method not in dict(Withdrawal.METHOD_CHOICES):
+        raise ValueError('不支持的提现方式')
+    if method == 'bank' and not bank_account:
+        raise ValueError('请填写银行卡号')
+    if method == 'alipay' and not alipay_account:
+        raise ValueError('请填写支付宝账号')
+
+    available = available_balance(user)
+    if amount > available:
+        raise ValueError(f'可提现佣金不足：当前 {available}')
+
+    fee = _money(amount * fee_rate)
+    net = _money(amount - fee)
+    withdrawal = Withdrawal.objects.create(
+        user=user, amount=amount, fee=fee, net_amount=net, method=method,
+        real_name=real_name, bank_name=bank_name, bank_account=bank_account,
+        alipay_account=alipay_account, remark=remark,
+    )
+    BrokerageLog.objects.create(
+        user=user, log_type=BrokerageLogType.MANUAL, title='提现申请',
+        number=-amount, balance=available - amount, pm=-1,
+        mark=remark or '提现申请', source_type='withdrawal', source_id=withdrawal.pk,
+        status=BrokerageLogStatus.VALID,
+    )
+    return withdrawal
+
+
+@transaction.atomic
+def audit_withdrawal(withdrawal, *, approved, audit_by=None, remark=''):
+    from .models import Withdrawal, WithdrawalStatus
+
+    row = Withdrawal.objects.select_for_update().get(pk=withdrawal.pk)
+    if row.status != WithdrawalStatus.PENDING:
+        raise ValueError('该提现申请已审核')
+    row.status = WithdrawalStatus.APPROVED if approved else WithdrawalStatus.REJECTED
+    row.audit_by = audit_by
+    row.audit_at = timezone.now()
+    row.audit_remark = remark
+    row.save(update_fields=['status', 'audit_by', 'audit_at', 'audit_remark', 'updated_at'])
+    if not approved:
+        balance = available_balance(row.user)
+        BrokerageLog.objects.create(
+            user=row.user, log_type=BrokerageLogType.MANUAL, title='提现拒绝退回',
+            number=row.amount, balance=balance + row.amount, pm=1,
+            mark=remark or '提现拒绝退回', source_type='withdrawal_refund',
+            source_id=row.pk, status=BrokerageLogStatus.VALID,
+        )
+    return row

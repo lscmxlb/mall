@@ -8,6 +8,18 @@ const typeLabels: Record<string, string> = {
   discount: '满减',
   percentage: '折扣',
   free_shipping: '包邮',
+  gift_buckets: '赠桶',
+  new_user: '新人券',
+  share: '分享券',
+};
+
+type MyCouponView = Coupon & {
+  couponUserId: number;
+  giftBuckets: number;
+  shareEnabled: boolean;
+  shareRewardPoints: number;
+  shareCode: string;
+  locked: boolean;
 };
 
 const MY_TABS = [
@@ -30,7 +42,7 @@ const myEmptyText: Record<MyStatus, string> = {
 };
 
 /** 我的券（CouponUser）转券模板（Coupon）形状，复用同一张卡片渲染 */
-function toCouponView(item: UserCoupon): Coupon {
+function toCouponView(item: UserCoupon): MyCouponView {
   return {
     id: item.id,
     name: item.coupon_name,
@@ -41,13 +53,19 @@ function toCouponView(item: UserCoupon): Coupon {
     start_at: item.coupon_start_at,
     end_at: item.coupon_end_at,
     status: item.status,
+    couponUserId: item.id,
+    giftBuckets: item.coupon_gift_buckets || 0,
+    shareEnabled: !!item.coupon_share_enabled,
+    shareRewardPoints: item.coupon_share_reward_points || 0,
+    shareCode: item.share_code || '',
+    locked: !!item.is_locked,
   };
 }
 
 export default function CouponsPage() {
   const navigate = useNavigate();
   const [available, setAvailable] = useState<Coupon[]>([]);
-  const [myCoupons, setMyCoupons] = useState<Coupon[]>([]);
+  const [myCoupons, setMyCoupons] = useState<MyCouponView[]>([]);
   const [myStatus, setMyStatus] = useState<MyStatus>('unused');
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState<Set<number>>(new Set());
@@ -96,7 +114,41 @@ export default function CouponsPage() {
     }
   };
 
-  const renderCoupon = (coupon: Coupon, isMy: boolean) => (
+  const copyShareLink = async (shareCode: string) => {
+    const link = `${window.location.origin}/h5/coupons/share/${shareCode}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      Toast.show({ icon: 'success', content: '分享链接已复制' });
+    } catch {
+      Toast.show({ content: link });
+    }
+  };
+
+  const handleShare = async (coupon: MyCouponView) => {
+    try {
+      let code = coupon.shareCode;
+      if (!code) {
+        const res = await couponApi.createShare(coupon.couponUserId);
+        code = res.code;
+      }
+      await copyShareLink(code);
+      loadMy(myStatus);
+    } catch (error: any) {
+      Toast.show({ content: error?.message || '分享失败' });
+    }
+  };
+
+  const handleGift = async (coupon: MyCouponView) => {
+    try {
+      await couponApi.redeemGift(coupon.couponUserId);
+      Toast.show({ icon: 'success', content: '赠桶已到账' });
+      loadMy(myStatus);
+    } catch (error: any) {
+      Toast.show({ content: error?.message || '兑换失败' });
+    }
+  };
+
+  const renderCoupon = (coupon: Coupon, isMy: boolean, myCoupon?: MyCouponView) => (
     <div key={coupon.id} className="h5-coupon-card">
       <div className="h5-coupon-left">
         <div className="h5-coupon-value">
@@ -104,7 +156,9 @@ export default function CouponsPage() {
             ? `${(coupon.value * 10).toFixed(1)}折`
             : coupon.type === 'free_shipping'
               ? '包邮'
-              : `¥${coupon.value}`}
+              : coupon.type === 'gift_buckets'
+                ? `${myCoupon?.giftBuckets || 0}桶`
+                : `¥${coupon.value}`}
         </div>
         <div className="h5-coupon-condition">
           {coupon.min_order_amount ? `满${coupon.min_order_amount}可用` : '无门槛'}
@@ -121,6 +175,9 @@ export default function CouponsPage() {
               {myStatusLabels[coupon.status]}
             </Tag>
           )}
+          {isMy && myCoupon?.locked && (
+            <Tag className="h5-coupon-status" color="default">未解锁</Tag>
+          )}
         </div>
         <div className="h5-coupon-type">{typeLabels[coupon.type] || coupon.type}</div>
         {coupon.end_at && <div className="h5-coupon-expire">有效期至: {new Date(coupon.end_at).toLocaleDateString('zh-CN')}</div>}
@@ -133,6 +190,21 @@ export default function CouponsPage() {
           >
             领取
           </Button>
+        )}
+        {isMy && myCoupon && coupon.status === 'unused' && !myCoupon.locked && (
+          <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+            {myCoupon.shareEnabled && (
+              <Button size="mini" fill="outline" color="primary" onClick={() => handleShare(myCoupon)}>
+                {myCoupon.shareCode ? '复制分享链接' : '分享'}
+                {myCoupon.shareRewardPoints > 0 ? ` +${myCoupon.shareRewardPoints}积分` : ''}
+              </Button>
+            )}
+            {myCoupon.giftBuckets > 0 && (
+              <Button size="mini" fill="outline" color="success" onClick={() => handleGift(myCoupon)}>
+                兑换 {myCoupon.giftBuckets} 桶
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -171,7 +243,7 @@ export default function CouponsPage() {
         {myCoupons.length === 0 ? (
           <EmptyState description={myEmptyText[myStatus]} />
         ) : (
-          myCoupons.map((c) => renderCoupon(c, true))
+          myCoupons.map((c) => renderCoupon(c, true, c))
         )}
       </div>
 

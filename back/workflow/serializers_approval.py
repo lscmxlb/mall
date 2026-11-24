@@ -17,6 +17,8 @@ from .models import (
     ApprovalPolicy,
     ApprovalRecord,
     ApprovalVote,
+    WecomApprovalSetting,
+    WecomApprovalSync,
 )
 from .services import CONDITION_KEYS
 
@@ -244,3 +246,30 @@ class FlowWriteSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, default='')
     is_active = serializers.BooleanField(required=False, default=True)
     nodes = FlowNodeWriteSerializer(many=True, required=False)
+
+
+class WecomApprovalSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WecomApprovalSetting
+        fields = [
+            'id', 'name', 'corp_id', 'agent_id', 'template_id',
+            'callback_token', 'enabled', 'remark', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['callback_token', 'created_at', 'updated_at']
+
+
+class WecomApprovalSyncSerializer(serializers.ModelSerializer):
+    order_sn = serializers.SerializerMethodField()
+    action_display = serializers.CharField(source='get_action_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = WecomApprovalSync
+        fields = [
+            'id', 'record', 'order_sn', 'sp_no', 'action', 'action_display',
+            'status', 'status_display', 'message', 'raw', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+    def get_order_sn(self, obj):
+        return getattr(obj.record, 'object_repr', '') or ''

@@ -8,12 +8,14 @@
 - 包邮券不抵扣商品金额（运费模型接入前保持 0）。
 """
 from decimal import Decimal, ROUND_HALF_UP
+import uuid
 
 from django.db import transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, Q
 from django.utils import timezone
 
-from .models import Coupon, CouponUser, CouponUsageLog
+from .models import Coupon, CouponChain, CouponShare, CouponUser, CouponUsageLog
+from users.models import user_customer_group_id
 
 MONEY = Decimal('0.01')
 
@@ -48,10 +50,14 @@ def evaluate_coupon(coupon_user, order_amount, now=None) -> dict:
         raise ValueError('优惠券已使用')
     if coupon_user.status != 'unused':
         raise ValueError('优惠券不可用')
+    if coupon_user.is_locked:
+        raise ValueError('优惠券尚未解锁，请先使用券链中的上一张')
 
     coupon = coupon_user.coupon
     now = _now(now)
     _validate_coupon_window(coupon, now)
+    if not group_matches(coupon, coupon_user.user):
+        raise ValueError('当前客户分组不可使用该券')
 
     amount = max(_money(order_amount), Decimal('0'))
     min_amount = _money(coupon.min_order_amount)
@@ -99,15 +105,19 @@ def list_usable_coupons(user, order_amount) -> list:
 
 
 def claim_coupon(user, coupon_id) -> CouponUser:
-    """领取优惠券（并发下按券行锁 + 领取数校验）。"""
+    """领取优惠券（并发下按券行锁 + 领取数/分组/每人限领校验）。"""
     now = _now()
     with transaction.atomic():
         coupon = Coupon.objects.select_for_update().filter(pk=coupon_id).first()
         if coupon is None:
             raise ValueError('优惠券不存在')
         _validate_coupon_window(coupon, now)
-        if CouponUser.objects.filter(user=user, coupon=coupon).exists():
-            raise ValueError('已领取过该优惠券')
+        if not group_matches(coupon, user):
+            raise ValueError('当前客户分组不可领取该券')
+        limit = coupon.claim_limit if coupon.claim_limit and coupon.claim_limit > 0 else 1
+        mine = CouponUser.objects.filter(user=user, coupon=coupon).count()
+        if mine >= limit:
+            raise ValueError('已领取过该优惠券' if limit == 1 else f'每人限领 {limit} 张')
         if coupon.total_count > 0:
             claimed = CouponUser.objects.filter(coupon=coupon).count()
             if claimed >= coupon.total_count:
@@ -116,19 +126,26 @@ def claim_coupon(user, coupon_id) -> CouponUser:
 
 
 def available_coupons(user) -> list:
-    """可领取的券：有效期内、未领取过、未领完。"""
+    """可领取的券：有效期内、分组匹配、未达限领、未领完。"""
     now = _now()
     expire_user_coupons(user, now)
-    claimed_ids = CouponUser.objects.filter(user=user).values_list('coupon_id', flat=True)
+    group_id = coupon_group_id(user)
     qs = (
         Coupon.objects.filter(status='active', start_at__lte=now, end_at__gte=now)
-        .exclude(id__in=claimed_ids)
         .annotate(claim_count=Count('user_coupons'))
         .order_by('-created_at')
     )
+    if group_id:
+        qs = qs.filter(Q(customer_group_id=group_id) | Q(customer_group__isnull=True))
+    else:
+        qs = qs.filter(customer_group__isnull=True)
+    counts = dict(
+        CouponUser.objects.filter(user=user).values_list('coupon_id').annotate(n=Count('id'))
+    )
     return [
         coupon for coupon in qs
-        if coupon.total_count <= 0 or coupon.claim_count < coupon.total_count
+        if (coupon.total_count <= 0 or coupon.claim_count < coupon.total_count)
+        and counts.get(coupon.pk, 0) < (coupon.claim_limit or 1)
     ]
 
 
@@ -166,6 +183,7 @@ def consume_coupon(coupon_user, order, order_amount) -> dict:
         CouponUsageLog.objects.get_or_create(
             coupon_user=locked, order=order, defaults={'amount': info['discount']},
         )
+        unlock_chain_next(locked)
         return info
 
 
@@ -187,3 +205,164 @@ def restore_order_coupon(order) -> bool:
             used_count=F('used_count') - 1,
         )
         return True
+
+# --- 客户分组 / 发放 / 券链 / 分享 ---
+
+def coupon_group_id(user):
+    return user_customer_group_id(user)
+
+
+def group_matches(coupon, user) -> bool:
+    """券限定分组为空表示全部客户；否则仅分组内客户可领取/使用。"""
+    if coupon.customer_group_id is None:
+        return True
+    return coupon.customer_group_id == coupon_group_id(user)
+
+
+def issue_coupon(user, coupon, *, locked=False) -> CouponUser:
+    """后台/券链发券：不校验分组与每人限领，总量不足时拒绝。"""
+    with transaction.atomic():
+        row = Coupon.objects.select_for_update().get(pk=coupon.pk)
+        if row.total_count > 0:
+            claimed = CouponUser.objects.filter(coupon=row).count()
+            if claimed >= row.total_count:
+                raise ValueError(f'优惠券「{row.name}」已发完')
+        return CouponUser.objects.create(user=user, coupon=row, is_locked=locked)
+
+
+def issue_chain(user, chain) -> list:
+    """按券链槽位发券：首张可用，其余锁定，使用首张后依次解锁。"""
+    if not chain.status:
+        raise ValueError('券链已停用')
+    slots = list(chain.slots.select_related('coupon').order_by('sort', 'id'))
+    if not slots:
+        raise ValueError('券链未配置券槽位')
+    issued = []
+    for index, slot in enumerate(slots):
+        issued.append(issue_coupon(user, slot.coupon, locked=index > 0))
+    return issued
+
+
+def unlock_chain_next(coupon_user) -> CouponUser | None:
+    """核销券链券后，解锁下一槽位对应的未使用券。"""
+    slot = (
+        coupon_user.coupon.chain_slots
+        .select_related('chain')
+        .filter(chain__status=True)
+        .order_by('sort', 'id')
+        .first()
+    )
+    if slot is None:
+        return None
+    chain = slot.chain
+    next_slot = (
+        chain.slots.select_related('coupon')
+        .filter(Q(sort__gt=slot.sort) | Q(sort=slot.sort, id__gt=slot.id))
+        .order_by('sort', 'id')
+        .first()
+    )
+    if next_slot is None:
+        return None
+    target = (
+        CouponUser.objects
+        .filter(user=coupon_user.user, coupon=next_slot.coupon, status='unused')
+        .order_by('created_at', 'id')
+        .first()
+    )
+    if target is None or not target.is_locked:
+        return target
+    target.is_locked = False
+    target.save(update_fields=['is_locked'])
+    return target
+
+
+def create_share(coupon_user, user) -> str:
+    """生成分享码；同券同用户复用未领取的分享码。"""
+    if coupon_user.user_id != user.pk:
+        raise ValueError('只能分享自己的优惠券')
+    if coupon_user.status != 'unused':
+        raise ValueError('仅未使用的优惠券可分享')
+    coupon = coupon_user.coupon
+    if not coupon.share_enabled:
+        raise ValueError('该优惠券不支持分享')
+    existing = CouponShare.objects.filter(coupon_user=coupon_user, claimed_by__isnull=True).first()
+    if existing:
+        return existing.code
+    code = uuid.uuid4().hex[:12]
+    CouponShare.objects.create(coupon_user=coupon_user, code=code)
+    return code
+
+
+def claim_share(user, code) -> CouponUser:
+    """领取分享券，给分享人记分享奖励积分（需配置 share_reward_points）。"""
+    now = _now()
+    with transaction.atomic():
+        share = (
+            CouponShare.objects.select_for_update()
+            .select_related('coupon_user__coupon')
+            .filter(code=code)
+            .first()
+        )
+        if share is None:
+            raise ValueError('分享码不存在')
+        if share.claimed_by_id:
+            raise ValueError('该分享券已被领取')
+        coupon = share.coupon_user.coupon
+        if not group_matches(coupon, user):
+            raise ValueError('当前客户分组不可领取该券')
+        _validate_coupon_window(coupon, now)
+        coupon_user = issue_coupon(user, coupon)
+        share.claimed_by = user
+        share.claimed_at = now
+        share.save(update_fields=['claimed_by', 'claimed_at'])
+        if coupon.share_reward_points > 0:
+            from users.models_p1 import UserIntegralLog
+
+            from water.services import ad_points_balance
+
+            balance = ad_points_balance(share.coupon_user.user)
+            UserIntegralLog.objects.create(
+                user=share.coupon_user.user, type='earn', source='coupon',
+                amount=coupon.share_reward_points,
+                balance=balance + coupon.share_reward_points,
+                reason=f'分享券奖励：{coupon.name}',
+            )
+        return coupon_user
+
+
+def redeem_gift_buckets(coupon_user, user, *, operator='user') -> dict:
+    """赠桶券核销：发放水票桶数并置券已使用。"""
+    from water.models import TicketType
+    from water.services import apply_ticket_change
+
+    now = _now()
+    with transaction.atomic():
+        locked = (
+            CouponUser.objects.select_for_update()
+            .select_related('coupon__gift_product')
+            .get(pk=coupon_user.pk)
+        )
+        if locked.user_id != user.pk:
+            raise ValueError('优惠券不属于当前用户')
+        coupon = locked.coupon
+        if coupon.type != 'gift_buckets':
+            raise ValueError('该券不是赠桶券')
+        if coupon.gift_buckets <= 0 or coupon.gift_product_id is None:
+            raise ValueError('赠桶券未配置赠桶数或商品')
+        info = evaluate_coupon(locked, Decimal('0'))
+        locked.status = 'used'
+        locked.used_at = now
+        locked.save(update_fields=['status', 'used_at'])
+        Coupon.objects.filter(pk=coupon.pk).update(used_count=F('used_count') + 1)
+        ticket_log, _ = apply_ticket_change(
+            user, coupon.gift_product, coupon.gift_buckets, TicketType.COUPON_GIFT,
+            source_type=2, source_id=locked.pk,
+            remark=f'赠桶券核销：{coupon.name}',
+        )
+        return {
+            'coupon_user': locked.pk,
+            'coupon_name': coupon.name,
+            'buckets': coupon.gift_buckets,
+            'ticket_log': ticket_log.pk,
+            'discount': info['discount'],
+        }
