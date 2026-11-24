@@ -58,8 +58,8 @@ User = get_user_model()
 
 TABLES = (
     'eb_user', 'eb_user_address', 'eb_wechat_user',
-    'eb_water_region', 'eb_system_store', 'eb_category',
-    'eb_store_product', 'eb_store_product_attr', 'eb_store_product_attr_value',
+    'eb_water_region', 'eb_system_store', 'eb_store_category',
+    'eb_store_product', 'eb_store_product_cate', 'eb_store_product_attr', 'eb_store_product_attr_value',
     'eb_store_order', 'eb_store_order_cart_info',
     'eb_logistics_company', 'eb_water_delivery_man', 'eb_vehicle',
     'eb_water_delivery_order', 'eb_water_delivery_order_man',
@@ -459,14 +459,11 @@ def _link_regions_and_stores(ctx, rows):
 
 def _import_categories(ctx, rows):
     for row in rows:
-        if _as_int(row.get('type')) == 1:
-            ctx.bump('categories', 'skipped')
-            continue
         _upsert(
-            ctx, 'categories', 'content.category', row.get('id'), Category,
+            ctx, 'categories', 'store.category', row.get('id'), Category,
             {
-                'name': _trunc(row.get('name'), 100, f"Legacy Category {row.get('id')}"),
-                'slug': f"legacy-cat-{row.get('id')}",
+                'name': _trunc(row.get('cate_name'), 100, f"Legacy Category {row.get('id')}"),
+                'slug': f"legacy-store-cat-{row.get('id')}",
                 'description': '',
             },
         )
@@ -474,11 +471,22 @@ def _import_categories(ctx, rows):
         parent_id = _as_int(row.get('pid'))
         if parent_id <= 0:
             continue
-        category = _existing('content.category', row.get('id'), Category)
-        parent = _existing('content.category', parent_id, Category)
+        category = _existing('store.category', row.get('id'), Category)
+        parent = _existing('store.category', parent_id, Category)
         if category and parent and category.parent_id != parent.pk:
             category.parent = parent
             category.save(update_fields=['parent'])
+
+
+def _link_product_categories(ctx, rows):
+    links = defaultdict(set)
+    for row in rows:
+        product = _existing('products.product', row.get('product_id'), Product)
+        category = _existing('store.category', row.get('cate_id'), Category)
+        if product is not None and category is not None:
+            links[product.pk].add(category.pk)
+    for product in Product.objects.filter(pk__in=links):
+        product.categories.set(links[product.pk])
 
 
 def _product_media(ctx, product, row):
@@ -554,10 +562,6 @@ def _import_products(ctx, rows, attr_rows, sku_rows):
         if media is not None and product.featured_image_id != media.pk:
             product.featured_image = media
             product.save(update_fields=['featured_image'])
-        cate_ids = [x for x in str(row.get('cate_id') or '').split(',') if x.strip().isdigit()]
-        categories = [c for c in (_existing('content.category', cid, Category) for cid in cate_ids) if c]
-        if categories:
-            product.categories.set(categories)
 
         product_attrs = attrs_by_product.get(_as_int(legacy_id), [])
         spec_type = None
@@ -1860,12 +1864,13 @@ def import_legacy_full(dump_path, *, strict=False, dry_run=False):
         _import_addresses(ctx, data.get('eb_user_address', []))
         _import_stores(ctx, data.get('eb_system_store', []))
         _link_regions_and_stores(ctx, data.get('eb_system_store', []))
-        _import_categories(ctx, data.get('eb_category', []))
+        _import_categories(ctx, data.get('eb_store_category', []))
         _import_products(
             ctx, data.get('eb_store_product', []),
             data.get('eb_store_product_attr_value', []),
             data.get('eb_store_product_attr_value', []),
         )
+        _link_product_categories(ctx, data.get('eb_store_product_cate', []))
         _ensure_missing_products(ctx, data.get('eb_water_ticket_account', []))
         _import_companies(ctx, data.get('eb_logistics_company', []))
         _import_delivery_men(ctx, data.get('eb_water_delivery_man', []))
