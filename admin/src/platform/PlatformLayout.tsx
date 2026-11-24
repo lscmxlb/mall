@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Avatar, Button, Dropdown, Layout, Menu, message } from 'antd';
+import { Avatar, Dropdown, Layout, Menu, message } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   ApiOutlined,
@@ -9,7 +9,6 @@ import {
   GlobalOutlined,
   LogoutOutlined,
   ShopOutlined,
-  UserOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -103,49 +102,48 @@ const PlatformLayout: React.FC = () => {
   ];
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider width={210} theme="light">
-        <div
-          style={{
-            height: 56,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontWeight: 600,
-            fontSize: 16,
-            color: '#1677ff',
-            borderBottom: '1px solid #f0f0f0',
-          }}
-        >
-          平台控制台
+    <Layout style={{ minHeight: '100vh', background: 'var(--bg)' }}>
+      <Sider width={236} theme="light" className="admin-sider">
+        <div className="admin-sider-brand">
+          <div className="admin-sider-logo">云</div>
+          <div>
+            <div className="admin-sider-title">云河优选</div>
+            <div className="admin-sider-sub">平台控制台</div>
+          </div>
         </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[location.pathname]}
-          items={items}
-          style={{ borderRight: 0 }}
-        />
+        <div className="admin-sider-nav">
+          <Menu
+            mode="inline"
+            selectedKeys={[location.pathname]}
+            items={items}
+            style={{ borderRight: 0 }}
+          />
+        </div>
       </Sider>
-      <Layout>
+      <Layout style={{ background: 'var(--bg)' }}>
         <Header
-          style={{
-            padding: '0 24px',
-            background: '#fff',
-            borderBottom: '1px solid #e8e8e8',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
+          className="admin-topbar"
         >
-          <span style={{ color: '#595959' }}>SaaS 租户管控 · 控制平面</span>
-          <Dropdown menu={{ items: menuItems }} placement="bottomRight">
-            <Button type="text">
-              <Avatar size="small" icon={<UserOutlined />} />
-              <span style={{ marginLeft: 8 }}>{user?.username || '平台管理员'}</span>
-            </Button>
-          </Dropdown>
+          <div className="admin-crumb">
+            <span>控制平面</span>
+            <span className="sep">/</span>
+            <b>SaaS 租户管控</b>
+          </div>
+          <div className="admin-topbar-right">
+            <Dropdown menu={{ items: menuItems }} placement="bottomRight">
+              <div className="admin-topbar-user">
+                <Avatar size={30} style={{ background: 'linear-gradient(135deg,#38bdf8,#6366f1)' }}>
+                  {(user?.username || '管').slice(0, 1)}
+                </Avatar>
+                <div>
+                  <div className="u-name">{user?.username || '平台管理员'}</div>
+                  <div className="u-role">平台超管</div>
+                </div>
+              </div>
+            </Dropdown>
+          </div>
         </Header>
-        <Content style={{ padding: 24, background: '#f5f5f5' }}>
+        <Content className="admin-content">
           <Outlet />
         </Content>
       </Layout>

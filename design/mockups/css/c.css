@@ -1,0 +1,33 @@
+/* 方向 C：松石青 · 品牌化轻盈 —— 更柔的配色、更大的圆角、卡片感更强 */
+:root {
+  --brand: #0d9488;
+  --brand-strong: #0f766e;
+  --brand-soft: #ecfdf7;
+  --bg: #f5f8f7;
+  --surface: #ffffff;
+  --surface-2: #f7fbfa;
+  --surface-3: #eef5f3;
+  --border: #e3edea;
+  --border-strong: #cddfdb;
+  --text: #0b1f1c;
+  --text-2: #4a5f5b;
+  --text-3: #93a8a3;
+  --success: #16a34a;
+  --warning: #ea8c00;
+  --danger: #e11d48;
+  --info: #0284c7;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --shadow-1: 0 2px 10px -4px rgba(13, 148, 136, .14);
+  --shadow-2: 0 14px 34px -14px rgba(13, 148, 136, .34);
+  --sider-bg: #ffffff;
+  --sider-border: #e3edea;
+  --topbar-bg: rgba(255, 255, 255, .86);
+  --topbar-border: #e3edea;
+  --nav-active-bg: #ecfdf7;
+  --nav-active-text: #0d9488;
+}
+.kpi { background: linear-gradient(160deg, #ffffff 55%, #f3fbf9 100%); }
+.sider-logo { border-radius: 10px; background: linear-gradient(135deg, #2dd4bf, #0d9488); }
+.kpi .k-value { letter-spacing: -.6px; }
+.card-head h3 { letter-spacing: .2px; }

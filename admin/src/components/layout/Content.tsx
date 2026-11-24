@@ -3,7 +3,7 @@ import { Outlet } from 'react-router-dom';
 
 const AppContent: React.FC = () => {
   return (
-    <div style={{ padding: 24, minHeight: '100vh' }}>
+    <div className="admin-page">
       <Outlet />
     </div>
   );

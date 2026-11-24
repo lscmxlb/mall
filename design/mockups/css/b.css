@@ -1,0 +1,63 @@
+/* 方向 B：石墨蓝 · 专业财务驾驶舱 —— 深色侧栏 + 浅内容区，信息密度高、适合 ERP */
+:root {
+  --brand: #3b82f6;
+  --brand-strong: #2563eb;
+  --brand-soft: #1e3a8a;
+  --bg: #f2f4f8;
+  --surface: #ffffff;
+  --surface-2: #f7f9fc;
+  --surface-3: #eef1f6;
+  --border: #e2e6ee;
+  --border-strong: #cdd4e0;
+  --text: #101828;
+  --text-2: #475467;
+  --text-3: #98a2b3;
+  --radius: 6px;
+  --radius-sm: 5px;
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, .05);
+  --shadow-2: 0 8px 20px -8px rgba(16, 24, 40, .22);
+
+  --sider-bg: #131a2a;
+  --sider-border: #1f2937;
+  --topbar-bg: #131a2a;
+  --topbar-border: #263149;
+
+  --nav-text: #98a2b3;
+  --nav-hover-bg: rgba(255, 255, 255, .06);
+  --nav-active-bg: rgba(59, 130, 246, .16);
+  --nav-active-text: #ffffff;
+
+  --text-on-dark: #ffffff;
+  --text-on-dark-2: #98a2b3;
+}
+.sider-brand { border-bottom-color: #1f2937; }
+.sider-name { color: #fff; }
+.sider-sub { color: #64748b; }
+.sider-logo { border-radius: 6px; }
+.sider-tenant {
+  background: rgba(255, 255, 255, .04);
+  border-color: rgba(255, 255, 255, .08);
+  color: #cbd5e1;
+}
+.sider-tenant b { color: #fff; }
+.sider-tenant span { color: #64748b; }
+.nav-group { color: #64748b; }
+.nav-item.active::before { background: #3b82f6; }
+.nav-item .count { background: rgba(255, 255, 255, .08); color: #cbd5e1; }
+
+.crumb { color: #64748b; }
+.crumb b { color: #e2e8f0; }
+.search { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .1); color: #94a3b8; }
+.search kbd { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .12); color: #94a3b8; }
+.icon-btn { color: #cbd5e1; }
+.icon-btn:hover { background: rgba(255, 255, 255, .08); }
+.icon-btn .badge { border-color: #131a2a; }
+.user-chip { border-left-color: rgba(255, 255, 255, .12); }
+.user-chip .n { color: #f1f5f9; }
+.user-chip .r { color: #64748b; }
+
+.card, .kpi, .filters, .table-wrap { box-shadow: none; }
+.tag.brand { background: rgba(59, 130, 246, .12); color: #2563eb; }
+.alert.info { background: rgba(14, 165, 233, .1); color: #075985; border-color: #bae6fd; }
+table.tbl th { background: #f7f9fc; }
+table.tbl tbody tr:hover { background: #f7f9fc; }

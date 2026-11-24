@@ -14,13 +14,13 @@ const AppLayout: React.FC = () => {
   }, []);
 
   return (
-    <AntdLayout style={{ minHeight: '100vh' }}>
-      <Sider width={200} theme="light">
+    <AntdLayout style={{ minHeight: '100vh', background: 'var(--bg)' }}>
+      <Sider width={236} theme="light" className="admin-sider">
         <Sidebar />
       </Sider>
-      <AntdLayout>
+      <AntdLayout style={{ background: 'var(--bg)' }}>
         <Header />
-        <AntdContent>
+        <AntdContent className="admin-content">
           <Content />
         </AntdContent>
       </AntdLayout>

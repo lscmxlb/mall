@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import {
@@ -19,8 +19,8 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { rbacApi, MenuNode } from '../../services/rbacApi';
 import { setPermissionKeys, RBAC_MENU_CACHE } from '../../utils/permissions';
+import { readCachedTree } from './menuTree';
 
-// 后端下发的图标名（antd 组件名）→ 图标元素
 const ICONS: Record<string, React.ReactNode> = {
   HomeOutlined: <HomeOutlined />,
   UserOutlined: <UserOutlined />,
@@ -38,8 +38,6 @@ const ICONS: Record<string, React.ReactNode> = {
   ToolOutlined: <ToolOutlined />,
   PictureOutlined: <PictureOutlined />,
   BellOutlined: <BellOutlined />,
-  AlertOutlined: <AlertOutlined />,
-  WarningOutlined: <WarningOutlined />,
   EnvironmentOutlined: <EnvironmentOutlined />,
   BranchesOutlined: <BranchesOutlined />,
   StarOutlined: <StarOutlined />,
@@ -72,63 +70,57 @@ const ICONS: Record<string, React.ReactNode> = {
   CustomerServiceOutlined: <CustomerServiceOutlined />,
   BookOutlined: <BookOutlined />,
   ReadOutlined: <ReadOutlined />,
+  AlertOutlined: <AlertOutlined />,
+  WarningOutlined: <WarningOutlined />,
   ContainerOutlined: <ContainerOutlined />,
   SafetyCertificateOutlined: <SafetyCertificateOutlined />,
   TrophyOutlined: <TrophyOutlined />,
 };
 
-const dirKey = (node: MenuNode) => `dir-${node.id}`;
+type MenuItems = Exclude<MenuProps['items'], undefined>;
 
-const readCachedTree = (): MenuNode[] | null => {
-  try {
-    const raw = localStorage.getItem(RBAC_MENU_CACHE);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed.results) ? parsed.results : null;
-  } catch {
-    return null;
-  }
-};
-
-// 找到包含当前路径的祖先目录 key 链，用于默认展开
-const findOpenKeys = (nodes: MenuNode[], pathname: string, acc: string[] = []): string[] | null => {
-  for (const node of nodes) {
-    const isDir = node.children && node.children.length > 0;
-    if (isDir) {
-      const found = findOpenKeys(node.children, pathname, [...acc, dirKey(node)]);
-      if (found) return found;
-    } else if (node.route_path === pathname) {
+// 目录节点在菜单里渲染成分组标题，叶子节点渲染成可点击项
+const toLeafItems = (nodes: MenuNode[], navigate: (path: string) => void): MenuItems =>
+  nodes.reduce<MenuItems>((acc, node) => {
+    const children = node.children || [];
+    if (children.length > 0) {
+      acc.push(...toLeafItems(children, navigate));
       return acc;
     }
-  }
-  return null;
-};
-
-const toMenuItems = (nodes: MenuNode[], navigate: (path: string) => void): MenuProps['items'] =>
-  nodes.map((node) => {
-    const isDir = node.children && node.children.length > 0;
-    if (isDir) {
-      return {
-        key: dirKey(node),
-        icon: node.icon ? ICONS[node.icon] : null,
-        label: node.menu_name,
-        children: toMenuItems(node.children, navigate),
-      };
-    }
-    return {
+    if (!node.route_path) return acc;
+    acc.push({
       key: node.route_path,
       icon: node.icon ? ICONS[node.icon] : null,
       label: node.menu_name,
       onClick: () => navigate(node.route_path),
-    };
-  });
+    });
+    return acc;
+  }, []);
+
+const toMenuItems = (nodes: MenuNode[], navigate: (path: string) => void): MenuItems =>
+  nodes.reduce<MenuItems>((acc, node) => {
+    const children = node.children || [];
+    if (children.length > 0) {
+      acc.push({
+        type: 'group',
+        label: node.menu_name,
+        children: toLeafItems(children, navigate),
+      });
+      return acc;
+    }
+    acc.push({
+      key: node.route_path,
+      icon: node.icon ? ICONS[node.icon] : null,
+      label: node.menu_name,
+      onClick: () => navigate(node.route_path),
+    });
+    return acc;
+  }, []);
 
 const AppSidebar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [tree, setTree] = useState<MenuNode[]>(() => readCachedTree() || []);
-  const [openKeys, setOpenKeys] = useState<string[]>([]);
-  const openKeysInit = useRef(false);
+  const [tree, setTree] = useState<MenuNode[]>(() => readCachedTree());
 
   useEffect(() => {
     let cancelled = false;
@@ -145,27 +137,41 @@ const AppSidebar: React.FC = () => {
     return () => { cancelled = true; };
   }, []);
 
-  // 首次拿到菜单树后，自动展开当前路径所在目录
-  useEffect(() => {
-    if (openKeysInit.current || tree.length === 0) return;
-    openKeysInit.current = true;
-    const keys = findOpenKeys(tree, location.pathname);
-    if (keys && keys.length) setOpenKeys(keys);
-  }, [tree, location.pathname]);
-
   const items = useMemo(() => toMenuItems(tree, navigate), [tree, navigate]);
 
+  const userStr = localStorage.getItem('user_info');
+  const orgName = (() => {
+    try {
+      const user = userStr ? JSON.parse(userStr) : null;
+      return user?.org_name || user?.organization || user?.tenant_name || '总部门店';
+    } catch {
+      return '总部门店';
+    }
+  })();
+
   return (
-    <div style={{ height: '100vh', overflowY: 'auto' }}>
-      <Menu
-        mode="inline"
-        selectedKeys={[location.pathname]}
-        openKeys={openKeys}
-        onOpenChange={setOpenKeys}
-        items={items}
-        style={{ borderRight: 0 }}
-      />
-    </div>
+    <>
+      <div className="admin-sider-brand">
+        <div className="admin-sider-logo">云</div>
+        <div>
+          <div className="admin-sider-title">云河优选</div>
+          <div className="admin-sider-sub">商贸管理后台</div>
+        </div>
+      </div>
+      <div className="admin-sider-tenant">
+        <span className="dot" />
+        <b>{orgName}</b>
+        <span className="switch">切换</span>
+      </div>
+      <div className="admin-sider-nav">
+        <Menu
+          mode="inline"
+          selectedKeys={[location.pathname]}
+          items={items}
+          style={{ borderRight: 0 }}
+        />
+      </div>
+    </>
   );
 };
 

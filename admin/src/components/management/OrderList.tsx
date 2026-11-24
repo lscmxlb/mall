@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { Table, Button, Space, Popconfirm, message, Tag, DatePicker, Input } from 'antd';
-import { SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Table, Button, Space, Popconfirm, message, Tag, DatePicker, Input, Select, Tooltip } from 'antd';
+import {
+  SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined, ReloadOutlined, DownloadOutlined,
+} from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../../services/api';
 
@@ -26,6 +28,25 @@ interface Order {
   created_at: string;
   updated_at: string;
 }
+
+const STATUS_OPTIONS = [
+  { value: '', label: '全部状态' },
+  { value: 'pending', label: '待处理' },
+  { value: 'confirmed', label: '已确认' },
+  { value: 'shipped', label: '已发货' },
+  { value: 'delivered', label: '已送达' },
+  { value: 'cancelled', label: '已取消' },
+  { value: 'refunded', label: '已退款' },
+];
+
+const STATUS_META: Record<string, { label: string; color: string }> = {
+  pending: { label: '待处理', color: 'warning' },
+  confirmed: { label: '已确认', color: 'processing' },
+  shipped: { label: '已发货', color: 'geekblue' },
+  delivered: { label: '已送达', color: 'success' },
+  cancelled: { label: '已取消', color: 'error' },
+  refunded: { label: '已退款', color: 'purple' },
+};
 
 const OrderList: React.FC = () => {
   const navigate = useNavigate();
@@ -54,7 +75,7 @@ const OrderList: React.FC = () => {
         page,
         page_size: pageSize,
       };
-      
+
       if (filters.order_number) params.order_number = filters.order_number;
       if (filters.user) params.user = filters.user;
       if (filters.status) params.status = filters.status;
@@ -62,7 +83,7 @@ const OrderList: React.FC = () => {
       if (filters.maxAmount) params.max_amount = filters.maxAmount;
       if (filters.startDate) params.start_date = filters.startDate;
       if (filters.endDate) params.end_date = filters.endDate;
-      
+
       const response = await orderApi.list(params);
       setOrders(response.data.results || []);
       setPagination({
@@ -116,29 +137,15 @@ const OrderList: React.FC = () => {
 
   // 状态标签
   const getStatusTag = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return <Tag color="blue">待处理</Tag>;
-      case 'confirmed':
-        return <Tag color="cyan">已确认</Tag>;
-      case 'shipped':
-        return <Tag color="orange">已发货</Tag>;
-      case 'delivered':
-        return <Tag color="green">已送达</Tag>;
-      case 'cancelled':
-        return <Tag color="red">已取消</Tag>;
-      case 'refunded':
-        return <Tag color="purple">已退款</Tag>;
-      default:
-        return <Tag>{status}</Tag>;
-    }
+    const meta = STATUS_META[status];
+    return <Tag color={meta?.color || 'default'}>{meta?.label || status}</Tag>;
   };
 
   // 订单类型标签
   const getOrderTypeTag = (orderType: string) => {
     switch (orderType) {
       case 'product':
-        return <Tag color="geekblue">产品订单</Tag>;
+        return <Tag color="blue">产品订单</Tag>;
       case 'service':
         return <Tag color="volcano">服务订单</Tag>;
       case 'subscription':
@@ -148,6 +155,18 @@ const OrderList: React.FC = () => {
     }
   };
 
+  // 当前页各状态数量
+  const statusSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    orders.forEach((order) => counts.set(order.status, (counts.get(order.status) || 0) + 1));
+    return STATUS_OPTIONS.filter((opt) => opt.value).map((opt) => ({
+      key: opt.value,
+      label: opt.label,
+      color: STATUS_META[opt.value]?.color,
+      count: counts.get(opt.value) || 0,
+    }));
+  }, [orders]);
+
   // 列表列配置
   const columns = [
     {
@@ -155,7 +174,17 @@ const OrderList: React.FC = () => {
       dataIndex: 'order_number',
       key: 'order_number',
       render: (text: string, record: Order) => (
-        <a onClick={() => navigate(`/orders/${record.id}`)}>{text}</a>
+        <a className="mono" onClick={() => navigate(`/orders/${record.id}`)}>{text}</a>
+      ),
+    },
+    {
+      title: '客户',
+      key: 'customer',
+      render: (_: any, record: Order) => (
+        <div>
+          <div>{record.user?.username || '-'}</div>
+          <div className="text-3" style={{ fontSize: 11.5 }}>{record.user?.email || '-'}</div>
+        </div>
       ),
     },
     {
@@ -189,6 +218,7 @@ const OrderList: React.FC = () => {
       title: '商品数',
       dataIndex: 'items_count',
       key: 'items_count',
+      align: 'right' as const,
       render: (count: number) => count ?? '-',
     },
     {
@@ -201,28 +231,32 @@ const OrderList: React.FC = () => {
       title: '总金额',
       dataIndex: 'total_amount',
       key: 'total_amount',
+      align: 'right' as const,
       render: (amount: string) => `¥${amount}`,
     },
     {
       title: '实付金额',
       dataIndex: 'final_amount',
       key: 'final_amount',
-      render: (amount: string) => `¥${amount}`,
+      align: 'right' as const,
+      render: (amount: string) => <b>¥{amount}</b>,
     },
     {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (date: string) => date ? new Date(date).toLocaleDateString() : '-',
+      render: (date: string) => (date ? new Date(date).toLocaleDateString() : '-'),
     },
     {
       title: '操作',
       key: 'action',
+      width: 140,
       render: (_: any, record: Order) => (
         <Space size="middle">
-          <Button 
-            icon={<EditOutlined />} 
+          <Button
+            icon={<EditOutlined />}
             size="small"
+            type="link"
             onClick={() => navigate(`/orders/${record.id}/edit`)}
           >
             查看
@@ -234,9 +268,11 @@ const OrderList: React.FC = () => {
             okText="是"
             cancelText="否"
           >
-            <Button icon={<DeleteOutlined />} size="small" danger disabled>
-              删除
-            </Button>
+            <Tooltip title="订单不支持直接删除">
+              <Button icon={<DeleteOutlined />} size="small" danger disabled>
+                删除
+              </Button>
+            </Tooltip>
           </Popconfirm>
         </Space>
       ),
@@ -249,108 +285,134 @@ const OrderList: React.FC = () => {
 
   return (
     <div>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2>订单管理</h2>
-        <Button 
-          type="primary" 
-          icon={<PlusOutlined />}
-          onClick={() => navigate('/orders/create')}
-        >
-          新建订单
-        </Button>
-      </div>
-
-      {/* 搜索区域 */}
-      <div style={{ background: '#f5f5f5', padding: 16, borderRadius: 4, marginBottom: 16 }}>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span style={{ marginRight: 8 }}>订单号:</span>
-            <Input
-              value={filters.order_number}
-              onChange={(e) => setFilters({...filters, order_number: e.target.value})}
-              placeholder="请输入订单号"
-              style={{ width: 200 }}
-            />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span style={{ marginRight: 8 }}>用户:</span>
-            <Input
-              value={filters.user}
-              onChange={(e) => setFilters({...filters, user: e.target.value})}
-              placeholder="请输入用户名或邮箱"
-              style={{ width: 200 }}
-            />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span style={{ marginRight: 8 }}>状态:</span>
-            <select
-              value={filters.status}
-              onChange={(e) => setFilters({...filters, status: e.target.value})}
-              style={{ width: 120, padding: '4px 8px', border: '1px solid #d9d9d9', borderRadius: 4 }}
-            >
-              <option value="">全部</option>
-              <option value="pending">待处理</option>
-              <option value="confirmed">已确认</option>
-              <option value="shipped">已发货</option>
-              <option value="delivered">已送达</option>
-              <option value="cancelled">已取消</option>
-              <option value="refunded">已退款</option>
-            </select>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span style={{ marginRight: 8 }}>金额范围:</span>
-            <Space.Compact>
-              <Input
-                value={filters.minAmount}
-                onChange={(e) => setFilters({...filters, minAmount: e.target.value})}
-                placeholder="最低金额"
-                style={{ width: 100 }}
-                type="number"
-              />
-              <Input
-                value={filters.maxAmount}
-                onChange={(e) => setFilters({...filters, maxAmount: e.target.value})}
-                placeholder="最高金额"
-                style={{ width: 100 }}
-                type="number"
-              />
-            </Space.Compact>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span style={{ marginRight: 8 }}>时间范围:</span>
-            <RangePicker
-              onChange={(dates) => {
-                if (dates && dates[0] && dates[1]) {
-                  setFilters({
-                    ...filters,
-                    startDate: dates[0].toISOString().split('T')[0],
-                    endDate: dates[1].toISOString().split('T')[0],
-                  });
-                }
-              }}
-            />
-          </div>
-          <div>
-            <Button onClick={handleSearch} icon={<SearchOutlined />}>搜索</Button>
-            <Button onClick={handleReset} style={{ marginLeft: 8 }}>重置</Button>
-          </div>
+      <div className="page-head">
+        <div>
+          <h1>订单管理</h1>
+          <p className="page-desc">
+            共 {pagination.total} 笔订单 · 支持按订单号、客户、状态、金额与时间范围检索
+          </p>
+        </div>
+        <div className="page-actions">
+          <Button icon={<DownloadOutlined />}>导出</Button>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => navigate('/orders/create')}
+          >
+            新建订单
+          </Button>
         </div>
       </div>
 
+      <div className="stat-strip">
+        {statusSummary.map((item) => (
+          <div className="stat-chip" key={item.key}>
+            <div className="s-label">
+              <Tag color={item.color} style={{ marginInlineEnd: 0 }}>{item.label}</Tag>
+            </div>
+            <div className="s-value">{item.count}</div>
+            <div className="s-foot">当前页（每页 {pagination.pageSize} 条）</div>
+          </div>
+        ))}
+      </div>
+
+      {/* 搜索区域 */}
+      <div className="filter-bar">
+        <div className="field">
+          <label>订单号</label>
+          <Input
+            allowClear
+            value={filters.order_number}
+            onChange={(e) => setFilters({ ...filters, order_number: e.target.value })}
+            placeholder="请输入订单号"
+            style={{ width: 200 }}
+            onPressEnter={handleSearch}
+          />
+        </div>
+        <div className="field">
+          <label>客户</label>
+          <Input
+            allowClear
+            value={filters.user}
+            onChange={(e) => setFilters({ ...filters, user: e.target.value })}
+            placeholder="用户名或邮箱"
+            style={{ width: 200 }}
+            onPressEnter={handleSearch}
+          />
+        </div>
+        <div className="field">
+          <label>状态</label>
+          <Select
+            value={filters.status || undefined}
+            onChange={(value) => setFilters({ ...filters, status: value ?? '' })}
+            options={STATUS_OPTIONS}
+            style={{ width: 140 }}
+          />
+        </div>
+        <div className="field">
+          <label>金额范围</label>
+          <Space.Compact>
+            <Input
+              value={filters.minAmount}
+              onChange={(e) => setFilters({ ...filters, minAmount: e.target.value })}
+              placeholder="最低金额"
+              style={{ width: 110 }}
+              onPressEnter={handleSearch}
+            />
+            <Input
+              value={filters.maxAmount}
+              onChange={(e) => setFilters({ ...filters, maxAmount: e.target.value })}
+              placeholder="最高金额"
+              style={{ width: 110 }}
+              onPressEnter={handleSearch}
+            />
+          </Space.Compact>
+        </div>
+        <div className="field">
+          <label>时间范围</label>
+          <RangePicker
+            onChange={(dates) => {
+              if (dates && dates[0] && dates[1]) {
+                setFilters({
+                  ...filters,
+                  startDate: dates[0].toISOString().split('T')[0],
+                  endDate: dates[1].toISOString().split('T')[0],
+                });
+              }
+            }}
+          />
+        </div>
+        <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>查询</Button>
+        <Button onClick={handleReset}>重置</Button>
+      </div>
+
       {/* 订单列表 */}
-      <Table
-        columns={columns}
-        dataSource={orders}
-        loading={loading}
-        pagination={{
-          current: pagination.current,
-          pageSize: pagination.pageSize,
-          total: pagination.total,
-          showTotal: (total: number) => `共 ${total} 条`,
-        }}
-        onChange={handleTableChange}
-        rowKey="id"
-      />
+      <div className="table-card">
+        <div className="table-toolbar">
+          <span className="t-title">订单列表</span>
+          <span className="t-sub">当前第 {pagination.current} 页</span>
+          <div className="right">
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => fetchOrders(pagination.current, pagination.pageSize)}>
+              刷新
+            </Button>
+          </div>
+        </div>
+        <Table
+          columns={columns}
+          dataSource={orders}
+          loading={loading}
+          pagination={{
+            current: pagination.current,
+            pageSize: pagination.pageSize,
+            total: pagination.total,
+            showTotal: (total: number) => `共 ${total} 条记录`,
+          }}
+          onChange={handleTableChange}
+          rowKey="id"
+          size="middle"
+          scroll={{ x: 1200 }}
+        />
+      </div>
     </div>
   );
 };

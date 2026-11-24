@@ -1,21 +1,38 @@
-import React, { useState, useEffect } from 'react';
-import { Layout, Button, Dropdown, Avatar, Badge, Select } from 'antd';
-import { UserOutlined, LogoutOutlined, ShoppingCartOutlined, GlobalOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Layout, Button, Dropdown, Avatar, Badge, Select, AutoComplete, Input } from 'antd';
+import {
+  LogoutOutlined, ShoppingCartOutlined, GlobalOutlined, BellOutlined, SearchOutlined,
+} from '@ant-design/icons';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { cartApi } from '../../services/api';
 import { authApi } from '../../services/apiClient';
 import { clearAuthData } from '../../utils/auth';
 import { clearPermissionKeys } from '../../utils/permissions';
 import { useI18n } from '../../i18n';
+import { findCrumb, flattenLeaves, readCachedTree } from './menuTree';
 
 const { Header } = Layout;
 
 const AppHeader: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { locale, languages, setLocale } = useI18n();
   const [cartCount, setCartCount] = useState(0);
+  const [keyword, setKeyword] = useState('');
+
   const userStr = localStorage.getItem('user_info');
-  const user = userStr ? JSON.parse(userStr) : { name: '管理员' };
+  const user = (() => {
+    try {
+      return userStr ? JSON.parse(userStr) : { name: '管理员' };
+    } catch {
+      return { name: '管理员' };
+    }
+  })();
+
+  const userName = typeof user.name === 'string' && user.name ? user.name : '管理员';
+  const userRole = typeof user.role === 'string' && user.role
+    ? user.role
+    : user.role?.name || user.role_name || '管理员';
 
   useEffect(() => {
     cartApi.count().then((res: any) => {
@@ -33,48 +50,94 @@ const AppHeader: React.FC = () => {
 
   const menuItems = [
     {
-      key: '1',
-      label: (
-        <Button type="text" onClick={handleLogout} icon={<LogoutOutlined />}>
-          退出登录
-        </Button>
-      ),
+      key: 'logout',
+      label: '退出登录',
+      icon: <LogoutOutlined />,
+      onClick: handleLogout,
     },
   ];
 
+  // 面包屑：优先用后端下发的菜单名，找不到时退回路由路径
+  const crumb = useMemo(() => findCrumb(readCachedTree(), location.pathname), [location.pathname]);
+
+  // 全局搜索：在已授权菜单里匹配，点击直接跳页面
+  const searchOptions = useMemo(() => {
+    const leaves = flattenLeaves(readCachedTree());
+    const kw = keyword.trim().toLowerCase();
+    const matched = kw
+      ? leaves.filter((leaf) => leaf.name.toLowerCase().includes(kw) || leaf.path.toLowerCase().includes(kw))
+      : leaves.slice(0, 8);
+    return matched.map((leaf) => ({
+      value: leaf.path,
+      label: (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>{leaf.name}</span>
+          {leaf.group ? <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-3)' }}>{leaf.group}</span> : null}
+        </div>
+      ),
+    }));
+  }, [keyword]);
+
   return (
-    <Header style={{ padding: 0, background: '#fff', borderBottom: '1px solid #e8e8e8' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          <h2 style={{ margin: 0, color: '#1890ff' }}>Django Admin</h2>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          <Select
-            size="small"
-            variant="borderless"
-            value={locale || undefined}
-            onChange={setLocale}
-            suffixIcon={<GlobalOutlined />}
-            options={languages.map((language) => ({ value: language.code, label: language.name }))}
-            style={{ minWidth: 110, marginRight: 8 }}
+    <Header className="admin-topbar">
+      <div className="admin-crumb">
+        {crumb?.group ? (
+          <>
+            <span>{crumb.group}</span>
+            <span className="sep">/</span>
+          </>
+        ) : null}
+        <b>{crumb?.name || '工作台'}</b>
+      </div>
+
+      <AutoComplete
+        className="admin-global-search"
+        value={keyword}
+        options={searchOptions}
+        onSearch={setKeyword}
+        onChange={(value) => setKeyword(value)}
+        onSelect={(path) => {
+          setKeyword('');
+          navigate(path);
+        }}
+      >
+        <Input
+          allowClear
+          prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
+          placeholder="搜索菜单、订单、商品…"
+          suffix={<span style={{ fontSize: 11, color: 'var(--text-3)' }}>⌘K</span>}
+        />
+      </AutoComplete>
+
+      <div className="admin-topbar-right">
+        <Select
+          size="small"
+          variant="borderless"
+          value={locale || undefined}
+          onChange={setLocale}
+          suffixIcon={<GlobalOutlined />}
+          options={languages.map((language) => ({ value: language.code, label: language.name }))}
+          style={{ minWidth: 96 }}
+        />
+        <Badge count={cartCount} size="small" offset={[-2, 4]}>
+          <Button
+            type="text"
+            icon={<ShoppingCartOutlined />}
+            onClick={() => navigate('/cart')}
           />
-          <Badge count={cartCount} offset={[-5, 5]}>
-            <Button
-              type="text"
-              icon={<ShoppingCartOutlined />}
-              onClick={() => navigate('/cart')}
-              style={{ marginRight: 12 }}
-            >
-              购物车
-            </Button>
-          </Badge>
-          <Dropdown menu={{ items: menuItems }} placement="bottomRight">
-            <Button type="text" style={{ padding: '0 12px' }}>
-              <Avatar size="small" icon={<UserOutlined />} />
-              <span style={{ marginLeft: 8 }}>{user.name}</span>
-            </Button>
-          </Dropdown>
-        </div>
+        </Badge>
+        <Button type="text" icon={<BellOutlined />} />
+        <Dropdown menu={{ items: menuItems }} placement="bottomRight">
+          <div className="admin-topbar-user">
+            <Avatar size={30} style={{ background: 'linear-gradient(135deg,#38bdf8,#6366f1)' }}>
+              {userName.slice(0, 1)}
+            </Avatar>
+            <div>
+              <div className="u-name">{userName}</div>
+              <div className="u-role">{userRole}</div>
+            </div>
+          </div>
+        </Dropdown>
       </div>
     </Header>
   );

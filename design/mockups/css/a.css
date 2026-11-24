@@ -1,0 +1,25 @@
+/* 方向 A：清透蓝 · 现代 SaaS  —— 白底、蓝色主色、克制的阴影与圆角 */
+:root {
+  --brand: #2563eb;
+  --brand-strong: #1d4ed8;
+  --brand-soft: #eff4ff;
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #f1f5f9;
+  --border: #e6eaf0;
+  --border-strong: #d7dde7;
+  --text: #0f172a;
+  --text-2: #475569;
+  --text-3: #94a3b8;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, .05);
+  --shadow-2: 0 8px 24px -10px rgba(16, 24, 40, .18);
+  --sider-bg: #ffffff;
+  --sider-border: #e6eaf0;
+  --topbar-bg: rgba(255, 255, 255, .88);
+  --topbar-border: #e6eaf0;
+  --nav-active-bg: #eff4ff;
+  --nav-active-text: #2563eb;
+}

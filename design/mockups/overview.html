@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>管理后台 UI 三方向对比</title>
+<style>
+  body { margin:0; background:#eceff4; font-family:"Noto Sans CJK SC","PingFang SC",sans-serif; color:#0f172a; }
+  .wrap { padding: 36px 40px 44px; }
+  h1 { font-size: 26px; margin:0 0 6px; letter-spacing:.3px; }
+  .sub { color:#64748b; font-size: 14px; margin-bottom: 28px; }
+  .grid { display:grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .col { background:#fff; border:1px solid #dde3ec; border-radius: 14px; overflow:hidden; box-shadow: 0 10px 26px -16px rgba(16,24,40,.35); }
+  .col img { width:100%; display:block; border-bottom:1px solid #e6eaf0; }
+  .meta { padding: 16px 18px 20px; }
+  .tagline { display:inline-block; font-size:12px; font-weight:700; color:#fff; border-radius:6px; padding:2px 9px; margin-bottom:9px; }
+  .meta h2 { margin:0 0 6px; font-size:18px; }
+  .meta p { margin:0 0 12px; font-size:13px; color:#475569; line-height:1.7; }
+  .sw { display:flex; gap:6px; margin-bottom:12px; }
+  .sw i { width:26px; height:26px; border-radius:8px; display:block; }
+  .kv { font-size:12.5px; color:#475569; border-top:1px dashed #e2e8f0; padding-top:10px; }
+  .kv b { color:#0f172a; }
+  .foot { margin-top:26px; background:#fff; border:1px solid #dde3ec; border-radius:14px; padding:20px 24px; font-size:13.5px; line-height:1.9; color:#334155; }
+  .foot h3 { margin:0 0 8px; font-size:15px; color:#0f172a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PC 管理后台视觉方向对比</h1>
+  <div class="sub">同一套业务数据（云河优选 · 商贸 SaaS：商品 / 订单 / 采购 / 库存 / 结算 / 桶装水配送）渲染的三种风格 · 1440×900 桌面视口</div>
+
+  <div class="grid">
+    <div class="col">
+      <img src="shots/a-dashboard.png" alt="方向A">
+      <div class="meta">
+        <span class="tagline" style="background:#2563eb">方向 A · 清透蓝</span>
+        <h2>现代 SaaS 通用型</h2>
+        <p>白色侧栏 + 蓝色主色 + 12px 圆角 + 轻阴影。信息层级靠留白和字重拉开，最接近主流 SaaS（飞书 / 阿里云 / Shopify Admin）观感，上手成本最低。</p>
+        <div class="sw">
+          <i style="background:#2563eb"></i><i style="background:#eff4ff"></i><i style="background:#f4f6fa"></i>
+          <i style="background:#10b981"></i><i style="background:#f59e0b"></i><i style="background:#0f172a"></i>
+        </div>
+        <div class="kv">主色 <b>#2563EB</b> · 圆角 <b>12px</b> · 侧栏 <b>236px 浅色</b> · 风格 <b>通用/亲和</b></div>
+      </div>
+    </div>
+
+    <div class="col">
+      <img src="shots/b-dashboard.png" alt="方向B">
+      <div class="meta">
+        <span class="tagline" style="background:#131a2a">方向 B · 石墨蓝</span>
+        <h2>专业 ERP / 财务驾驶舱</h2>
+        <p>深色侧栏与顶栏 + 浅色内容区，6px 小圆角、弱阴影、强表格密度。视觉重心在数据，适合长时间盯盘、看大量单据与财务流水。</p>
+        <div class="sw">
+          <i style="background:#131a2a"></i><i style="background:#3b82f6"></i><i style="background:#f2f4f8"></i>
+          <i style="background:#10b981"></i><i style="background:#f59e0b"></i><i style="background:#101828"></i>
+        </div>
+        <div class="kv">侧栏 <b>#131A2A 深色</b> · 圆角 <b>6px</b> · 密度 <b>高</b> · 风格 <b>专业/克制</b></div>
+      </div>
+    </div>
+
+    <div class="col">
+      <img src="shots/c-dashboard.png" alt="方向C">
+      <div class="meta">
+        <span class="tagline" style="background:#0d9488">方向 C · 松石青</span>
+        <h2>品牌化轻盈型</h2>
+        <p>松石青主色 + 16px 大圆角 + 渐变卡片与柔和青色阴影。更年轻、有品牌辨识度，适合面向零售/桶装水这类消费者感知强的业务。</p>
+        <div class="sw">
+          <i style="background:#0d9488"></i><i style="background:#ecfdf7"></i><i style="background:#f5f8f7"></i>
+          <i style="background:#16a34a"></i><i style="background:#ea8c00"></i><i style="background:#0b1f1c"></i>
+        </div>
+        <div class="kv">主色 <b>#0D9488</b> · 圆角 <b>16px</b> · 卡片 <b>渐变</b> · 风格 <b>年轻/品牌</b></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <h3>三种方向共用的业务化改造（与风格无关，建议都落地）</h3>
+    1）侧栏按业务域分组（经营分析 / 交易管理 / 商品与库存 / 桶装水业务 / 客户与组织 / 系统设置），菜单项带角标数字（待办量），替代现在 47 个 app 平铺的 antd 菜单；<br>
+    2）页面统一「标题 + 说明 + 时间范围 + 操作区」四段式头部，列表页统一「状态统计条 → 筛选区 → 批量操作工具栏 → 表格 → 分页」；<br>
+    3）状态用带色点的语义标签（待付款/待发货/配送中/已完成/退款中），金额与数量统一右对齐并用等宽数字；<br>
+    4）新增「待办与预警」聚合卡：库存低于安全水位、采购待收货、售后超时、结算待确认，点击直达处理页；<br>
+    5）详情页统一「左主区（规格/库存表、详情富文本、变更记录）+ 右侧栏（发布状态、近 7 天表现、关联单据）」的两栏结构；<br>
+    6）落地方式：新建 admin/src/theme/ 下的 antd token（colorPrimary / borderRadius / colorBgLayout），全局 ConfigProvider 注入 + 一套全局 CSS 变量，现有 40+ 页面无需重写即可统一观感。
+  </div>
+</div>
+</body>
+</html>
