@@ -152,7 +152,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False
     )
-    featured_image = serializers.IntegerField(write_only=True, required=False)
+    featured_image = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     is_featured = serializers.BooleanField(required=False)
     skus = SkuWriteSerializer(many=True, write_only=True, required=False)
     price = serializers.DecimalField(
@@ -275,7 +275,17 @@ class ProductCreateSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         is_featured = validated_data.pop('is_featured', None)
+        featured_image_id = validated_data.pop('featured_image', serializers.empty)
         instance = super().update(instance, validated_data)
+        if featured_image_id is not serializers.empty:
+            # featured_image 是 IntegerField，必须在这里换成实例；直接交给
+            # super().update 会把 int 赋给 FK，抛 ValueError 变成 500。
+            image = None
+            if featured_image_id:
+                image = MediaFile.objects.filter(id=featured_image_id).first()
+            if not featured_image_id or image is not None:
+                instance.featured_image = image
+                instance.save(update_fields=['featured_image'])
         if is_featured is not None:
             listing = ensure_mall_listing(instance)
             if listing.is_featured != is_featured:

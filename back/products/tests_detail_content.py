@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 from products.content_safety import contains_base64_image, sanitize_product_html
 from products.models import Product
 from products.serializers import ProductCreateSerializer
+from content.models import MediaFile
 
 User = get_user_model()
 
@@ -55,6 +56,28 @@ class ProductDetailContentAPITest(TestCase):
         product.refresh_from_db()
         self.assertEqual(product.params, [{'name': '产地', 'value': '广东'}])
         self.assertEqual(product.service_tags, ['售后无忧'])
+
+    def test_update_featured_image_accepts_id_and_null(self):
+        image = MediaFile.objects.create(title='主图', file_type='image')
+        product = Product.objects.create(title='带图商品', status='published', featured_image=image)
+
+        res = self.client.put(
+            f'/api/products/{product.id}/update/',
+            {'featured_image': image.id},
+            format='json',
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        product.refresh_from_db()
+        self.assertEqual(product.featured_image_id, image.id)
+
+        res = self.client.put(
+            f'/api/products/{product.id}/update/',
+            {'featured_image': None},
+            format='json',
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        product.refresh_from_db()
+        self.assertIsNone(product.featured_image_id)
 
     def test_params_validation(self):
         res = self.client.post(
