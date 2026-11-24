@@ -49,6 +49,16 @@ body {
   background: var(--surface);
 }
 
+/* antd Sider 会把内容包在 .ant-layout-sider-children 里，
+   高度与 flex 约束必须落到这一层，否则导航区拿不到有界高度、无法滚动 */
+.admin-sider .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .admin-sider-brand {
   height: var(--header-height);
   flex: 0 0 auto;
@@ -103,7 +113,9 @@ body {
 
 .admin-sider-nav {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 0 24px;
 }
 
