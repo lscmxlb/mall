@@ -10,7 +10,7 @@ export default defineConfig({
   base: process.env.VITE_BASE || '/',
   plugins: [react()],
   optimizeDeps: {
-    // public/ 下的调试用 html 不参与依赖预构建扫描，否则会因引用 dev 专用路径导致扫描报错
+    // 只扫入口文件，避免 public/ 下临时 html 影响依赖预构建
     entries: ['src/main.tsx'],
   },
   resolve: {
