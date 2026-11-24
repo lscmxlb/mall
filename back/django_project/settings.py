@@ -292,6 +292,7 @@ PASSWORD_HASHERS = [
     'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
     'django.contrib.auth.hashers.ScryptPasswordHasher',
     'authentication.hashers.UnsaltedMD5PasswordHasher',
+    'authentication.hashers.LegacyBcryptPasswordHasher',
 ]
 
 # Internationalization
