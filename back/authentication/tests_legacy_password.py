@@ -18,6 +18,18 @@ class LegacyPasswordTests(TestCase):
         self.assertNotEqual(user.password, legacy)
         self.assertEqual(authenticate(username='legacy-md5', password='legacy-pass'), user)
 
+    def test_legacy_bcrypt_login_and_upgrade(self):
+        User = get_user_model()
+        digest = '$2y$10$yGrx4Ld5x8hWiQt0RV1eP.2cMDyE6sssgy8VJM0xB.XWOtCYLmodC'
+        user = User.objects.create(
+            username='legacy-bcrypt', password=f'bcrypt_legacy${digest}',
+        )
+
+        self.assertTrue(user.check_password('admin123'))
+        user.refresh_from_db()
+        self.assertFalse(user.password.startswith('bcrypt_legacy$'))
+        self.assertEqual(authenticate(username='legacy-bcrypt', password='admin123'), user)
+
     def test_login_with_legacy_account_alias(self):
         User = get_user_model()
         user = User.objects.create_user(username='13600000000', password='legacy-pass')
