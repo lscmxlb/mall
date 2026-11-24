@@ -1,6 +1,8 @@
 name: deploy-dev
 
 # push dev → 自动部署到 dev 测试服务器（47.89.177.195）
+# 同一台机器上有两个独立站点：dev-mall 与 dev-water。先部署 dev-mall，完成后再部署
+# dev-water；共享主机只有 2 核，串行可避免两边同时构建耗尽内存。
 # 独立于 ci.yml 的测试 job：测试红不阻塞部署（仓库有 pre-existing 失败项）
 on:
   push:
@@ -55,6 +57,64 @@ jobs:
             [ "$code" = "0" ] && break
             if [ "$code" != "255" ]; then
               echo "!! 部署脚本自身失败（exit=$code），不是 SSH 握手问题，不重试"
+              exit "$code"
+            fi
+            try=$((try + 1))
+            if [ "$try" -ge 4 ]; then
+              echo "!! 连续 $try 次 SSH 握手被 reset，放弃。查：爆破是否打满 sshd、runner IP 是否被拦截"
+              exit 255
+            fi
+            echo "!! SSH 握手失败（exit=255），第 $try 次重试，等待 $((try * 120))s ..."
+            sleep $((try * 120))
+          done
+
+      - name: 清理私钥
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
+
+  deploy-water:
+    # 与 dev-mall 同机，必须等上一个 job 结束后再跑，避免两个前端同时构建
+    needs: deploy
+    # dev-mall 失败不阻塞 dev-water：两个站点发布互不牵连
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 准备 SSH（主机公钥已固化，防中间人）
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s %s\n' "$SSH_HOST" \
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAdSF6el4i+iG2yLG3xwu03re3cDvaa79nqpATudMd59' \
+            > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: 执行 dev-water 部署脚本（SSH 握手失败自动重试）
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        # 首次接入自动化时服务器仓库还没有该脚本，先检出 origin/dev 再执行；
+        # 之后脚本自己会在锁内 fetch/reset，并重跑本轮提交里的版本。
+        run: |
+          set -uo pipefail
+          try=0
+          while :; do
+            ssh -i ~/.ssh/id_deploy \
+                -o IdentitiesOnly=yes \
+                -o ConnectTimeout=30 \
+                -o ServerAliveInterval=30 \
+                -o ServerAliveCountMax=20 \
+                "$SSH_USER@$SSH_HOST" \
+                'cd /www/wwwroot/dev-water/repo && if [ ! -f scripts/deploy_dev_water.sh ]; then git fetch --prune origin && git reset --hard origin/dev; fi && exec bash scripts/deploy_dev_water.sh'
+            code=$?
+            [ "$code" = "0" ] && break
+            if [ "$code" != "255" ]; then
+              echo "!! dev-water 部署脚本自身失败（exit=$code），不是 SSH 握手问题，不重试"
               exit "$code"
             fi
             try=$((try + 1))
