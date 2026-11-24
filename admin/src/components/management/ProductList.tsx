@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Button, Space, Popconfirm, message, Tag, DatePicker, Input, Modal, Select } from 'antd';
-import { SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import { SearchOutlined, PlusOutlined, EditOutlined, DeleteOutlined, EyeOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { productApi } from '../../services/api';
 import { apiClient } from '../../services/apiClient';
@@ -318,6 +318,13 @@ const ProductList: React.FC = () => {
       key: 'action',
       render: (_: any, record: Product) => (
         <Space size="middle">
+          <Button
+            icon={<EyeOutlined />}
+            size="small"
+            onClick={() => navigate(`/products/${record.id}`)}
+          >
+            详情
+          </Button>
           <Button 
             icon={<EditOutlined />} 
             size="small"

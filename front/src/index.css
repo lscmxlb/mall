@@ -457,6 +457,120 @@
   margin: 0 0 12px;
 }
 
+/* Product video */
+.h5-product-video {
+  background: #000;
+  margin-bottom: 8px;
+}
+
+.h5-product-video video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+}
+
+/* Service guarantee tags */
+.h5-product-services {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #fff;
+  margin-bottom: 8px;
+}
+
+.h5-product-service-tag {
+  font-size: 12px;
+  color: #d4380d;
+  background: #fff7f3;
+  border: 1px solid #ffd3bd;
+  border-radius: 12px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+/* Product params table */
+.h5-product-params {
+  background: #fff;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+}
+
+.h5-product-param-row {
+  display: flex;
+  font-size: 13px;
+  line-height: 20px;
+  padding: 6px 16px;
+}
+
+.h5-product-param-row-alt {
+  background: #fafafa;
+}
+
+.h5-product-param-label {
+  width: 88px;
+  flex-shrink: 0;
+  color: #999;
+}
+
+.h5-product-param-value {
+  color: #333;
+  word-break: break-all;
+}
+
+/* Review summary */
+.h5-product-reviews {
+  background: #fff;
+  margin-bottom: 8px;
+  padding: 12px 16px;
+}
+
+.h5-product-reviews-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+  color: #333;
+}
+
+.h5-product-reviews-score {
+  font-size: 12px;
+  font-weight: 400;
+  color: #ff5000;
+}
+
+.h5-product-reviews-empty {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #bbb;
+}
+
+.h5-product-review-item {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #f5f5f5;
+}
+
+.h5-product-review-user {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #999;
+}
+
+.h5-product-review-stars {
+  color: #ffb400;
+  letter-spacing: 1px;
+}
+
+.h5-product-review-text {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: #333;
+}
+
 .h5-qty-control {
   display: flex;
   align-items: center;

@@ -20,6 +20,9 @@ selenium==4.50.0
 # 旧 crmeb 后台管理员 bcrypt($2y$) 密码兼容
 bcrypt==5.0.0
 
+# 商品详情富文本白名单清洗
+bleach[css]==6.4.0
+
 # 阿里云短信
 alibabacloud-credentials==1.0.9
 alibabacloud-credentials-api==1.0.0

@@ -7,7 +7,7 @@ from django.db.models import Q
 from content.models import MediaFile
 from listings.services import ensure_mall_listing, set_shelf_status
 from .models import Product, ProductImage
-from .serializers import ProductSerializer, ProductCreateSerializer, ProductImageSerializer
+from .serializers import ProductSerializer, ProductListSerializer, ProductCreateSerializer, ProductImageSerializer
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -80,7 +80,7 @@ def product_list(request):
     end = start + page_size
 
     products = qs[start:end]
-    serializer = ProductSerializer(products, many=True)
+    serializer = ProductListSerializer(products, many=True, context={'request': request})
     return Response({
         'count': total,
         'page': page,
@@ -96,7 +96,7 @@ def product_create(request):
     serializer = ProductCreateSerializer(data=request.data)
     if serializer.is_valid():
         product = serializer.save()
-        response_serializer = ProductSerializer(product)
+        response_serializer = ProductSerializer(product, context={'request': request})
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -117,7 +117,7 @@ def product_detail(request, pk):
         if product.status != 'published' or listing is None or listing.status != 'on_sale':
             return Response({'error': '产品不存在'}, status=status.HTTP_404_NOT_FOUND)
 
-    serializer = ProductSerializer(product)
+    serializer = ProductSerializer(product, context={'request': request})
     return Response(serializer.data)
 
 @api_view(['PUT', 'PATCH'])
@@ -133,7 +133,7 @@ def product_update(request, pk):
     serializer = ProductCreateSerializer(product, data=request.data, partial=True)
     if serializer.is_valid():
         product = serializer.save()
-        response_serializer = ProductSerializer(product)
+        response_serializer = ProductSerializer(product, context={'request': request})
         return Response(response_serializer.data)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 

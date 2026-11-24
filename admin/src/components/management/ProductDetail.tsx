@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Button, Tag, Divider, Space, Image, Tabs, Table, message } from 'antd';
-import { EditOutlined, DeleteOutlined, ArrowLeftOutlined, PictureOutlined, AppstoreOutlined } from '@ant-design/icons';
+import { EditOutlined, DeleteOutlined, ArrowLeftOutlined, PictureOutlined, AppstoreOutlined, FileTextOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { productApi } from '../../services/api';
 import ProductImageList from './ProductImageList';
+import ProductPreview from './product/ProductPreview';
 
 const { TabPane } = Tabs;
 
@@ -198,16 +199,6 @@ const ProductDetail: React.FC = () => {
 
               <Divider />
 
-              <div>
-                <strong>详细描述:</strong>
-                <div 
-                  dangerouslySetInnerHTML={{ __html: product.content }} 
-                  style={{ marginTop: 8, lineHeight: 1.6 }}
-                />
-              </div>
-
-              <Divider />
-
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16 }}>
                 <div>
                   <strong>创建时间:</strong> {new Date(product.created_at).toLocaleString()}
@@ -215,6 +206,38 @@ const ProductDetail: React.FC = () => {
                 <div>
                   <strong>更新时间:</strong> {new Date(product.updated_at).toLocaleString()}
                 </div>
+              </div>
+            </div>
+          </TabPane>
+
+          <TabPane tab={<span><FileTextOutlined /> 商品详情</span>} key="detail">
+            <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+              <ProductPreview
+                title={product.title}
+                price={priceMax > priceMin ? `${priceMin.toFixed(2)} 起` : priceMin.toFixed(2)}
+                summary={product.summary}
+                content={product.content}
+                params={product.params || []}
+                serviceTags={product.service_tags || []}
+                imageUrl={product.featured_image?.absolute_url || product.featured_image?.url}
+              />
+              <div style={{ flex: 1, minWidth: 280 }}>
+                <div style={{ marginBottom: 12 }}>
+                  <strong>服务保障:</strong>{' '}
+                  {(product.service_tags || []).length
+                    ? product.service_tags.map((t: string) => <Tag key={t} color="orange">{t}</Tag>)
+                    : '-'}
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <strong>自定义参数:</strong>{' '}
+                  {(product.params || []).length ? `${product.params.length} 条` : '-'}
+                </div>
+                {product.video_url && (
+                  <div>
+                    <strong>商品视频:</strong>{' '}
+                    <a href={product.video_url} target="_blank" rel="noopener noreferrer">{product.video_url}</a>
+                  </div>
+                )}
               </div>
             </div>
           </TabPane>

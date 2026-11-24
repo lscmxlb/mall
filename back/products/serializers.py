@@ -6,6 +6,7 @@ from listings.services import ensure_mall_listing
 from warehouse.services import available_stock_map
 from .models import Product, ProductImage, Sku
 from .services import ensure_default_sku
+from .content_safety import contains_base64_image, sanitize_product_html
 
 
 class SkuSerializer(serializers.ModelSerializer):
@@ -52,6 +53,7 @@ class ProductSerializer(serializers.ModelSerializer):
     price_min = serializers.SerializerMethodField()
     price_max = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
+    content = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -64,9 +66,14 @@ class ProductSerializer(serializers.ModelSerializer):
             'merchant_id', 'merchant_name', 'tax_rate', 'tax_rate_name',
             'uom', 'uom_name', 'uom_symbol',
             'min_order_quantity', 'max_purchase_quantity',
+            'video_url', 'share_image_url', 'origin', 'manufacturer',
+            'approval_number', 'batch_number', 'params', 'service_tags',
             'skus', 'price_min', 'price_max', 'stock',
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
+
+    def get_content(self, obj):
+        return sanitize_product_html(obj.content, self.context.get('request'))
 
     def get_is_featured(self, obj):
         listing = getattr(obj, 'mall_listing', None)
@@ -111,6 +118,16 @@ class ProductSerializer(serializers.ModelSerializer):
         return sum(stock_map.values())
 
 
+class ProductListSerializer(ProductSerializer):
+    """列表用序列化器：不返回体积较大的详情与参数。"""
+
+    class Meta(ProductSerializer.Meta):
+        fields = [
+            field for field in ProductSerializer.Meta.fields
+            if field not in ('content', 'params')
+        ]
+
+
 class SkuWriteSerializer(serializers.Serializer):
     """SKU 写入契约（商品创建时随体提交）。"""
     id = serializers.IntegerField(required=False)
@@ -142,6 +159,14 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         max_digits=10, decimal_places=2, write_only=True, required=False,
         help_text='无规格商品默认 SKU 价格（未提供 skus 时使用）',
     )
+    params = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True,
+        help_text='商品参数 [{name, value}]，最多 30 条',
+    )
+    service_tags = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_empty=True,
+        help_text='服务保障标签，最多 8 个',
+    )
 
     class Meta:
         model = Product
@@ -150,7 +175,54 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             'published_at', 'categories', 'tags', 'featured_image',
             'material_type', 'has_specs', 'weight', 'dimensions', 'is_featured',
             'min_order_quantity', 'max_purchase_quantity', 'skus', 'price', 'tax_rate', 'uom',
+            'video_url', 'share_image_url', 'origin', 'manufacturer',
+            'approval_number', 'batch_number',
+            'params', 'service_tags',
         ]
+
+    def validate_content(self, value):
+        if contains_base64_image(value):
+            raise serializers.ValidationError('请使用工具栏上传图片后再保存，不支持 base64 内嵌图片')
+        cleaned = sanitize_product_html(value)
+        if len(cleaned) > 200_000:
+            raise serializers.ValidationError('商品详情内容超过 200000 字符上限')
+        return cleaned
+
+    def validate_params(self, value):
+        if not value:
+            return []
+        if len(value) > 30:
+            raise serializers.ValidationError('商品参数最多 30 条')
+        normalized = []
+        for index, item in enumerate(value, start=1):
+            if not isinstance(item, dict):
+                raise serializers.ValidationError(f'第 {index} 条参数格式不正确')
+            name = str(item.get('name') or '').strip()
+            param_value = str(item.get('value') or '').strip()
+            if not name:
+                raise serializers.ValidationError(f'第 {index} 条参数名称不能为空')
+            if len(name) > 50:
+                raise serializers.ValidationError(f'第 {index} 条参数名称不能超过 50 字')
+            if len(param_value) > 500:
+                raise serializers.ValidationError(f'第 {index} 条参数值不能超过 500 字')
+            normalized.append({'name': name, 'value': param_value})
+        return normalized
+
+    def validate_service_tags(self, value):
+        if not value:
+            return []
+        tags = []
+        for index, raw in enumerate(value, start=1):
+            tag = str(raw or '').strip()
+            if not tag:
+                continue
+            if len(tag) > 20:
+                raise serializers.ValidationError(f'第 {index} 个服务保障标签不能超过 20 字')
+            if tag not in tags:
+                tags.append(tag)
+        if len(tags) > 8:
+            raise serializers.ValidationError('服务保障标签最多 8 个')
+        return tags
 
     def validate(self, attrs):
         skus = attrs.get('skus')

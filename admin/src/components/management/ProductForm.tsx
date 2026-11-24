@@ -1,9 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { Form, Input, Button, Select, Space, message, Checkbox, InputNumber, Alert, Divider, Image } from 'antd';
-import { DollarOutlined } from '@ant-design/icons';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Form, Input, Button, Select, Space, message, Checkbox, InputNumber, Alert, Image, Tabs, Upload,
+} from 'antd';
+import type { TabsProps } from 'antd';
+import {
+  ArrowLeftOutlined, DollarOutlined, UploadOutlined, DeleteOutlined,
+} from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { productApi, categoryApi, tagApi, uomApi } from '../../services/api';
 import SkuManagement from './SkuManagement';
+import RichTextEditor from './product/RichTextEditor';
+import ProductPreview from './product/ProductPreview';
+import ParamsEditor from './product/ParamsEditor';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -25,21 +33,61 @@ interface ProductFormData {
   min_order_quantity: number;
   max_purchase_quantity: number;
   featured_image?: number;
+  video_url?: string;
+  share_image_url?: string;
+  origin?: string;
+  manufacturer?: string;
+  approval_number?: string;
+  batch_number?: string;
+  params?: { name: string; value: string }[];
+  service_tags?: string[];
 }
+
+const SERVICE_TAG_PRESETS = [
+  '正品保证', '快速配送', '售后无忧', '本地极速达',
+  '7 天无理由退换', '支持货到付款', '免费配送',
+];
+const DEFAULT_SERVICE_TAGS = ['正品保证', '快速配送', '售后无忧'];
+
+const DETAIL_FIELDS = new Set([
+  'summary', 'content', 'params', 'service_tags', 'video_url', 'share_image_url',
+  'origin', 'manufacturer', 'approval_number', 'batch_number',
+]);
 
 const ProductForm: React.FC = () => {
   const navigate = useNavigate();
   const params = useParams();
-  const [form] = Form.useForm();
+  const [form] = Form.useForm<ProductFormData>();
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<any[]>([]);
   const [tags, setTags] = useState<any[]>([]);
   const [uoms, setUoms] = useState<any[]>([]);
   const [featuredImageUrl, setFeaturedImageUrl] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
-  const hasSpecs = Form.useWatch('has_specs', form);
+  const [activeTab, setActiveTab] = useState('basic');
+  const [videoUploading, setVideoUploading] = useState(false);
 
-  // 分类与标签选项
+  const hasSpecs = Form.useWatch('has_specs', form);
+  const watchTitle = Form.useWatch('title', form);
+  const watchSummary = Form.useWatch('summary', form);
+  const watchContent = Form.useWatch('content', form);
+  const watchParams = Form.useWatch('params', form);
+  const watchServiceTags = Form.useWatch('service_tags', form);
+  const watchFeaturedImage = Form.useWatch('featured_image', form);
+  const watchPrice = Form.useWatch('price', form);
+
+  const [editPriceLabel, setEditPriceLabel] = useState('');
+  const previewPrice = useMemo(() => {
+    if (isEditing) return editPriceLabel;
+    return watchPrice ? String(watchPrice) : '';
+  }, [isEditing, editPriceLabel, watchPrice]);
+
+  const previewImage = useMemo(() => {
+    if (!watchFeaturedImage) return undefined;
+    if (featuredImageUrl) return featuredImageUrl;
+    return undefined;
+  }, [watchFeaturedImage, featuredImageUrl]);
+
   const fetchCategoriesAndTags = async () => {
     try {
       const [catRes, tagRes, uomRes]: any = await Promise.all([
@@ -54,7 +102,6 @@ const ProductForm: React.FC = () => {
     }
   };
 
-  // 加载产品详情（编辑模式）
   const loadProduct = async (id: number) => {
     try {
       const response = await productApi.detail(id);
@@ -76,15 +123,24 @@ const ProductForm: React.FC = () => {
         min_order_quantity: product.min_order_quantity,
         max_purchase_quantity: product.max_purchase_quantity,
         featured_image: product.featured_image?.id,
+        video_url: product.video_url || undefined,
+        share_image_url: product.share_image_url || undefined,
+        origin: product.origin || undefined,
+        manufacturer: product.manufacturer || undefined,
+        approval_number: product.approval_number || undefined,
+        batch_number: product.batch_number || undefined,
+        params: Array.isArray(product.params) ? product.params : [],
+        service_tags: Array.isArray(product.service_tags) ? product.service_tags : [],
       });
-      setFeaturedImageUrl(product.featured_image?.url || null);
+      setFeaturedImageUrl(product.featured_image?.absolute_url || product.featured_image?.url || null);
+      const min = product.price_min ?? product.price;
+      setEditPriceLabel(min !== undefined && min !== null && min !== '' ? String(min) : '');
     } catch (error) {
       console.error('加载产品详情失败:', error);
       message.error('加载产品详情失败');
     }
   };
 
-  // 提交表单
   const onFinish = async (values: ProductFormData) => {
     setLoading(true);
     try {
@@ -102,14 +158,25 @@ const ProductForm: React.FC = () => {
         min_order_quantity: values.min_order_quantity ?? 1,
         max_purchase_quantity: values.max_purchase_quantity ?? 0,
         dimensions: values.dimensions || null,
+        featured_image: values.featured_image ?? null,
+        video_url: values.video_url || '',
+        share_image_url: values.share_image_url || '',
+        origin: values.origin || '',
+        manufacturer: values.manufacturer || '',
+        approval_number: values.approval_number || '',
+        batch_number: values.batch_number || '',
+        params: (values.params || []).map((p) => ({
+          name: (p.name || '').trim(),
+          value: (p.value || '').trim(),
+        })),
+        service_tags: (values.service_tags || [])
+          .map((t) => (t || '').trim())
+          .filter(Boolean),
       };
       if (values.weight !== undefined && values.weight !== null && values.weight !== '') {
         payload.weight = values.weight;
       } else {
         payload.weight = null;
-      }
-      if (values.featured_image) {
-        payload.featured_image = values.featured_image;
       }
 
       if (isEditing) {
@@ -117,7 +184,6 @@ const ProductForm: React.FC = () => {
         message.success('产品更新成功');
         loadProduct(Number(params.id));
       } else {
-        // 无规格商品需带默认价格；多规格商品价格在 SKU 矩阵维护
         if (!values.has_specs) {
           payload.price = values.price;
         }
@@ -135,6 +201,58 @@ const ProductForm: React.FC = () => {
     }
   };
 
+  const onFinishFailed = ({ errorFields }: any) => {
+    const first = errorFields?.[0]?.name?.[0];
+    if (typeof first === 'string') {
+      setActiveTab(DETAIL_FIELDS.has(first) ? 'detail' : 'basic');
+    }
+  };
+
+  const handleUpload = async (options: any) => {
+    const { file, onSuccess, onError } = options;
+    const formData = new FormData();
+    formData.append('file', file as File);
+    formData.append('title', (file as File).name);
+    formData.append('file_type', 'image');
+    try {
+      const res = await productApi.uploadMedia(formData);
+      const media = res.data;
+      form.setFieldsValue({ featured_image: media.id });
+      setFeaturedImageUrl(media.absolute_url || media.url || null);
+      onSuccess?.(media);
+      message.success('图片已上传');
+    } catch (error: any) {
+      onError?.(error);
+      message.error(error?.message || '图片上传失败');
+    }
+  };
+
+  const handleVideoUpload = async (options: any) => {
+    const { file, onSuccess, onError } = options;
+    setVideoUploading(true);
+    const formData = new FormData();
+    formData.append('file', file as File);
+    formData.append('title', (file as File).name);
+    formData.append('file_type', 'video');
+    try {
+      const res = await productApi.uploadMedia(formData);
+      const media = res.data;
+      form.setFieldsValue({ video_url: media.absolute_url || media.url });
+      onSuccess?.(media);
+      message.success('视频已上传');
+    } catch (error: any) {
+      onError?.(error);
+      message.error(error?.message || '视频上传失败，可改用视频 URL');
+    } finally {
+      setVideoUploading(false);
+    }
+  };
+
+  const clearFeaturedImage = () => {
+    form.setFieldsValue({ featured_image: undefined });
+    setFeaturedImageUrl(null);
+  };
+
   useEffect(() => {
     fetchCategoriesAndTags();
     if (params.id) {
@@ -143,16 +261,280 @@ const ProductForm: React.FC = () => {
     }
   }, [params.id]);
 
+  const contentValidator = (_: any, value: string) => {
+    const html = (value || '').trim();
+    const text = html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+    const hasImage = /<img\b/i.test(html);
+    if (!text && !hasImage) {
+      return Promise.reject(new Error('请输入商品详情内容，或至少插入一张图片'));
+    }
+    if (/<img[^>]+src\s*=\s*["']\s*data:image/i.test(html)) {
+      return Promise.reject(new Error('请使用工具栏上传图片后再保存，不支持 base64 内嵌图片'));
+    }
+    return Promise.resolve();
+  };
+
+  const tabItems: TabsProps['items'] = [
+    {
+      key: 'basic',
+      label: '基础信息',
+      forceRender: true,
+      children: (
+        <div style={{ paddingTop: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入产品标题' }]}>
+              <Input placeholder="请输入产品标题" />
+            </Form.Item>
+            <Form.Item name="status" label="状态" rules={[{ required: true, message: '请选择产品状态' }]}>
+              <Select placeholder="请选择状态">
+                <Option value="draft">草稿</Option>
+                <Option value="published">已发布</Option>
+                <Option value="archived">已归档</Option>
+              </Select>
+            </Form.Item>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
+            <Form.Item name="material_type" label="物料类型" rules={[{ required: true, message: '请选择物料类型' }]}>
+              <Select placeholder="请选择物料类型">
+                <Option value="raw">原材料</Option>
+                <Option value="semi">半成品</Option>
+                <Option value="finished">成品</Option>
+              </Select>
+            </Form.Item>
+            <Form.Item name="uom" label="计量单位" tooltip="库存/过账基本单位；采购等单据可录入其他单位并按换算折算">
+              <Select allowClear placeholder="默认 件">
+                {uoms.map((uom) => (
+                  <Option key={uom.id} value={uom.id}>{uom.name}（{uom.symbol}）</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            <Form.Item name="has_specs" label="多规格" valuePropName="checked">
+              <Checkbox>启用多规格（SKU 组合，如颜色/尺码）</Checkbox>
+            </Form.Item>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 24 }}>
+            <Form.Item name="weight" label="重量（kg）">
+              <Input type="number" step="0.01" placeholder="请输入重量" />
+            </Form.Item>
+            <Form.Item name="dimensions" label="尺寸">
+              <Input placeholder="如：20x15x10cm" />
+            </Form.Item>
+            <Form.Item name="min_order_quantity" label="起购数量">
+              <InputNumber min={1} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="max_purchase_quantity" label="限购数量" tooltip="0 表示不限购">
+              <InputNumber min={0} style={{ width: '100%' }} />
+            </Form.Item>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <Form.Item name="categories" label="分类">
+              <Select mode="multiple" placeholder="请选择分类" optionFilterProp="children">
+                {categories.map((category) => (
+                  <Option key={category.id} value={category.id}>{category.name}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            <Form.Item name="tags" label="标签">
+              <Select mode="multiple" placeholder="请选择标签" optionFilterProp="children">
+                {tags.map((tag) => (
+                  <Option key={tag.id} value={tag.id}>{tag.name}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <Form.Item name="is_featured" label="是否推荐" valuePropName="checked">
+              <Checkbox>推荐到首页</Checkbox>
+            </Form.Item>
+            {!isEditing && !hasSpecs && (
+              <Form.Item name="price" label="价格" rules={[{ required: true, message: '无规格商品必须填写价格' }]}>
+                <Input prefix={<DollarOutlined />} type="number" step="0.01" placeholder="默认 SKU 价格" />
+              </Form.Item>
+            )}
+          </div>
+
+          <Form.Item label="特色图片" tooltip="展示在商品列表与详情页顶部；不上传则先使用图册首图">
+            <Space align="start">
+              <Upload accept="image/*" showUploadList={false} customRequest={handleUpload}>
+                <Button icon={<UploadOutlined />}>{featuredImageUrl ? '替换图片' : '上传图片'}</Button>
+              </Upload>
+              {featuredImageUrl && (
+                <>
+                  <Image src={featuredImageUrl} alt="特色图片" width={120} height={90} style={{ objectFit: 'cover', borderRadius: 4 }} />
+                  <Button type="text" danger icon={<DeleteOutlined />} onClick={clearFeaturedImage}>移除</Button>
+                </>
+              )}
+            </Space>
+          </Form.Item>
+          <Form.Item name="featured_image" hidden>
+            <InputNumber />
+          </Form.Item>
+
+          {hasSpecs && !isEditing && (
+            <Alert
+              type="warning"
+              showIcon
+              message="多规格商品：创建后将跳转到编辑页，在「规格库存」中配置各规格组合的价格与编码。"
+            />
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'detail',
+      label: '商品详情',
+      forceRender: true,
+      children: (
+        <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start', paddingTop: 8 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Form.Item name="summary" label="商品卖点摘要">
+              <TextArea rows={2} maxLength={200} showCount placeholder="一句话卖点，展示在价格下方（可选）" />
+            </Form.Item>
+
+            <Form.Item
+              name="content"
+              label="图文详情"
+              rules={[{ validator: contentValidator }]}
+              extra="支持图片、文字、列表与链接；图片请用工具栏上传，小程序端会自动适配宽度。"
+            >
+              <RichTextEditor height={520} />
+            </Form.Item>
+
+            <Form.Item name="service_tags" label="服务保障" extra="最多 8 个，可自定义；新建商品默认带正品保证 / 快速配送 / 售后无忧"
+              rules={[{
+                validator: (_, value: string[]) => {
+                  const tags = (value || []).map((t) => (t || '').trim()).filter(Boolean);
+                  if (tags.length > 8) return Promise.reject(new Error('服务保障最多 8 个'));
+                  if (tags.some((t) => t.length > 20)) return Promise.reject(new Error('单个服务保障不超过 20 字'));
+                  return Promise.resolve();
+                },
+              }]}
+            >
+              <Select
+                mode="tags"
+                placeholder="选择或输入服务保障标签"
+                maxTagCount="responsive"
+                options={SERVICE_TAG_PRESETS.map((t) => ({ value: t, label: t }))}
+              />
+            </Form.Item>
+
+            <Form.Item name="params" label="商品参数" style={{ marginBottom: 24 }}
+              rules={[{
+                validator: (_, value: { name: string; value: string }[]) => {
+                  const rows = value || [];
+                  if (rows.length > 30) return Promise.reject(new Error('商品参数最多 30 条'));
+                  const emptyIndex = rows.findIndex((row) => !(row.name || '').trim());
+                  if (emptyIndex >= 0) return Promise.reject(new Error(`第 ${emptyIndex + 1} 条参数名不能为空`));
+                  if (rows.some((row) => (row.name || '').trim().length > 50)) {
+                    return Promise.reject(new Error('参数名不超过 50 字'));
+                  }
+                  if (rows.some((row) => (row.value || '').length > 500)) {
+                    return Promise.reject(new Error('参数值不超过 500 字'));
+                  }
+                  return Promise.resolve();
+                },
+              }]}
+            >
+              <ParamsEditor />
+            </Form.Item>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+              <Form.Item name="origin" label="产地">
+                <Input maxLength={100} placeholder="如：广东 广州" />
+              </Form.Item>
+              <Form.Item name="manufacturer" label="生产厂家">
+                <Input maxLength={200} placeholder="生产厂商名称" />
+              </Form.Item>
+              <Form.Item name="approval_number" label="批准文号">
+                <Input maxLength={100} placeholder="选填" />
+              </Form.Item>
+              <Form.Item name="batch_number" label="批号">
+                <Input maxLength={100} placeholder="选填" />
+              </Form.Item>
+            </div>
+
+            <Form.Item label="商品视频" extra="视频在详情页参数区之后展示；上传失败时可粘贴视频 URL">
+              <Space.Compact style={{ width: '100%' }}>
+                <Form.Item name="video_url" noStyle>
+                  <Input placeholder="视频 URL（https://...）" />
+                </Form.Item>
+                <Upload accept="video/*" showUploadList={false} customRequest={handleVideoUpload}>
+                  <Button icon={<UploadOutlined />} loading={videoUploading}>上传视频</Button>
+                </Upload>
+              </Space.Compact>
+            </Form.Item>
+
+            <Form.Item name="share_image_url" label="分享图 URL" tooltip="分享卡片使用的图片地址，选填">
+              <Input placeholder="https://..." />
+            </Form.Item>
+          </div>
+
+          <div style={{ position: 'sticky', top: 88 }}>
+            <ProductPreview
+              title={watchTitle}
+              price={previewPrice}
+              summary={watchSummary}
+              content={watchContent}
+              params={watchParams}
+              serviceTags={watchServiceTags}
+              imageUrl={previewImage}
+            />
+          </div>
+        </div>
+      ),
+    },
+    ...(isEditing ? [{
+      key: 'specs',
+      label: '规格库存',
+      forceRender: true,
+      children: (
+        <div style={{ paddingTop: 8 }}>
+          <Alert
+            style={{ marginBottom: 16 }}
+            type="info"
+            showIcon
+            message="价格为 SKU 粒度：在此维护价格/成本/编码；库存调整请到「仓库管理」操作。"
+          />
+          <SkuManagement productId={Number(params.id)} />
+        </div>
+      ),
+    }] : []),
+  ];
+
   return (
     <div>
-      <div style={{ marginBottom: 16 }}>
-        <h2>{isEditing ? '编辑产品' : '新建产品'}</h2>
+      <div
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '12px 0',
+          marginBottom: 8,
+          background: '#fff',
+          borderBottom: '1px solid #f0f0f0',
+        }}
+      >
+        <Space>
+          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/products')}>返回</Button>
+          <h2 style={{ margin: 0 }}>{isEditing ? '编辑产品' : '新建产品'}</h2>
+        </Space>
+        <Button type="primary" loading={loading} onClick={() => form.submit()}>
+          {isEditing ? '保存修改' : '创建产品'}
+        </Button>
       </div>
 
       <Form
         form={form}
         layout="vertical"
         onFinish={onFinish}
+        onFinishFailed={onFinishFailed}
         initialValues={{
           status: 'draft',
           material_type: 'finished',
@@ -160,187 +542,12 @@ const ProductForm: React.FC = () => {
           is_featured: false,
           min_order_quantity: 1,
           max_purchase_quantity: 0,
+          params: [],
+          service_tags: isEditing ? [] : DEFAULT_SERVICE_TAGS,
         }}
       >
-        {isEditing && (
-          <Alert
-            style={{ marginBottom: 24 }}
-            type="info"
-            showIcon
-            message="价格为 SKU 粒度：请在页面下方「SKU 矩阵」中维护价格/成本/编码；库存调整请到「仓库管理」操作。"
-          />
-        )}
-
-        {/* 基本信息 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item
-            name="title"
-            label="标题"
-            rules={[{ required: true, message: '请输入产品标题' }]}
-          >
-            <Input placeholder="请输入产品标题" />
-          </Form.Item>
-
-          <Form.Item
-            name="status"
-            label="状态"
-            rules={[{ required: true, message: '请选择产品状态' }]}
-          >
-            <Select placeholder="请选择状态">
-              <Option value="draft">草稿</Option>
-              <Option value="published">已发布</Option>
-              <Option value="archived">已归档</Option>
-            </Select>
-          </Form.Item>
-        </div>
-
-        {/* 物料类型、单位与规格 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item
-            name="material_type"
-            label="物料类型"
-            rules={[{ required: true, message: '请选择物料类型' }]}
-          >
-            <Select placeholder="请选择物料类型">
-              <Option value="raw">原材料</Option>
-              <Option value="semi">半成品</Option>
-              <Option value="finished">成品</Option>
-            </Select>
-          </Form.Item>
-
-          <Form.Item name="uom" label="计量单位" tooltip="库存/过账基本单位；采购等单据可录入其他单位并按换算折算">
-            <Select allowClear placeholder="默认 件">
-              {uoms.map((uom) => (
-                <Option key={uom.id} value={uom.id}>{uom.name}（{uom.symbol}）</Option>
-              ))}
-            </Select>
-          </Form.Item>
-
-          <Form.Item name="has_specs" label="多规格" valuePropName="checked">
-            <Checkbox>启用多规格（SKU 组合，如颜色/尺码）</Checkbox>
-          </Form.Item>
-        </div>
-
-        {/* 价格（仅创建且无规格时）与推荐 */}
-        {!isEditing && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
-            {!hasSpecs && (
-              <Form.Item
-                name="price"
-                label="价格"
-                rules={[{ required: true, message: '无规格商品必须填写价格' }]}
-              >
-                <Input prefix={<DollarOutlined />} type="number" step="0.01" placeholder="默认 SKU 价格" />
-              </Form.Item>
-            )}
-            <Form.Item name="is_featured" label="是否推荐" valuePropName="checked">
-              <Checkbox>推荐到首页</Checkbox>
-            </Form.Item>
-          </div>
-        )}
-
-        {isEditing && (
-          <Form.Item name="is_featured" label="是否推荐" valuePropName="checked">
-            <Checkbox>推荐到首页</Checkbox>
-          </Form.Item>
-        )}
-
-        {hasSpecs && !isEditing && (
-          <Alert
-            style={{ marginBottom: 24 }}
-            type="warning"
-            showIcon
-            message="多规格商品：创建后将跳转到编辑页，在「SKU 矩阵」中配置各规格组合的价格与编码。"
-          />
-        )}
-
-        {/* 分类和标签 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item name="categories" label="分类">
-            <Select mode="multiple" placeholder="请选择分类" optionFilterProp="children">
-              {categories.map((category) => (
-                <Option key={category.id} value={category.id}>{category.name}</Option>
-              ))}
-            </Select>
-          </Form.Item>
-
-          <Form.Item name="tags" label="标签">
-            <Select mode="multiple" placeholder="请选择标签" optionFilterProp="children">
-              {tags.map((tag) => (
-                <Option key={tag.id} value={tag.id}>{tag.name}</Option>
-              ))}
-            </Select>
-          </Form.Item>
-        </div>
-
-        {/* 重量、尺寸与起购限购 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item name="weight" label="重量（kg）">
-            <Input type="number" step="0.01" placeholder="请输入重量" />
-          </Form.Item>
-
-          <Form.Item name="dimensions" label="尺寸">
-            <Input placeholder="如：20x15x10cm" />
-          </Form.Item>
-
-          <Form.Item name="min_order_quantity" label="起购数量">
-            <InputNumber min={1} style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item name="max_purchase_quantity" label="限购数量" tooltip="0 表示不限购">
-            <InputNumber min={0} style={{ width: '100%' }} />
-          </Form.Item>
-        </div>
-
-        {/* 摘要和内容 */}
-        <Form.Item name="summary" label="摘要">
-          <TextArea rows={3} placeholder="请输入产品摘要" />
-        </Form.Item>
-
-        <Form.Item
-          name="content"
-          label="详细描述"
-          rules={[{ required: true, message: '请输入产品详细描述' }]}
-        >
-          <TextArea rows={6} placeholder="请输入产品详细描述" />
-        </Form.Item>
-
-        {/* 特色图片（素材库 ID；暂未提供在线传图） */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 24 }}>
-          <Form.Item
-            name="featured_image"
-            label="特色图片（素材ID）"
-            tooltip="填写素材库（MediaFile）ID；在线传图待素材模块接入"
-          >
-            <InputNumber min={1} style={{ width: '100%' }} placeholder="素材ID（可选）" />
-          </Form.Item>
-          {featuredImageUrl && (
-            <div style={{ paddingTop: 30 }}>
-              <Image src={featuredImageUrl} alt="特色图片" width={120} height={90} style={{ objectFit: 'cover', borderRadius: 4 }} />
-            </div>
-          )}
-        </div>
-
-        {/* 操作按钮 */}
-        <Form.Item>
-          <Space>
-            <Button type="primary" htmlType="submit" loading={loading}>
-              {isEditing ? '保存修改' : '创建产品'}
-            </Button>
-            <Button onClick={() => navigate('/products')}>
-              返回列表
-            </Button>
-          </Space>
-        </Form.Item>
+        <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
       </Form>
-
-      {/* 编辑模式：SKU 矩阵 */}
-      {isEditing && (
-        <>
-          <Divider />
-          <SkuManagement productId={Number(params.id)} />
-        </>
-      )}
     </div>
   );
 };

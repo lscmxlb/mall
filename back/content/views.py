@@ -200,4 +200,4 @@ def media_upload(request):
         )
     except ServicePluginError as exc:
         return Response({'error': str(exc)}, status=400)
-    return Response(MediaFileSerializer(media).data, status=201)
+    return Response(MediaFileSerializer(media, context={'request': request}).data, status=201)

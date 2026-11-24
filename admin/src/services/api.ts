@@ -42,6 +42,8 @@ export const productApi = {
   deleteProductImage: (productId: number, imageId: number) =>
     apiClient.delete(`/products/${productId}/images/${imageId}/delete/`),
   uploadMedia: (formData: FormData) => apiClient.post('/content/media/', formData),
+  // 参数模板（商品详情「从模板带入」）
+  paramsTemplates: () => apiClient.get('/products/params-templates/'),
 };
 
 // Order API

@@ -68,6 +68,16 @@ class Product(ContentBase):
     approval_number = models.CharField('批准文号', max_length=100, blank=True, default='')
     batch_number = models.CharField('批号', max_length=100, blank=True, default='')
 
+    # 商品详情增强：自定义参数（[{name, value}]）与服务保障标签
+    params = models.JSONField(
+        '商品参数', default=list, blank=True,
+        help_text='[{name, value}]，最多 30 条',
+    )
+    service_tags = models.JSONField(
+        '服务保障', default=list, blank=True,
+        help_text='标签文本列表，最多 8 个',
+    )
+
     # P5 扩展字段
     min_order_quantity = models.PositiveIntegerField('起购数量', default=1, help_text='最少购买数量')
     max_purchase_quantity = models.PositiveIntegerField('限购数量', default=0, help_text='0表示不限购')

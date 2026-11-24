@@ -17,6 +17,15 @@
         <text>📦</text>
       </view>
 
+      <!-- 商品视频 -->
+      <video
+        v-if="product.video_url"
+        class="product-video"
+        :src="product.video_url"
+        :poster="imageUrls[0]"
+        controls
+      />
+
       <!-- 价格与标题 -->
       <view class="card info-card">
         <view class="price-row">
@@ -30,6 +39,11 @@
           <text class="meta">{{ $t("库存") }} {{ displayStock }}</text>
           <text v-if="product.material_type_display" class="meta">{{ product.material_type_display }}</text>
         </view>
+      </view>
+
+      <!-- 服务保障 -->
+      <view v-if="serviceTags.length" class="card service-card">
+        <text v-for="tag in serviceTags" :key="tag" class="service-tag">✓ {{ tag }}</text>
       </view>
 
       <!-- 领券入口（登录后且存在可领券时展示） -->
@@ -92,6 +106,20 @@
           <view class="stepper-btn" :class="{ disabled: quantity <= 1 }" @click="decrease">−</view>
           <text class="stepper-value">{{ quantity }}</text>
           <view class="stepper-btn" :class="{ disabled: quantity >= maxQuantity }" @click="increase">＋</view>
+        </view>
+      </view>
+
+      <!-- 商品参数 -->
+      <view v-if="paramRows.length" class="card params-card">
+        <text class="card-title">{{ $t("商品参数") }}</text>
+        <view
+          v-for="(row, index) in paramRows"
+          :key="index"
+          class="param-row"
+          :class="{ 'param-row-alt': index % 2 === 1 }"
+        >
+          <text class="param-label">{{ row.label }}</text>
+          <text class="param-value">{{ row.value }}</text>
         </view>
       </view>
 
@@ -253,6 +281,31 @@ const displayStock = computed(() => {
   if (!product.value) return 0;
   return selectedSku.value ? selectedSku.value.stock : product.value.stock;
 });
+
+const serviceTags = computed(() =>
+  (product.value?.service_tags || []).filter((tag) => !!tag && !!tag.trim()),
+);
+
+// 与 H5 同顺序合并系统字段与自定义参数，空值跳过
+const paramRows = computed<{ label: string; value: string }[]>(() => {
+  const rows: { label: string; value: string }[] = [];
+  const p = product.value;
+  if (!p) return rows;
+  const push = (label: string, value?: string | number | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) rows.push({ label, value: text });
+  };
+  push(t('产地'), p.origin);
+  push(t('生产厂家'), p.manufacturer);
+  push(t('批准文号'), p.approval_number);
+  push(t('批号'), p.batch_number);
+  push(t('重量'), p.weight ? `${p.weight} kg` : '');
+  push(t('尺寸'), p.dimensions);
+  push(t('计量单位'), p.uom_name);
+  if (Number(p.min_order_quantity) > 1) push(t('起购数量'), p.min_order_quantity);
+  (p.params || []).forEach((item) => push(item.name, item.value));
+  return rows;
+});
 const soldOut = computed(() => {
   if (!product.value) return true;
   if (!activeSkus.value.length) return true;
@@ -357,6 +410,43 @@ async function handleAddToCart() {
   align-items: center;
   justify-content: center;
   font-size: 120rpx;
+}
+.product-video {
+  width: 100%;
+  height: 420rpx;
+  background: #000;
+}
+.service-card {
+  display: flex;
+  flex-wrap: wrap;
+}
+.service-tag {
+  font-size: 22rpx;
+  color: #d4380d;
+  background: #fff7f3;
+  border: 1rpx solid #ffd3bd;
+  border-radius: 20rpx;
+  padding: 4rpx 16rpx;
+  margin: 0 12rpx 8rpx 0;
+}
+.param-row {
+  display: flex;
+  font-size: 24rpx;
+  line-height: 36rpx;
+  padding: 8rpx 0;
+}
+.param-row-alt {
+  background: #fafafa;
+}
+.param-label {
+  width: 150rpx;
+  flex-shrink: 0;
+  color: #999;
+}
+.param-value {
+  flex: 1;
+  color: #333;
+  word-break: break-all;
 }
 .card {
   margin: 16rpx 16rpx 0;

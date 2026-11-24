@@ -15,6 +15,11 @@ export interface Sku {
   is_active: boolean;
 }
 
+export interface ProductParam {
+  name: string;
+  value: string;
+}
+
 export interface Product {
   id: number;
   title: string;
@@ -33,6 +38,18 @@ export interface Product {
   categories?: any[];
   tags?: any[];
   skus?: Sku[];
+  video_url?: string;
+  share_image_url?: string;
+  origin?: string;
+  manufacturer?: string;
+  approval_number?: string;
+  batch_number?: string;
+  params?: ProductParam[];
+  service_tags?: string[];
+  weight?: string | null;
+  dimensions?: string | null;
+  uom_name?: string;
+  min_order_quantity?: number;
 }
 
 export interface ProductImage {

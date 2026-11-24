@@ -5,8 +5,16 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { productApi, mediaUrl, type Product, type ProductImage, type Sku } from '../api/product';
 import { cartApi } from '../api/cart';
 import { couponApi } from '../api/coupon';
+import { reviewApi, type Review } from '../api/review';
 import { useAuth } from '../hooks/useAuth';
 import { refreshCartCount } from '../hooks/useCartCount';
+
+interface ReviewSummary {
+  avg_rating: number;
+  total_reviews: number;
+  with_image_count: number;
+  recent: Review[];
+}
 
 export default function ProductDetailPage() {
   const navigate = useNavigate();
@@ -18,6 +26,7 @@ export default function ProductDetailPage() {
   const [selectedSkuId, setSelectedSkuId] = useState<number | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [couponCount, setCouponCount] = useState(0);
+  const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -40,6 +49,10 @@ export default function ProductDetailPage() {
       setImages(Array.isArray(imgs) ? imgs : (imgs as any).results || []);
       setLoading(false);
     });
+    reviewApi
+      .getProductSummary(pid)
+      .then((data) => setReviewSummary(data))
+      .catch(() => setReviewSummary(null));
   }, [id]);
 
   // 领券入口：仅登录态拉取可领券数量，失败静默
@@ -110,6 +123,30 @@ export default function ProductDetailPage() {
     );
   }
 
+  // §5.5 参数表合并顺序：系统字段在前，自定义参数按后台排序，空值跳过
+  const paramRows: { label: string; value: string }[] = [];
+  const pushParam = (label: string, value?: string | number | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) paramRows.push({ label, value: text });
+  };
+  pushParam('产地', product.origin);
+  pushParam('生产厂家', product.manufacturer);
+  pushParam('批准文号', product.approval_number);
+  pushParam('批号', product.batch_number);
+  pushParam('重量', product.weight ? `${product.weight} kg` : '');
+  pushParam('尺寸', product.dimensions);
+  pushParam('计量单位', product.uom_name);
+  if (Number(product.min_order_quantity) > 1) {
+    pushParam('起购数量', product.min_order_quantity);
+  }
+  (product.params || []).forEach((p) => pushParam(p.name, p.value));
+
+  const serviceTags = (product.service_tags || []).filter((t) => t && t.trim());
+  const featuredImageUrl = product.featured_image?.url ? mediaUrl(product.featured_image.url) : '';
+  const firstImageUrl =
+    featuredImageUrl ||
+    (images[0]?.image?.url ? mediaUrl(images[0].image.url) : '');
+
   return (
     <div className="h5-page h5-product-detail">
       {/* Image Swiper */}
@@ -126,11 +163,18 @@ export default function ProductDetailPage() {
             })}
           </Swiper>
         </div>
-      ) : product.featured_image ? (
+      ) : featuredImageUrl ? (
         <div className="h5-product-images">
-          <img src={mediaUrl(product.featured_image.url)} alt={product.title} className="h5-product-image" />
+          <img src={featuredImageUrl} alt={product.title} className="h5-product-image" />
         </div>
       ) : null}
+
+      {/* 商品视频：有值时展示在图集下方 */}
+      {product.video_url && (
+        <div className="h5-product-video">
+          <video controls preload="metadata" poster={firstImageUrl || undefined} src={product.video_url} />
+        </div>
+      )}
 
       {/* Product Info */}
       <div className="h5-product-info">
@@ -155,6 +199,15 @@ export default function ProductDetailPage() {
           <div className="h5-product-summary">{product.summary}</div>
         )}
       </div>
+
+      {/* 服务保障 */}
+      {serviceTags.length > 0 && (
+        <div className="h5-product-services">
+          {serviceTags.map((tag) => (
+            <span key={tag} className="h5-product-service-tag">✓ {tag}</span>
+          ))}
+        </div>
+      )}
 
       {/* 领券入口 */}
       {couponCount > 0 && (
@@ -198,6 +251,32 @@ export default function ProductDetailPage() {
         </div>
       )}
 
+      {/* Quantity */}
+      <div className="h5-product-quantity">
+        <div className="h5-quantity-label">数量（库存 {displayStock} 件）</div>
+        <div className="h5-qty-stepper">
+          <button className="h5-qty-btn" disabled={quantity <= 1} onClick={() => setQuantity((q) => Math.max(1, q - 1))}>−</button>
+          <span className="h5-qty-val">{quantity}</span>
+          <button className="h5-qty-btn" disabled={soldOut || quantity >= displayStock} onClick={() => setQuantity((q) => q + 1)}>+</button>
+        </div>
+      </div>
+
+      {/* 商品参数 */}
+      {paramRows.length > 0 && (
+        <div className="h5-product-params">
+          <div className="h5-product-detail-title">商品参数</div>
+          {paramRows.map((row, index) => (
+            <div
+              key={`${row.label}-${index}`}
+              className={`h5-product-param-row${index % 2 === 1 ? ' h5-product-param-row-alt' : ''}`}
+            >
+              <span className="h5-product-param-label">{row.label}</span>
+              <span className="h5-product-param-value">{row.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Product Detail Content */}
       {product.content && (
         <div className="h5-product-detail-content">
@@ -209,15 +288,32 @@ export default function ProductDetailPage() {
         </div>
       )}
 
-      {/* Quantity */}
-      <div className="h5-product-quantity">
-        <div className="h5-quantity-label">数量（库存 {displayStock} 件）</div>
-        <div className="h5-qty-stepper">
-          <button className="h5-qty-btn" disabled={quantity <= 1} onClick={() => setQuantity((q) => Math.max(1, q - 1))}>−</button>
-          <span className="h5-qty-val">{quantity}</span>
-          <button className="h5-qty-btn" disabled={soldOut || quantity >= displayStock} onClick={() => setQuantity((q) => q + 1)}>+</button>
+      {/* 评价摘要 */}
+      {reviewSummary && (
+        <div className="h5-product-reviews">
+          <div className="h5-product-reviews-head">
+            <span>商品评价（{reviewSummary.total_reviews}）</span>
+            {reviewSummary.total_reviews > 0 && (
+              <span className="h5-product-reviews-score">
+                {reviewSummary.avg_rating.toFixed(1)} 分 · {reviewSummary.with_image_count} 条带图
+              </span>
+            )}
+          </div>
+          {reviewSummary.total_reviews === 0 ? (
+            <div className="h5-product-reviews-empty">暂无评价，购买后可发表评价</div>
+          ) : (
+            (reviewSummary.recent || []).slice(0, 2).map((item) => (
+              <div key={item.id} className="h5-product-review-item">
+                <div className="h5-product-review-user">
+                  {item.user_name || '匿名用户'}
+                  <span className="h5-product-review-stars">{'★'.repeat(item.rating)}{'☆'.repeat(Math.max(0, 5 - item.rating))}</span>
+                </div>
+                <div className="h5-product-review-text">{item.content || '用户未填写评价内容'}</div>
+              </div>
+            ))
+          )}
         </div>
-      </div>
+      )}
 
       {/* Bottom Bar */}
       <div className="h5-bottom-bar">
