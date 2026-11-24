@@ -235,61 +235,77 @@ const CrudPage: React.FC<Props> = ({
 
   return (
     <div>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="page-head">
         <div>
-          <h2 style={{ margin: 0 }}>{title}</h2>
-          {subtitle ? <div style={{ color: '#888', fontSize: 12, marginTop: 4 }}>{subtitle}</div> : null}
+          <h2>{title}</h2>
+          {subtitle ? <div className="page-desc">{subtitle}</div> : null}
         </div>
-        <Space>
+        <div className="page-actions">
           {extraToolbar}
-          <Button icon={<ReloadOutlined />} onClick={() => load(page)}>刷新</Button>
           <Permission required={`${permissionPrefix}:create`}>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{createLabel}</Button>
           </Permission>
-        </Space>
+        </div>
       </div>
 
-      <Space style={{ marginBottom: 16 }} wrap>
-        <Input.Search
-          allowClear
-          placeholder="关键字搜索"
-          style={{ width: 220 }}
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          onSearch={() => load(1)}
-        />
-        {filters.map((f) => (
-          <Select
-            key={f.name}
+      <div className="filter-bar">
+        <div className="field">
+          <label>关键字</label>
+          <Input.Search
             allowClear
-            style={{ width: 140 }}
-            placeholder={f.placeholder}
-            value={filterState[f.name]}
-            options={f.options}
-            onChange={(v) => {
-              const next = { ...filterState, [f.name]: v };
-              setFilterState(next);
-              load(1, next);
-            }}
+            placeholder="按名称/编号搜索"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            onSearch={() => load(1)}
           />
+        </div>
+        {filters.map((f) => (
+          <div className="field" key={f.name}>
+            <label>{f.placeholder}</label>
+            <Select
+              allowClear
+              style={{ width: 160 }}
+              placeholder={f.placeholder}
+              value={filterState[f.name]}
+              options={f.options}
+              onChange={(v) => {
+                const next = { ...filterState, [f.name]: v };
+                setFilterState(next);
+                load(1, next);
+              }}
+            />
+          </div>
         ))}
-      </Space>
+        <div className="spacer" />
+        <Button onClick={() => { setFilterState(defaultFilters); setKeyword(''); load(1, defaultFilters, ''); }}>
+          重置
+        </Button>
+      </div>
 
-      <Table
-        rowKey="id"
-        loading={loading}
-        dataSource={rows}
-        columns={[...columns, actionColumn]}
-        pagination={{
-          current: page,
-          pageSize,
-          total: count,
-          showSizeChanger: false,
-          onChange: (p) => load(p),
-        }}
-        size="middle"
-        scroll={{ x: 900 }}
-      />
+      <div className="table-card">
+        <div className="table-toolbar">
+          <span className="t-title">{title}列表</span>
+          <span className="t-sub">共 {count} 条 · 当前第 {page} 页</span>
+          <div className="right">
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => load(page)}>刷新</Button>
+          </div>
+        </div>
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={rows}
+          columns={[...columns, actionColumn]}
+          pagination={{
+            current: page,
+            pageSize,
+            total: count,
+            showSizeChanger: false,
+            onChange: (p) => load(p),
+          }}
+          size="middle"
+          scroll={{ x: 900 }}
+        />
+      </div>
 
       <Modal
         title={editing ? `编辑${title}` : `新增${title}`}

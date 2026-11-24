@@ -326,6 +326,8 @@ body {
 .filter-bar .field .ant-input,
 .filter-bar .field .ant-select,
 .filter-bar .field .ant-picker { min-width: 180px; }
+.filter-bar .field .ant-input-search { width: 240px; }
+.filter-bar .field .ant-input-search input { min-width: 0; }
 .filter-bar .spacer { flex: 1 1 auto; }
 
 /* ---------- 表格卡片 ---------- */
