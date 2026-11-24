@@ -598,7 +598,14 @@ const DeliveryOrdersTab: React.FC = () => {
   const [filters, setFilters] = useState<Record<string, any>>({});
   const [reloadToken, setReloadToken] = useState(0);
   const [assigning, setAssigning] = useState<any>(null);
+  const [delivering, setDelivering] = useState<any>(null);
+  const [verifyRow, setVerifyRow] = useState<any>(null);
+  const [floorRow, setFloorRow] = useState<any>(null);
+  const [accounts, setAccounts] = useState<any[]>([]);
   const [form] = Form.useForm();
+  const [deliverForm] = Form.useForm();
+  const [verifyForm] = Form.useForm();
+  const [floorForm] = Form.useForm();
   const deliveryMen = useOptions('/water-delivery/delivery-men/');
   const vehicles = useOptions('/water-delivery/vehicles/');
   const list = usePagedList(
@@ -607,6 +614,18 @@ const DeliveryOrdersTab: React.FC = () => {
     reloadToken,
   );
 
+  const refresh = () => setReloadToken((v) => v + 1);
+
+  const simpleAction = async (row: any, action: string, successText: string) => {
+    try {
+      await apiClient.post(`/water-delivery/orders/${row.id}/${action}/`, {});
+      message.success(successText);
+      refresh();
+    } catch (error: any) {
+      message.error(error?.message || '操作失败');
+    }
+  };
+
   const submitAssign = async () => {
     const values = await form.validateFields();
     try {
@@ -614,10 +633,140 @@ const DeliveryOrdersTab: React.FC = () => {
       message.success('配送单已派单');
       setAssigning(null);
       form.resetFields();
-      setReloadToken((v) => v + 1);
+      refresh();
     } catch (error: any) {
       message.error(error?.message || '派单失败');
     }
+  };
+
+  const submitDeliver = async () => {
+    const values = await deliverForm.validateFields();
+    const payload: Record<string, any> = {};
+    if (values.gps_lat !== undefined && values.gps_lat !== null) payload.gps_lat = values.gps_lat;
+    if (values.gps_lng !== undefined && values.gps_lng !== null) payload.gps_lng = values.gps_lng;
+    const photos = String(values.proof_photo || '')
+      .split(/[,，\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (photos.length) payload.proof_photo = photos;
+    try {
+      await apiClient.post(`/water-delivery/orders/${delivering.id}/deliver/`, payload);
+      message.success('已标记送达');
+      setDelivering(null);
+      deliverForm.resetFields();
+      refresh();
+    } catch (error: any) {
+      message.error(error?.message || '标记送达失败');
+    }
+  };
+
+  const openVerify = async (row: any) => {
+    setVerifyRow(row);
+    setAccounts([]);
+    verifyForm.resetFields();
+    verifyForm.setFieldsValue({
+      verify_buckets: row.total_buckets,
+      verify_type: row.delivery_type,
+      verify_code: row.delivery_type === 1 ? row.pickup_code : '',
+      consume_vehicle_stock: false,
+    });
+    try {
+      const res = await apiClient.get('/water/ticket-accounts/', { user: row.user, page_size: 100 });
+      const body = res.data;
+      setAccounts(Array.isArray(body) ? body : body?.results || []);
+    } catch {
+      setAccounts([]);
+    }
+  };
+
+  const submitVerify = async () => {
+    const values = await verifyForm.validateFields();
+    const bucketNos = String(values.bucket_nos || '')
+      .split(/[,，\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const payload: Record<string, any> = {
+      ticket_account: values.ticket_account,
+      verify_type: values.verify_type,
+      verify_code: values.verify_code || '',
+      consume_vehicle_stock: !!values.consume_vehicle_stock,
+    };
+    if (values.verify_buckets !== undefined) payload.verify_buckets = values.verify_buckets;
+    if (values.deposit_count !== undefined && values.deposit_count !== null) {
+      payload.deposit_count = values.deposit_count;
+    }
+    if (bucketNos.length) payload.bucket_nos = bucketNos;
+    try {
+      const res = await apiClient.post(`/water-delivery/orders/${verifyRow.id}/verify/`, payload);
+      message.success(res.data?.id ? '核销成功' : '核销完成');
+      setVerifyRow(null);
+      verifyForm.resetFields();
+      refresh();
+    } catch (error: any) {
+      message.error(error?.message || '核销失败');
+    }
+  };
+
+  const submitFloorFee = async () => {
+    const values = await floorForm.validateFields();
+    try {
+      await apiClient.post(`/water-delivery/orders/${floorRow.id}/floor_fee/`, values);
+      message.success('楼层费已生成');
+      setFloorRow(null);
+      floorForm.resetFields();
+      refresh();
+    } catch (error: any) {
+      message.error(error?.message || '楼层费生成失败');
+    }
+  };
+
+  const renderActions = (row: any) => {
+    const canCancel = row.status !== 4 && row.status !== 5;
+    const canVerify = row.delivery_type === 1
+      ? row.status <= 3
+      : row.status === 3;
+    return (
+      <Space size={0} wrap>
+        {row.status === 0 && (
+          <Button type="link" size="small" onClick={() => { setAssigning(row); form.resetFields(); }}>派单</Button>
+        )}
+        {row.status === 1 && (
+          <Button type="link" size="small" onClick={() => simpleAction(row, 'accept', '已接单')}>接单</Button>
+        )}
+        {row.status <= 1 && (
+          <Button type="link" size="small" onClick={() => simpleAction(row, 'start', '已开始配送')}>开始</Button>
+        )}
+        {row.status === 2 && (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => { setDelivering(row); deliverForm.resetFields(); }}
+          >
+            送达
+          </Button>
+        )}
+        {canVerify && (
+          <Button type="link" size="small" onClick={() => openVerify(row)}>核销</Button>
+        )}
+        {canCancel && (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => { setFloorRow(row); floorForm.resetFields(); floorForm.setFieldsValue({ unit_fee: 0, has_elevator: false }); }}
+          >
+            楼层费
+          </Button>
+        )}
+        {canCancel && (
+          <Popconfirm
+            title="确认取消该配送单？"
+            onConfirm={() => simpleAction(row, 'cancel', '配送单已取消')}
+          >
+            <Button type="link" size="small" danger>取消</Button>
+          </Popconfirm>
+        )}
+      </Space>
+    );
   };
 
   const columns = [
@@ -642,10 +791,8 @@ const DeliveryOrdersTab: React.FC = () => {
     },
     { title: '创建时间', dataIndex: 'created_at', width: 180 },
     {
-      title: '操作', key: 'action', width: 100, fixed: 'right' as const,
-      render: (_: any, row: any) => row.status < 3 ? (
-        <Button type="link" size="small" onClick={() => { setAssigning(row); form.resetFields(); }}>派单</Button>
-      ) : null,
+      title: '操作', key: 'action', width: 240, fixed: 'right' as const,
+      render: (_: any, row: any) => renderActions(row),
     },
   ];
 
@@ -707,6 +854,97 @@ const DeliveryOrdersTab: React.FC = () => {
           </Form.Item>
           <Form.Item name="vehicle" label="配送车辆">
             <Select allowClear options={vehicles.map((row) => ({ value: row.id, label: row.plate_no }))} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`标记送达 - ${delivering?.order_sn || ''}`}
+        open={!!delivering}
+        onOk={submitDeliver}
+        onCancel={() => setDelivering(null)}
+        destroyOnClose
+      >
+        <Form form={deliverForm} layout="vertical">
+          <Form.Item name="gps_lat" label="GPS 纬度">
+            <InputNumber style={{ width: '100%' }} precision={6} placeholder="可选，例如 30.123456" />
+          </Form.Item>
+          <Form.Item name="gps_lng" label="GPS 经度">
+            <InputNumber style={{ width: '100%' }} precision={6} placeholder="可选，例如 120.123456" />
+          </Form.Item>
+          <Form.Item name="proof_photo" label="送达凭证照片">
+            <Input placeholder="多个地址用逗号分隔" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`配送单核销 - ${verifyRow?.order_sn || ''}`}
+        open={!!verifyRow}
+        onOk={submitVerify}
+        onCancel={() => setVerifyRow(null)}
+        width={560}
+        destroyOnClose
+      >
+        <Form form={verifyForm} layout="vertical">
+          <Form.Item name="ticket_account" label="水票账户" rules={[{ required: true, message: '请选择水票账户' }]}>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder={accounts.length ? '选择要扣减的水票账户' : '该客户暂无可用水票账户'}
+              options={accounts.map((row) => ({
+                value: row.id,
+                label: `${row.ticket_no || `#${row.id}`} · 剩余 ${row.remaining_buckets} 桶`,
+              }))}
+            />
+          </Form.Item>
+          <Space size={16} style={{ display: 'flex' }}>
+            <Form.Item name="verify_buckets" label="核销桶数" rules={[{ required: true }]} style={{ width: 160 }}>
+              <InputNumber min={1} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="deposit_count" label="实收押桶数" style={{ width: 160 }}>
+              <InputNumber min={0} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="verify_type" label="核销方式" style={{ width: 160 }}>
+              <Select
+                options={[
+                  { value: 1, label: '网点自提' },
+                  { value: 2, label: '上门配送' },
+                ]}
+              />
+            </Form.Item>
+          </Space>
+          <Form.Item name="verify_code" label="核销码（自提单必填）">
+            <Input placeholder={verifyRow?.pickup_code ? `自提码：${verifyRow.pickup_code}` : '核销码'} />
+          </Form.Item>
+          <Form.Item name="bucket_nos" label="回收桶编号">
+            <Input placeholder="多个桶号用逗号分隔，可留空" />
+          </Form.Item>
+          <Form.Item name="consume_vehicle_stock" label="同步扣减车辆满桶库存" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`楼层费补收 - ${floorRow?.order_sn || ''}`}
+        open={!!floorRow}
+        onOk={submitFloorFee}
+        onCancel={() => setFloorRow(null)}
+        destroyOnClose
+      >
+        <Form form={floorForm} layout="vertical">
+          <Form.Item name="floor" label="楼层" rules={[{ required: true, message: '请输入楼层' }]}>
+            <InputNumber min={1} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="has_elevator" label="有电梯" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item name="unit_fee" label="每桶楼层费（元）" rules={[{ required: true }]}>
+            <InputNumber min={0} precision={2} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="delivery_man" label="配送员">
+            <Select allowClear options={deliveryMen.map((row) => ({ value: row.id, label: `${row.name}（${row.phone}）` }))} />
           </Form.Item>
         </Form>
       </Modal>

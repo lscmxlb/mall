@@ -1,13 +1,15 @@
 from django.contrib.auth import get_user_model
+from django.db.models import Count, Max, OuterRef, Prefetch, Q, Subquery
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.query_filters import QueryFilterMixin
 from products.models import Product
 
-from . import bucket_services, services
+from . import bucket_services, operations, services
 from .models import (
     BucketCredit,
     BucketDebt,
@@ -42,9 +44,12 @@ from .serializers import (
     DepositRefundSerializer,
     EmptyBucketReturnSerializer,
     LeaseBillingSerializer,
+    RedemptionLookupSerializer,
+    RedemptionRedeemSerializer,
     TicketAccountSerializer,
     TicketAdjustSerializer,
     TicketLogSerializer,
+    WaterCustomerSerializer,
     WaterProductConfigSerializer,
 )
 
@@ -70,16 +75,21 @@ class OwnedReadMixin:
         return qs.filter(**{self.owner_field: self.request.user})
 
 
-class WaterProductConfigViewSet(StaffWriteMixin, viewsets.ModelViewSet):
+class WaterProductConfigViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
     queryset = WaterProductConfig.objects.select_related('product').all()
     serializer_class = WaterProductConfigSerializer
-    filterset_fields = ['product', 'status']
+    filterset_fields = ['product', 'status', 'water_type']
+    search_fields = ['product__title']
 
 
-class TicketAccountViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class TicketAccountViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = TicketAccount.objects.select_related('user', 'product').all()
     serializer_class = TicketAccountSerializer
     filterset_fields = ['user', 'product', 'status']
+    search_fields = [
+        'ticket_no', 'user__username', 'user__first_name', 'user__last_name',
+        'user__email', 'user__admin_profile__phone',
+    ]
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
     def adjust(self, request, pk=None):
@@ -106,13 +116,14 @@ class TicketAccountViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
         return Response(services.account_diff(account))
 
 
-class TicketLogViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class TicketLogViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = TicketLog.objects.select_related('user', 'account').all()
     serializer_class = TicketLogSerializer
     filterset_fields = ['user', 'account', 'type', 'order_id']
+    search_fields = ['remark', 'user__username', 'user__first_name', 'user__last_name']
 
 
-class BucketDepositViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class BucketDepositViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = BucketDeposit.objects.select_related('user').all()
     serializer_class = BucketDepositSerializer
     filterset_fields = ['user', 'status', 'order_id']
@@ -160,13 +171,13 @@ class BucketDepositViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
         )
 
 
-class DepositLogViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class DepositLogViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = DepositLog.objects.select_related('user').all()
     serializer_class = DepositLogSerializer
     filterset_fields = ['user', 'type', 'status']
 
 
-class BucketCreditViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class BucketCreditViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = BucketCredit.objects.select_related('user', 'product').all()
     serializer_class = BucketCreditSerializer
     filterset_fields = ['user', 'product']
@@ -208,7 +219,7 @@ class BucketCreditViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
         })
 
 
-class BucketDebtViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class BucketDebtViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = BucketDebt.objects.select_related('user', 'store', 'product').all()
     serializer_class = BucketDebtSerializer
     filterset_fields = ['user', 'status', 'order_id', 'product']
@@ -225,7 +236,7 @@ class BucketDebtViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
         )
 
 
-class BucketLeaseCompanyViewSet(StaffWriteMixin, viewsets.ModelViewSet):
+class BucketLeaseCompanyViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
     queryset = BucketLeaseCompany.objects.all()
     serializer_class = BucketLeaseCompanySerializer
     filterset_fields = ['status']
@@ -252,10 +263,11 @@ class BucketLeaseCompanyViewSet(StaffWriteMixin, viewsets.ModelViewSet):
         )
 
 
-class BucketLeaseContractViewSet(StaffWriteMixin, viewsets.ModelViewSet):
+class BucketLeaseContractViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
     queryset = BucketLeaseContract.objects.select_related('lease_company').all()
     serializer_class = BucketLeaseContractSerializer
     filterset_fields = ['lease_company', 'status']
+    search_fields = ['contract_no', 'lease_company__company_name']
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
     def generate_billing(self, request, pk=None):
@@ -269,12 +281,16 @@ class BucketLeaseContractViewSet(StaffWriteMixin, viewsets.ModelViewSet):
         return Response(BucketLeaseBillingSerializer(billing).data)
 
 
-class BucketInstanceViewSet(viewsets.ReadOnlyModelViewSet):
+class BucketInstanceViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = BucketInstance.objects.select_related(
         'lease_company', 'lease_contract', 'product', 'store', 'customer',
     ).all()
     serializer_class = BucketInstanceSerializer
     filterset_fields = ['current_state', 'current_holder_type', 'lease_company', 'store', 'customer']
+    search_fields = [
+        'bucket_no', 'bucket_code', 'customer__username',
+        'customer__first_name', 'customer__last_name',
+    ]
 
     def get_permissions(self):
         if self.action in ('list', 'retrieve', 'logs', 'scan', 'return_empty'):
@@ -382,7 +398,7 @@ class BucketInstanceViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(BucketLifecycleLogSerializer(qs, many=True).data)
 
 
-class BucketLeaseBillingViewSet(viewsets.ReadOnlyModelViewSet):
+class BucketLeaseBillingViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = BucketLeaseBilling.objects.select_related('contract').all()
     serializer_class = BucketLeaseBillingSerializer
     filterset_fields = ['contract', 'status']
@@ -412,6 +428,162 @@ class BucketLeaseBillingViewSet(viewsets.ReadOnlyModelViewSet):
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(BucketLeaseBillingSerializer(billing).data)
+
+
+class WaterCustomerViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = WaterCustomerSerializer
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+        from water_delivery.models import DeliveryOrder
+
+        qs = User.objects.filter(
+            Q(water_ticket_accounts__isnull=False)
+            | Q(water_bucket_deposits__isnull=False)
+            | Q(water_deposit_logs__isnull=False)
+            | Q(water_bucket_debts__isnull=False)
+            | Q(water_bucket_credits__isnull=False)
+            | Q(water_delivery_orders__isnull=False)
+            | Q(water_ticket_verifies__isnull=False)
+            | Q(water_bucket_instances__isnull=False)
+        ).distinct().select_related('admin_profile').prefetch_related(
+            Prefetch(
+                'water_ticket_accounts',
+                queryset=TicketAccount.objects.select_related('product'),
+            ),
+            'water_bucket_deposits',
+            'water_deposit_logs',
+            'water_bucket_debts',
+            'water_bucket_credits',
+        ).annotate(
+            delivery_count=Count('water_delivery_orders', distinct=True),
+            last_delivery_at=Max('water_delivery_orders__created_at'),
+            last_order_sn=Subquery(
+                DeliveryOrder.objects.filter(user_id=OuterRef('pk'))
+                .order_by('-created_at')
+                .values('order_sn')[:1],
+            ),
+        )
+        keyword = (
+            self.request.query_params.get('keyword')
+            or self.request.query_params.get('q')
+            or self.request.query_params.get('search')
+            or ''
+        ).strip()
+        if keyword:
+            qs = qs.filter(
+                Q(username__icontains=keyword)
+                | Q(first_name__icontains=keyword)
+                | Q(last_name__icontains=keyword)
+                | Q(email__icontains=keyword)
+                | Q(admin_profile__phone__icontains=keyword)
+            )
+        return qs.order_by('-last_delivery_at', '-id')
+
+    @action(detail=True, methods=['get'], url_path='water')
+    def water(self, request, pk=None):
+        from water_delivery.models import DeliveryOrder, TicketVerify
+        from water_delivery.serializers import (
+            DeliveryOrderSerializer,
+            TicketVerifySerializer,
+        )
+
+        user = self.get_object()
+        accounts = TicketAccount.objects.filter(user=user).select_related('product')
+        deposits = BucketDeposit.objects.filter(user=user)
+        deposit_logs = DepositLog.objects.filter(user=user)
+        credits = BucketCredit.objects.filter(user=user).select_related('product')
+        debts = BucketDebt.objects.filter(user=user).select_related('store', 'product')
+        ticket_logs = TicketLog.objects.filter(user=user).select_related('account')[:50]
+        verifies = TicketVerify.objects.select_related(
+            'ticket_account__product', 'store', 'verify_by', 'delivery_order',
+        ).filter(user=user)[:30]
+        orders = DeliveryOrder.objects.select_related(
+            'store', 'delivery_man', 'vehicle', 'product', 'verify_record',
+        ).filter(user=user).order_by('-created_at')[:30]
+        buckets = BucketInstance.objects.select_related(
+            'product', 'store', 'lease_company',
+        ).filter(customer=user).order_by('-updated_at')[:50]
+        return Response({
+            'customer': WaterCustomerSerializer(user).data,
+            'deposit_balance': services.outstanding_deposit_count(user),
+            'accounts': TicketAccountSerializer(accounts, many=True).data,
+            'ticket_logs': TicketLogSerializer(ticket_logs, many=True).data,
+            'deposits': BucketDepositSerializer(deposits, many=True).data,
+            'deposit_logs': DepositLogSerializer(deposit_logs, many=True).data,
+            'credits': BucketCreditSerializer(credits, many=True).data,
+            'debts': BucketDebtSerializer(debts, many=True).data,
+            'verifies': TicketVerifySerializer(verifies, many=True).data,
+            'delivery_orders': DeliveryOrderSerializer(orders, many=True).data,
+            'buckets': BucketInstanceSerializer(buckets, many=True).data,
+        })
+
+
+class RedemptionLookupView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        serializer = RedemptionLookupSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        return Response(operations.redemption_lookup(serializer.validated_data['keyword']))
+
+
+class RedemptionRedeemView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def post(self, request):
+        serializer = RedemptionRedeemSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            record, created = operations.redeem_tickets(
+                account_id=data['ticket_account'],
+                buckets=data['verify_buckets'],
+                delivery_order_id=data.get('delivery_order'),
+                verify_type=data.get('verify_type'),
+                verify_code=data.get('verify_code', ''),
+                store_id=data.get('store'),
+                deposit_count=data.get('deposit_count'),
+                consume_vehicle_stock=data.get('consume_vehicle_stock', False),
+                bucket_nos=data.get('bucket_nos') or [],
+                operator=request.user,
+                remark=data.get('remark') or '后台核销',
+            )
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        from water_delivery.serializers import TicketVerifySerializer
+
+        record.ticket_account.refresh_from_db()
+        return Response(
+            {
+                'record': TicketVerifySerializer(record).data,
+                'account': TicketAccountSerializer(record.ticket_account).data,
+                'deposit_balance': services.outstanding_deposit_count(record.user),
+                'created': created,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class WaterReportView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        try:
+            data = operations.water_report(
+                request.query_params.get('start'),
+                request.query_params.get('end'),
+            )
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(data)
+
+
+class WaterReconcileView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        return Response(operations.bucket_reconciliation())
 
 
 class MyWaterSummaryView(APIView):

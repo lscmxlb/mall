@@ -12,11 +12,15 @@ from .models import (
     BucketLeaseCompany,
     BucketLeaseContract,
     BucketLifecycleLog,
+    DebtStatus,
     DepositLog,
+    DepositLogType,
+    DepositStatus,
     TicketAccount,
     TicketLog,
     WaterProductConfig,
 )
+from .user_helpers import user_display_name, user_phone
 
 
 class WaterProductConfigSerializer(serializers.ModelSerializer):
@@ -72,6 +76,144 @@ class TicketAccountSerializer(serializers.ModelSerializer):
             'total_buckets', 'used_buckets', 'remaining_buckets',
             'created_at', 'updated_at',
         ]
+
+
+class WaterCustomerSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    username = serializers.CharField(read_only=True)
+    name = serializers.SerializerMethodField()
+    phone = serializers.SerializerMethodField()
+    date_joined = serializers.DateTimeField(read_only=True)
+    delivery_count = serializers.IntegerField(read_only=True)
+    last_delivery_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    last_order_sn = serializers.CharField(read_only=True, allow_null=True)
+    accounts_count = serializers.SerializerMethodField()
+    accounts = serializers.SerializerMethodField()
+    remaining_buckets = serializers.SerializerMethodField()
+    prepaid_delivery_buckets = serializers.SerializerMethodField()
+    deposit_paid_buckets = serializers.SerializerMethodField()
+    deposit_refunded_buckets = serializers.SerializerMethodField()
+    deposit_remaining_buckets = serializers.SerializerMethodField()
+    deposit_paid_amount = serializers.SerializerMethodField()
+    pending_debt_buckets = serializers.SerializerMethodField()
+    pending_debt_amount = serializers.SerializerMethodField()
+    credit_available = serializers.SerializerMethodField()
+
+    def get_name(self, obj):
+        return user_display_name(obj)
+
+    def get_phone(self, obj):
+        return user_phone(obj)
+
+    def _accounts(self, obj):
+        return list(obj.water_ticket_accounts.all())
+
+    def _paid_deposits(self, obj):
+        return [
+            row for row in obj.water_bucket_deposits.all()
+            if row.status == DepositStatus.PAID
+        ]
+
+    def _refunded_buckets(self, obj):
+        return -sum(
+            row.bucket_count for row in obj.water_deposit_logs.all()
+            if row.type == DepositLogType.REFUND and row.bucket_count < 0
+        )
+
+    def _pending_debts(self, obj):
+        return [
+            row for row in obj.water_bucket_debts.all()
+            if row.status == DebtStatus.PENDING
+        ]
+
+    def get_accounts_count(self, obj):
+        return len(self._accounts(obj))
+
+    def get_accounts(self, obj):
+        accounts = sorted(
+            self._accounts(obj),
+            key=lambda row: (row.remaining_buckets, -row.pk),
+            reverse=True,
+        )
+        return [
+            {
+                'id': row.pk,
+                'ticket_no': row.ticket_no,
+                'product_id': row.product_id,
+                'product_name': row.product.title if row.product else '通用水票',
+                'remaining_buckets': row.remaining_buckets,
+                'status': row.status,
+                'status_display': row.get_status_display(),
+                'valid_end': row.valid_end,
+            }
+            for row in accounts
+        ]
+
+    def get_remaining_buckets(self, obj):
+        return sum(row.remaining_buckets for row in self._accounts(obj))
+
+    def get_prepaid_delivery_buckets(self, obj):
+        return sum(row.prepaid_delivery_buckets for row in self._accounts(obj))
+
+    def get_deposit_paid_buckets(self, obj):
+        return sum(row.deposit_count for row in self._paid_deposits(obj))
+
+    def get_deposit_refunded_buckets(self, obj):
+        return self._refunded_buckets(obj)
+
+    def get_deposit_remaining_buckets(self, obj):
+        return max(0, self.get_deposit_paid_buckets(obj) - self.get_deposit_refunded_buckets(obj))
+
+    def get_deposit_paid_amount(self, obj):
+        return str(sum(
+            (row.paid_amount for row in self._paid_deposits(obj)),
+            Decimal('0.00'),
+        ))
+
+    def get_pending_debt_buckets(self, obj):
+        return sum(row.debt_buckets for row in self._pending_debts(obj))
+
+    def get_pending_debt_amount(self, obj):
+        return str(sum(
+            (row.debt_amount for row in self._pending_debts(obj)),
+            Decimal('0.00'),
+        ))
+
+    def get_credit_available(self, obj):
+        return sum(
+            max(0, row.credit_total - row.credit_used)
+            for row in obj.water_bucket_credits.all()
+        )
+
+
+class RedemptionLookupSerializer(serializers.Serializer):
+    keyword = serializers.CharField()
+
+
+class RedemptionRedeemSerializer(serializers.Serializer):
+    ticket_account = serializers.IntegerField()
+    verify_buckets = serializers.IntegerField(min_value=1)
+    delivery_order = serializers.IntegerField(required=False, allow_null=True)
+    verify_type = serializers.ChoiceField(
+        choices=[(1, '网点自提'), (2, '上门配送')],
+        required=False,
+        allow_null=True,
+    )
+    verify_code = serializers.CharField(required=False, allow_blank=True, default='')
+    store = serializers.IntegerField(required=False, allow_null=True)
+    deposit_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0,
+    )
+    consume_vehicle_stock = serializers.BooleanField(required=False, default=False)
+    bucket_nos = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        required=False,
+        allow_empty=True,
+        default=list,
+    )
+    remark = serializers.CharField(
+        required=False, allow_blank=True, default='后台核销',
+    )
 
 
 class TicketLogSerializer(serializers.ModelSerializer):

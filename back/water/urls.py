@@ -11,9 +11,14 @@ from .views import (
     BucketLeaseContractViewSet,
     DepositLogViewSet,
     MyWaterSummaryView,
+    RedemptionLookupView,
+    RedemptionRedeemView,
     TicketAccountViewSet,
     TicketLogViewSet,
+    WaterCustomerViewSet,
     WaterProductConfigViewSet,
+    WaterReconcileView,
+    WaterReportView,
 )
 
 router = DefaultRouter()
@@ -28,7 +33,12 @@ router.register('lease-companies', BucketLeaseCompanyViewSet, basename='water-le
 router.register('lease-contracts', BucketLeaseContractViewSet, basename='water-lease-contract')
 router.register('buckets', BucketInstanceViewSet, basename='water-bucket')
 router.register('lease-billings', BucketLeaseBillingViewSet, basename='water-lease-billing')
+router.register('customers', WaterCustomerViewSet, basename='water-customer')
 
 urlpatterns = [
     path('my/summary/', MyWaterSummaryView.as_view(), name='water-my-summary'),
+    path('redemption/lookup/', RedemptionLookupView.as_view(), name='water-redemption-lookup'),
+    path('redemption/redeem/', RedemptionRedeemView.as_view(), name='water-redemption-redeem'),
+    path('reports/overview/', WaterReportView.as_view(), name='water-report-overview'),
+    path('reconcile/', WaterReconcileView.as_view(), name='water-reconcile'),
 ] + router.urls

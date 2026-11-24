@@ -601,12 +601,74 @@ const DebtsTab: React.FC = () => {
   );
 };
 
+const VerifyRecordsTab: React.FC = () => {
+  const [filters, setFilters] = useState<Record<string, any>>({});
+  const [reloadToken, setReloadToken] = useState(0);
+  const list = usePagedList(
+    (query) => apiClient.get('/water-delivery/ticket-verifies/', query),
+    listParams(filters),
+    reloadToken,
+  );
+
+  const columns = [
+    { title: 'ID', dataIndex: 'id', width: 70 },
+    { title: '客户', dataIndex: 'user_name', width: 140 },
+    { title: '水票账户', dataIndex: 'ticket_account', width: 100 },
+    { title: '核销方式', dataIndex: 'verify_type_display', width: 110 },
+    { title: '核销桶数', dataIndex: 'verify_buckets', width: 100 },
+    { title: '配送单', dataIndex: 'delivery_order', width: 100 },
+    { title: '核销码', dataIndex: 'verify_code', width: 130 },
+    { title: '核销门店', dataIndex: 'store', width: 100 },
+    { title: '核销人', dataIndex: 'verify_by_name', width: 110 },
+    { title: '核销时间', dataIndex: 'verify_time', width: 180 },
+  ];
+
+  return (
+    <div>
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Select
+          allowClear
+          style={{ width: 140 }}
+          placeholder="核销方式"
+          value={filters.verify_type}
+          onChange={(value) => setFilters((prev) => ({ ...prev, verify_type: value }))}
+        >
+          <Option value={1}>网点自提</Option>
+          <Option value={2}>上门配送</Option>
+        </Select>
+        <UserSelect
+          value={filters.user}
+          onChange={(value) => setFilters((prev) => ({ ...prev, user: value }))}
+          placeholder="按客户筛选"
+        />
+        <Button icon={<ReloadOutlined />} onClick={() => setReloadToken((v) => v + 1)}>刷新</Button>
+      </Space>
+      <Table
+        size="middle"
+        rowKey="id"
+        loading={list.loading}
+        columns={columns}
+        dataSource={list.rows}
+        scroll={{ x: 1200 }}
+        pagination={{
+          current: list.page,
+          pageSize: 20,
+          total: list.total,
+          showTotal: (total) => `共 ${total} 条`,
+          onChange: list.setPage,
+        }}
+      />
+    </div>
+  );
+};
+
 const WaterTickets: React.FC = () => (
   <Card title="水票与押金" bodyStyle={{ paddingTop: 8 }}>
     <Tabs
       items={[
         { key: 'accounts', label: '水票账户', children: <TicketAccountsTab /> },
         { key: 'logs', label: '水票流水', children: <TicketLogsTab /> },
+        { key: 'verify-records', label: '核销记录', children: <VerifyRecordsTab /> },
         { key: 'deposits', label: '押金单', children: <DepositsTab /> },
         { key: 'deposit-logs', label: '押金流水', children: <DepositLogsTab /> },
         { key: 'credits', label: '信用额度', children: <CreditsTab /> },

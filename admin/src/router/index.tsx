@@ -91,6 +91,13 @@ import StoreManagement from '../views/p2/StoreManagement';
 import WaterTickets from '../views/water/WaterTickets';
 import WaterBuckets from '../views/water/WaterBuckets';
 import WaterFinance from '../views/water/WaterFinance';
+import WaterVerify from '../views/water/WaterVerify';
+import WaterLogistics from '../views/water/WaterLogistics';
+import WaterRegions from '../views/water/WaterRegions';
+import WaterCustomers from '../views/water/WaterCustomers';
+import WaterReports from '../views/water/WaterReports';
+import WaterReconcile from '../views/water/WaterReconcile';
+import WaterPackages from '../views/water/WaterPackages';
 
 // Phase 3 P3 - 新增
 import DiyPageList from '../views/diy/DiyPageList';
@@ -310,6 +317,13 @@ const router = createBrowserRouter([
       { path: 'water/tickets', element: <WaterTickets /> },
       { path: 'water/buckets', element: <WaterBuckets /> },
       { path: 'water/finance', element: <WaterFinance /> },
+      { path: 'water/verify', element: <WaterVerify /> },
+      { path: 'water/packages', element: <WaterPackages /> },
+      { path: 'water/reconcile', element: <WaterReconcile /> },
+      { path: 'water/logistics', element: <WaterLogistics /> },
+      { path: 'water/regions', element: <WaterRegions /> },
+      { path: 'water/customers', element: <WaterCustomers /> },
+      { path: 'water/reports', element: <WaterReports /> },
       // Phase 3 P3 - 新增路由
       { path: 'diy-pages', element: <DiyPageList /> },
       { path: 'diy-pages/:id/edit', element: <DiyPageEditor /> },

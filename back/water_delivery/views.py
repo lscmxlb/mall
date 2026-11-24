@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
+from core.query_filters import QueryFilterMixin
 from regions.services import resolve_region
 
 from . import services
@@ -75,22 +76,25 @@ def _can_operate(user, order):
     return bool(man and order.delivery_man_id == man.pk)
 
 
-class LogisticsCompanyViewSet(StaffWriteMixin, viewsets.ModelViewSet):
+class LogisticsCompanyViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
     queryset = LogisticsCompany.objects.select_related('store').all()
     serializer_class = LogisticsCompanySerializer
     filterset_fields = ['status', 'store']
+    search_fields = ['company_name', 'contact_name', 'phone']
 
 
-class DeliveryManViewSet(StaffWriteMixin, viewsets.ModelViewSet):
+class DeliveryManViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
     queryset = DeliveryMan.objects.select_related('user', 'store').all()
     serializer_class = DeliveryManSerializer
     filterset_fields = ['store', 'status']
+    search_fields = ['name', 'phone', 'user__username']
 
 
-class VehicleViewSet(StaffWriteMixin, viewsets.ModelViewSet):
+class VehicleViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
     queryset = Vehicle.objects.select_related('company', 'store', 'current_driver').all()
     serializer_class = VehicleSerializer
     filterset_fields = ['company', 'store', 'status']
+    search_fields = ['plate_no', 'vehicle_name', 'company__company_name', 'current_driver__name']
 
     @action(detail=True, methods=['get'])
     def inventory(self, request, pk=None):
@@ -137,7 +141,7 @@ class VehicleViewSet(StaffWriteMixin, viewsets.ModelViewSet):
         return Response(VehicleRoutePointSerializer(points, many=True).data)
 
 
-class DeliveryOrderViewSet(viewsets.ModelViewSet):
+class DeliveryOrderViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = DeliveryOrder.objects.select_related(
         'user', 'order', 'store', 'region', 'delivery_man', 'vehicle', 'product',
         'verify_record',
@@ -145,7 +149,10 @@ class DeliveryOrderViewSet(viewsets.ModelViewSet):
     serializer_class = DeliveryOrderSerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = ['status', 'store', 'delivery_man', 'vehicle', 'region', 'delivery_type', 'user']
-    search_fields = ['order_sn', 'address_name', 'address_phone']
+    search_fields = [
+        'order_sn', 'address_name', 'address_phone',
+        'user__username', 'user__first_name', 'user__last_name',
+    ]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -318,27 +325,29 @@ class DeliveryOrderViewSet(viewsets.ModelViewSet):
         return Response(DeliveryOrderSerializer(qs, many=True).data)
 
 
-class DeliveryOrderManViewSet(viewsets.ReadOnlyModelViewSet):
+class DeliveryOrderManViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = DeliveryOrderMan.objects.select_related('order', 'delivery_man').all()
     serializer_class = DeliveryOrderManSerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = ['order', 'delivery_man']
 
 
-class TicketVerifyViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class TicketVerifyViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = TicketVerify.objects.select_related('user', 'ticket_account', 'store', 'verify_by').all()
     serializer_class = TicketVerifySerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = ['user', 'verify_type', 'store', 'delivery_order']
+    search_fields = ['verify_code', 'user__username', 'user__first_name', 'user__last_name']
 
 
-class DeliveryFloorFeeViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
+class DeliveryFloorFeeViewSet(QueryFilterMixin, OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
     queryset = DeliveryFloorFee.objects.select_related(
         'delivery', 'user', 'store', 'product', 'delivery_man',
     ).all()
     serializer_class = DeliveryFloorFeeSerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = ['status', 'delivery', 'user', 'store']
+    search_fields = ['delivery_order_sn', 'user__username', 'user__first_name', 'user__last_name']
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
     def pay(self, request, pk=None):
@@ -355,11 +364,12 @@ class DeliveryFloorFeeViewSet(OwnedReadMixin, viewsets.ReadOnlyModelViewSet):
         )
 
 
-class VehicleInventoryViewSet(viewsets.ReadOnlyModelViewSet):
+class VehicleInventoryViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = VehicleInventory.objects.select_related('vehicle').all()
     serializer_class = VehicleInventorySerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = ['vehicle', 'product_key']
+    search_fields = ['product_name', 'vehicle__plate_no']
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
     def adjust(self, request, pk=None):
@@ -380,10 +390,11 @@ class VehicleInventoryViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(VehicleInventorySerializer(row).data)
 
 
-class VehicleBucketReturnViewSet(viewsets.ModelViewSet):
+class VehicleBucketReturnViewSet(QueryFilterMixin, viewsets.ModelViewSet):
     queryset = VehicleBucketReturn.objects.select_related('vehicle', 'company', 'store').all()
     serializer_class = VehicleBucketReturnSerializer
     filterset_fields = ['vehicle', 'company', 'status']
+    search_fields = ['vehicle__plate_no', 'company__company_name', 'remark']
 
     def get_permissions(self):
         if self.action in ('list', 'retrieve'):
@@ -417,7 +428,7 @@ class VehicleBucketReturnViewSet(viewsets.ModelViewSet):
         return Response(VehicleBucketReturnSerializer(record).data)
 
 
-class VehicleIncomeLogViewSet(viewsets.ReadOnlyModelViewSet):
+class VehicleIncomeLogViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = VehicleIncomeLog.objects.select_related('vehicle', 'company').all()
     serializer_class = VehicleIncomeLogSerializer
     permission_classes = [IsAdminUser]
@@ -425,7 +436,7 @@ class VehicleIncomeLogViewSet(viewsets.ReadOnlyModelViewSet):
     ordering_fields = ['income_date', 'amount']
 
 
-class VehicleLocationViewSet(viewsets.ReadOnlyModelViewSet):
+class VehicleLocationViewSet(QueryFilterMixin, viewsets.ReadOnlyModelViewSet):
     queryset = VehicleLocation.objects.select_related('vehicle', 'driver').all()
     serializer_class = VehicleLocationSerializer
     permission_classes = [IsAuthenticated]
