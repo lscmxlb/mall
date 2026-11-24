@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Form, Input, Button, Select, Space, message, Checkbox, InputNumber, Alert, Image, Tabs, Upload,
+  Form, Input, Button, Select, Space, message, Checkbox, InputNumber, Alert, Image, Tabs, Upload, Tag,
 } from 'antd';
 import type { TabsProps } from 'antd';
 import {
@@ -71,6 +71,12 @@ const DETAIL_FIELDS = new Set([
   'origin', 'manufacturer', 'approval_number', 'batch_number',
 ]);
 
+const STATUS_META: Record<string, { label: string; color: string }> = {
+  draft: { label: '草稿', color: 'default' },
+  published: { label: '已发布', color: 'green' },
+  archived: { label: '已归档', color: 'orange' },
+};
+
 const ProductForm: React.FC = () => {
   const navigate = useNavigate();
   const params = useParams();
@@ -86,6 +92,7 @@ const ProductForm: React.FC = () => {
   const [waterConfigId, setWaterConfigId] = useState<number | null>(null);
 
   const hasSpecs = Form.useWatch('has_specs', form);
+  const watchStatus = Form.useWatch('status', form);
   const waterType = Form.useWatch('water_type', form);
   const bucketDeposit = Form.useWatch('is_bucket_deposit', form);
   const buyCount = Form.useWatch('buy_count', form);
@@ -348,85 +355,106 @@ const ProductForm: React.FC = () => {
       label: '基础信息',
       forceRender: true,
       children: (
-        <div style={{ paddingTop: 8 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
-            <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入产品标题' }]}>
-              <Input placeholder="请输入产品标题" />
-            </Form.Item>
-            <Form.Item name="status" label="状态" rules={[{ required: true, message: '请选择产品状态' }]}>
-              <Select placeholder="请选择状态">
-                <Option value="draft">草稿</Option>
-                <Option value="published">已发布</Option>
-                <Option value="archived">已归档</Option>
-              </Select>
-            </Form.Item>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
-            <Form.Item name="material_type" label="物料类型" rules={[{ required: true, message: '请选择物料类型' }]}>
-              <Select placeholder="请选择物料类型">
-                <Option value="raw">原材料</Option>
-                <Option value="semi">半成品</Option>
-                <Option value="finished">成品</Option>
-              </Select>
-            </Form.Item>
-            <Form.Item name="uom" label="计量单位" tooltip="库存/过账基本单位；采购等单据可录入其他单位并按换算折算">
-              <Select allowClear placeholder="默认 件">
-                {uoms.map((uom) => (
-                  <Option key={uom.id} value={uom.id}>{uom.name}（{uom.symbol}）</Option>
-                ))}
-              </Select>
-            </Form.Item>
-            <Form.Item name="has_specs" label="多规格" valuePropName="checked">
-              <Checkbox>启用多规格（SKU 组合，如颜色/尺码）</Checkbox>
-            </Form.Item>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 24 }}>
-            <Form.Item name="weight" label="重量（kg）">
-              <Input type="number" step="0.01" placeholder="请输入重量" />
-            </Form.Item>
-            <Form.Item name="dimensions" label="尺寸">
-              <Input placeholder="如：20x15x10cm" />
-            </Form.Item>
-            <Form.Item name="min_order_quantity" label="起购数量">
-              <InputNumber min={1} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="max_purchase_quantity" label="限购数量" tooltip="0 表示不限购">
-              <InputNumber min={0} style={{ width: '100%' }} />
-            </Form.Item>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
-            <Form.Item name="categories" label="分类">
-              <Select mode="multiple" placeholder="请选择分类" optionFilterProp="children">
-                {categories.map((category) => (
-                  <Option key={category.id} value={category.id}>{category.name}</Option>
-                ))}
-              </Select>
-            </Form.Item>
-            <Form.Item name="tags" label="标签">
-              <Select mode="multiple" placeholder="请选择标签" optionFilterProp="children">
-                {tags.map((tag) => (
-                  <Option key={tag.id} value={tag.id}>{tag.name}</Option>
-                ))}
-              </Select>
-            </Form.Item>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
-            <Form.Item name="is_featured" label="是否推荐" valuePropName="checked">
-              <Checkbox>推荐到首页</Checkbox>
-            </Form.Item>
-            {!isEditing && !hasSpecs && (
-              <Form.Item name="price" label="价格" rules={[{ required: true, message: '无规格商品必须填写价格' }]}>
-                <Input prefix={<DollarOutlined />} type="number" step="0.01" placeholder="默认 SKU 价格" />
+        <div>
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>基本信息</h3>
+              <span className="desc">商品标题、上架状态与计量方式</span>
+            </div>
+            <div className="form-grid">
+              <Form.Item
+                name="title"
+                label="标题"
+                style={{ gridColumn: 'span 2' }}
+                rules={[{ required: true, message: '请输入产品标题' }]}
+              >
+                <Input placeholder="请输入产品标题" />
               </Form.Item>
-            )}
+              <Form.Item name="status" label="状态" rules={[{ required: true, message: '请选择产品状态' }]}>
+                <Select placeholder="请选择状态">
+                  <Option value="draft">草稿</Option>
+                  <Option value="published">已发布</Option>
+                  <Option value="archived">已归档</Option>
+                </Select>
+              </Form.Item>
+              <Form.Item name="material_type" label="物料类型" rules={[{ required: true, message: '请选择物料类型' }]}>
+                <Select placeholder="请选择物料类型">
+                  <Option value="raw">原材料</Option>
+                  <Option value="semi">半成品</Option>
+                  <Option value="finished">成品</Option>
+                </Select>
+              </Form.Item>
+              <Form.Item name="uom" label="计量单位" tooltip="库存/过账基本单位；采购等单据可录入其他单位并按换算折算">
+                <Select allowClear placeholder="默认 件">
+                  {uoms.map((uom) => (
+                    <Option key={uom.id} value={uom.id}>{uom.name}（{uom.symbol}）</Option>
+                  ))}
+                </Select>
+              </Form.Item>
+              <Form.Item name="has_specs" label="多规格" valuePropName="checked">
+                <Checkbox>启用多规格（SKU 组合，如颜色/尺码）</Checkbox>
+              </Form.Item>
+            </div>
           </div>
 
-          <Form.Item label="特色图片" tooltip="展示在商品列表与详情页顶部；不上传则先使用图册首图">
-            <Space align="start">
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>规格与包装</h3>
+              <span className="desc">用于物流计费与下单数量限制</span>
+            </div>
+            <div className="form-grid cols-4">
+              <Form.Item name="weight" label="重量（kg）">
+                <Input type="number" step="0.01" placeholder="请输入重量" />
+              </Form.Item>
+              <Form.Item name="dimensions" label="尺寸">
+                <Input placeholder="如：20x15x10cm" />
+              </Form.Item>
+              <Form.Item name="min_order_quantity" label="起购数量">
+                <InputNumber min={1} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="max_purchase_quantity" label="限购数量" tooltip="0 表示不限购">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </div>
+          </div>
+
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>分类与推荐</h3>
+              <span className="desc">决定商品出现在哪些频道与货架</span>
+            </div>
+            <div className="form-grid cols-3">
+              <Form.Item name="categories" label="分类">
+                <Select mode="multiple" placeholder="请选择分类" optionFilterProp="children">
+                  {categories.map((category) => (
+                    <Option key={category.id} value={category.id}>{category.name}</Option>
+                  ))}
+                </Select>
+              </Form.Item>
+              <Form.Item name="tags" label="标签">
+                <Select mode="multiple" placeholder="请选择标签" optionFilterProp="children">
+                  {tags.map((tag) => (
+                    <Option key={tag.id} value={tag.id}>{tag.name}</Option>
+                  ))}
+                </Select>
+              </Form.Item>
+              <Form.Item name="is_featured" label="是否推荐" valuePropName="checked">
+                <Checkbox>推荐到首页</Checkbox>
+              </Form.Item>
+              {!isEditing && !hasSpecs && (
+                <Form.Item name="price" label="价格" rules={[{ required: true, message: '无规格商品必须填写价格' }]}>
+                  <Input prefix={<DollarOutlined />} type="number" step="0.01" placeholder="默认 SKU 价格" />
+                </Form.Item>
+              )}
+            </div>
+          </div>
+
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>商品主图</h3>
+              <span className="desc">展示在商品列表与详情页顶部；不上传则先使用图册首图</span>
+            </div>
+            <Space align="start" size={12}>
               <Upload accept="image/*" showUploadList={false} customRequest={handleUpload}>
                 <Button icon={<UploadOutlined />}>{featuredImageUrl ? '替换图片' : '上传图片'}</Button>
               </Upload>
@@ -437,10 +465,10 @@ const ProductForm: React.FC = () => {
                 </>
               )}
             </Space>
-          </Form.Item>
-          <Form.Item name="featured_image" hidden>
-            <InputNumber />
-          </Form.Item>
+            <Form.Item name="featured_image" hidden>
+              <InputNumber />
+            </Form.Item>
+          </div>
 
           {hasSpecs && !isEditing && (
             <Alert
@@ -457,91 +485,120 @@ const ProductForm: React.FC = () => {
       label: '商品详情',
       forceRender: true,
       children: (
-        <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start', paddingTop: 8 }}>
+        <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <Form.Item name="summary" label="商品卖点摘要">
-              <TextArea rows={2} maxLength={200} showCount placeholder="一句话卖点，展示在价格下方（可选）" />
-            </Form.Item>
-
-            <Form.Item
-              name="content"
-              label="图文详情"
-              rules={[{ validator: contentValidator }]}
-              extra="支持图片、文字、列表与链接；图片请用工具栏上传，小程序端会自动适配宽度。"
-            >
-              <RichTextEditor height={520} />
-            </Form.Item>
-
-            <Form.Item name="service_tags" label="服务保障" extra="最多 8 个，可自定义；新建商品默认带正品保证 / 快速配送 / 售后无忧"
-              rules={[{
-                validator: (_, value: string[]) => {
-                  const tags = (value || []).map((t) => (t || '').trim()).filter(Boolean);
-                  if (tags.length > 8) return Promise.reject(new Error('服务保障最多 8 个'));
-                  if (tags.some((t) => t.length > 20)) return Promise.reject(new Error('单个服务保障不超过 20 字'));
-                  return Promise.resolve();
-                },
-              }]}
-            >
-              <Select
-                mode="tags"
-                placeholder="选择或输入服务保障标签"
-                maxTagCount="responsive"
-                options={SERVICE_TAG_PRESETS.map((t) => ({ value: t, label: t }))}
-              />
-            </Form.Item>
-
-            <Form.Item name="params" label="商品参数" style={{ marginBottom: 24 }}
-              rules={[{
-                validator: (_, value: { name: string; value: string }[]) => {
-                  const rows = value || [];
-                  if (rows.length > 30) return Promise.reject(new Error('商品参数最多 30 条'));
-                  const emptyIndex = rows.findIndex((row) => !(row.name || '').trim());
-                  if (emptyIndex >= 0) return Promise.reject(new Error(`第 ${emptyIndex + 1} 条参数名不能为空`));
-                  if (rows.some((row) => (row.name || '').trim().length > 50)) {
-                    return Promise.reject(new Error('参数名不超过 50 字'));
-                  }
-                  if (rows.some((row) => (row.value || '').length > 500)) {
-                    return Promise.reject(new Error('参数值不超过 500 字'));
-                  }
-                  return Promise.resolve();
-                },
-              }]}
-            >
-              <ParamsEditor />
-            </Form.Item>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
-              <Form.Item name="origin" label="产地">
-                <Input maxLength={100} placeholder="如：广东 广州" />
+            <div className="form-section">
+              <div className="form-section-head">
+                <h3>卖点与图文</h3>
+                <span className="desc">详情页正文与价格下方的一句话卖点</span>
+              </div>
+              <Form.Item name="summary" label="商品卖点摘要">
+                <TextArea rows={2} maxLength={200} showCount placeholder="一句话卖点，展示在价格下方（可选）" />
               </Form.Item>
-              <Form.Item name="manufacturer" label="生产厂家">
-                <Input maxLength={200} placeholder="生产厂商名称" />
-              </Form.Item>
-              <Form.Item name="approval_number" label="批准文号">
-                <Input maxLength={100} placeholder="选填" />
-              </Form.Item>
-              <Form.Item name="batch_number" label="批号">
-                <Input maxLength={100} placeholder="选填" />
+
+              <Form.Item
+                name="content"
+                label="图文详情"
+                rules={[{ validator: contentValidator }]}
+                extra="支持图片、文字、列表与链接；图片请用工具栏上传，小程序端会自动适配宽度。"
+              >
+                <RichTextEditor height={520} />
               </Form.Item>
             </div>
 
-            <Form.Item label="商品视频" extra="视频在详情页参数区之后展示；上传失败时可粘贴视频 URL">
-              <Space.Compact style={{ width: '100%' }}>
-                <Form.Item name="video_url" noStyle>
-                  <Input placeholder="视频 URL（https://...）" />
-                </Form.Item>
-                <Upload accept="video/*" showUploadList={false} customRequest={handleVideoUpload}>
-                  <Button icon={<UploadOutlined />} loading={videoUploading}>上传视频</Button>
-                </Upload>
-              </Space.Compact>
-            </Form.Item>
+            <div className="form-section">
+              <div className="form-section-head">
+                <h3>服务与参数</h3>
+                <span className="desc">展示在详情页的服务承诺与规格参数表</span>
+              </div>
+              <Form.Item
+                name="service_tags"
+                label="服务保障"
+                extra="最多 8 个，可自定义；新建商品默认带正品保证 / 快速配送 / 售后无忧"
+                rules={[{
+                  validator: (_, value: string[]) => {
+                    const tags = (value || []).map((t) => (t || '').trim()).filter(Boolean);
+                    if (tags.length > 8) return Promise.reject(new Error('服务保障最多 8 个'));
+                    if (tags.some((t) => t.length > 20)) return Promise.reject(new Error('单个服务保障不超过 20 字'));
+                    return Promise.resolve();
+                  },
+                }]}
+              >
+                <Select
+                  mode="tags"
+                  placeholder="选择或输入服务保障标签"
+                  maxTagCount="responsive"
+                  options={SERVICE_TAG_PRESETS.map((t) => ({ value: t, label: t }))}
+                />
+              </Form.Item>
 
-            <Form.Item name="share_image_url" label="分享图 URL" tooltip="分享卡片使用的图片地址，选填">
-              <Input placeholder="https://..." />
-            </Form.Item>
+              <Form.Item
+                name="params"
+                label="商品参数"
+                rules={[{
+                  validator: (_, value: { name: string; value: string }[]) => {
+                    const rows = value || [];
+                    if (rows.length > 30) return Promise.reject(new Error('商品参数最多 30 条'));
+                    const emptyIndex = rows.findIndex((row) => !(row.name || '').trim());
+                    if (emptyIndex >= 0) return Promise.reject(new Error(`第 ${emptyIndex + 1} 条参数名不能为空`));
+                    if (rows.some((row) => (row.name || '').trim().length > 50)) {
+                      return Promise.reject(new Error('参数名不超过 50 字'));
+                    }
+                    if (rows.some((row) => (row.value || '').length > 500)) {
+                      return Promise.reject(new Error('参数值不超过 500 字'));
+                    }
+                    return Promise.resolve();
+                  },
+                }]}
+              >
+                <ParamsEditor />
+              </Form.Item>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-head">
+                <h3>产地与资质</h3>
+                <span className="desc">用于详情页背书与售后追溯，均为选填</span>
+              </div>
+              <div className="form-grid">
+                <Form.Item name="origin" label="产地">
+                  <Input maxLength={100} placeholder="如：广东 广州" />
+                </Form.Item>
+                <Form.Item name="manufacturer" label="生产厂家">
+                  <Input maxLength={200} placeholder="生产厂商名称" />
+                </Form.Item>
+                <Form.Item name="approval_number" label="批准文号">
+                  <Input maxLength={100} placeholder="选填" />
+                </Form.Item>
+                <Form.Item name="batch_number" label="批号">
+                  <Input maxLength={100} placeholder="选填" />
+                </Form.Item>
+              </div>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-head">
+                <h3>视频与分享</h3>
+                <span className="desc">视频在详情页参数区之后展示；分享图用于转发卡片</span>
+              </div>
+              <Form.Item label="商品视频" extra="上传失败时可粘贴视频 URL">
+                <Space.Compact style={{ width: '100%' }}>
+                  <Form.Item name="video_url" noStyle>
+                    <Input placeholder="视频 URL（https://...）" />
+                  </Form.Item>
+                  <Upload accept="video/*" showUploadList={false} customRequest={handleVideoUpload}>
+                    <Button icon={<UploadOutlined />} loading={videoUploading}>上传视频</Button>
+                  </Upload>
+                </Space.Compact>
+              </Form.Item>
+
+              <Form.Item name="share_image_url" label="分享图 URL" tooltip="分享卡片使用的图片地址，选填">
+                <Input placeholder="https://..." />
+              </Form.Item>
+            </div>
           </div>
 
-          <div style={{ position: 'sticky', top: 88 }}>
+          <div className="form-aside">
             <ProductPreview
               title={watchTitle}
               price={previewPrice}
@@ -560,68 +617,95 @@ const ProductForm: React.FC = () => {
       label: '水业务',
       forceRender: true,
       children: (
-        <div style={{ paddingTop: 8 }}>
+        <div>
           <Alert
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: 14 }}
             type="info"
             showIcon
-            message="水票/促销套餐商品需配置业务类型与买赠规则；押金、配送费在结算页自动计算。"
+            message="水票/促销套餐需配置买赠规则；押金与配送费在结算页自动计算，这里只定价格口径。"
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
-            <Form.Item name="water_type" label="业务类型">
-              <Select>
-                <Option value={0}>普通商品</Option>
-                <Option value={1}>水票</Option>
-                <Option value={2}>促销套餐</Option>
-                <Option value={3}>配送费</Option>
-              </Select>
-            </Form.Item>
-            <Form.Item name="allow_pickup" label="允许自提" valuePropName="checked">
-              <Checkbox>支持网点自提</Checkbox>
-            </Form.Item>
+
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>业务类型</h3>
+              <span className="desc">决定该商品在客户端的下单方式</span>
+            </div>
+            <div className="form-grid cols-3">
+              <Form.Item name="water_type" label="业务类型">
+                <Select>
+                  <Option value={0}>普通商品</Option>
+                  <Option value={1}>水票</Option>
+                  <Option value={2}>促销套餐</Option>
+                  <Option value={3}>配送费</Option>
+                </Select>
+              </Form.Item>
+              <Form.Item name="allow_pickup" label="允许自提" valuePropName="checked">
+                <Checkbox>支持网点自提</Checkbox>
+              </Form.Item>
+            </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
-            <Form.Item name="is_bucket_deposit" label="循环桶押金" valuePropName="checked">
-              <Checkbox>收取循环桶押金</Checkbox>
-            </Form.Item>
-            {bucketDeposit && (
-              <Form.Item name="deposit_price" label="单桶押金（元）">
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>押金与账期</h3>
+              <span className="desc">循环桶押金按桶收取，退桶时按单桶押金退回</span>
+            </div>
+            <div className="form-grid cols-3">
+              <Form.Item name="is_bucket_deposit" label="循环桶押金" valuePropName="checked">
+                <Checkbox>收取循环桶押金</Checkbox>
+              </Form.Item>
+              <Form.Item
+                name="deposit_price"
+                label="单桶押金（元）"
+                extra={bucketDeposit ? undefined : '开启「收取循环桶押金」后可填'}
+              >
+                <InputNumber min={0} precision={2} style={{ width: '100%' }} disabled={!bucketDeposit} />
+              </Form.Item>
+              <Form.Item name="credit_amount" label="固定信用额度（元）" tooltip="0 表示不授予">
                 <InputNumber min={0} precision={2} style={{ width: '100%' }} />
               </Form.Item>
-            )}
-            <Form.Item name="credit_amount" label="固定信用额度（元）" tooltip="0 表示不授予">
-              <InputNumber min={0} precision={2} style={{ width: '100%' }} />
-            </Form.Item>
+            </div>
           </div>
 
-          {(waterType === 1 || waterType === 2) && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 24 }}>
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>买赠规则</h3>
+              <span className="desc">
+                {waterType === 1 || waterType === 2 ? '按「买 N 赠 M」生成水票桶数' : '业务类型选择「水票 / 促销套餐」后可填'}
+              </span>
+            </div>
+            <div className="form-grid cols-4">
               <Form.Item name="buy_count" label="购买桶数">
-                <InputNumber min={0} style={{ width: '100%' }} />
+                <InputNumber min={0} style={{ width: '100%' }} disabled={!(waterType === 1 || waterType === 2)} />
               </Form.Item>
               <Form.Item name="give_buckets" label="赠送桶数">
-                <InputNumber min={0} style={{ width: '100%' }} />
+                <InputNumber min={0} style={{ width: '100%' }} disabled={!(waterType === 1 || waterType === 2)} />
               </Form.Item>
-              <Form.Item label="到账总桶数">
+              <Form.Item label="到账总桶数" extra="购买 + 赠送，自动计算">
                 <Input value={waterTotalBuckets} disabled />
               </Form.Item>
               <Form.Item name="expire_days" label="水票有效期（天）">
-                <InputNumber min={1} style={{ width: '100%' }} />
+                <InputNumber min={1} style={{ width: '100%' }} disabled={!(waterType === 1 || waterType === 2)} />
               </Form.Item>
             </div>
-          )}
+          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24 }}>
-            <Form.Item name="delivery_fee" label="单次配送费（元）" tooltip="0 表示免配送费">
-              <InputNumber min={0} precision={2} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="min_delivery_buckets" label="起送桶数" tooltip="0 表示不限制">
-              <InputNumber min={0} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="delivery_fee_once" label="配送费收取方式" valuePropName="checked">
-              <Checkbox>一单一程只收一次</Checkbox>
-            </Form.Item>
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>配送与起送</h3>
+              <span className="desc">配送费与起送桶数按订单中的该商品计</span>
+            </div>
+            <div className="form-grid cols-3">
+              <Form.Item name="delivery_fee" label="单次配送费（元）" tooltip="0 表示免配送费">
+                <InputNumber min={0} precision={2} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="min_delivery_buckets" label="起送桶数" tooltip="0 表示不限制">
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="delivery_fee_once" label="配送费收取方式" valuePropName="checked">
+                <Checkbox>一单一程只收一次</Checkbox>
+              </Form.Item>
+            </div>
           </div>
         </div>
       ),
@@ -631,9 +715,9 @@ const ProductForm: React.FC = () => {
       label: '规格库存',
       forceRender: true,
       children: (
-        <div style={{ paddingTop: 8 }}>
+        <div>
           <Alert
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: 14 }}
             type="info"
             showIcon
             message="价格为 SKU 粒度：在此维护价格/成本/编码；库存调整请到「仓库管理」操作。"
@@ -646,27 +730,17 @@ const ProductForm: React.FC = () => {
 
   return (
     <div>
-      <div
-        style={{
-          position: 'sticky',
-          top: 0,
-          zIndex: 10,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '12px 0',
-          marginBottom: 8,
-          background: '#fff',
-          borderBottom: '1px solid #f0f0f0',
-        }}
-      >
-        <Space>
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/products')}>返回</Button>
-          <h2 style={{ margin: 0 }}>{isEditing ? '编辑产品' : '新建产品'}</h2>
-        </Space>
-        <Button type="primary" loading={loading} onClick={() => form.submit()}>
-          {isEditing ? '保存修改' : '创建产品'}
-        </Button>
+      <div className="form-page-bar">
+        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/products')}>返回</Button>
+        <h2 className="bar-title">{isEditing ? '编辑产品' : '新建产品'}</h2>
+        {watchStatus && STATUS_META[watchStatus] ? (
+          <Tag color={STATUS_META[watchStatus].color}>{STATUS_META[watchStatus].label}</Tag>
+        ) : null}
+        <div className="bar-meta">
+          <Button type="primary" loading={loading} onClick={() => form.submit()}>
+            {isEditing ? '保存修改' : '创建产品'}
+          </Button>
+        </div>
       </div>
 
       <Form

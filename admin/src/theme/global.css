@@ -383,7 +383,63 @@ body {
   background: var(--surface);
 }
 
+/* ---------- 表单页骨架 ---------- */
+.form-page-bar {
+  position: sticky;
+  top: var(--header-height);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  margin-bottom: 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.form-page-bar .bar-title { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: 0.2px; }
+.form-page-bar .bar-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+.form-section {
+  padding: 2px 16px 14px;
+  margin-bottom: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.form-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 0 2px;
+}
+
+.form-section-head h3 { margin: 0; font-size: 14px; font-weight: 650; color: var(--text); }
+.form-section-head .desc { font-size: 12px; color: var(--text-3); }
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.form-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.form-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.form-grid .span-2 { grid-column: span 2; }
+
+.form-section .ant-form-item { margin-bottom: 14px; }
+.form-section .ant-form-item:last-child { margin-bottom: 0; }
+
+/* 右栏实时预览：吸附在吸顶操作栏之下，避免被盖住 */
+.form-aside {
+  position: sticky;
+  top: calc(var(--header-height) + 64px);
+}
+
 @media (max-width: 1200px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-global-search { width: 200px; }
+  .form-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
