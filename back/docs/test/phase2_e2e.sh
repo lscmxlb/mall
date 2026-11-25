@@ -277,7 +277,7 @@ ast_eq "可用库存 2" "2" "$(jget "$OUT/pd1.json" "['stock']")"
 req "流水 purchase_in" 200 "$OUT/mv.json" "${C[@]}" "$BASE/api/warehouse/movements/?biz_ref=$POCODE&biz_type=purchase_in"
 ast_eq "流水条数 1" "1" "$(jget "$OUT/mv.json" "['count']")"
 ast_eq "流水数量 2" "2" "$(jget "$OUT/mv.json" "['results'][0]['quantity']")"
-ast_eq "流水成本 5.50" "5.50" "$(jget "$OUT/mv.json" "['results'][0]['unit_cost']")"
+ast_eq "流水成本 5.5000" "5.5000" "$(jget "$OUT/mv.json" "['results'][0]['unit_cost']")"
 BODY=$(printf '{"items":[{"item_id":%s,"quantity":99}]}' "$ITEM_ID")
 req "超收→400" 400 "$OUT/over.json" -X POST "$BASE/api/purchase/orders/$POID/receive/" "${C[@]}" -d "$BODY"
 
@@ -586,7 +586,7 @@ ast_eq "会计初始化按种子隐藏" "NO" "$(mcheck route /finance/accounting
 ast_eq "采购管理目录含 供应商/采购单" "YES" "$(mcheck dirchild 采购管理 /partners /purchase/orders)"
 ast_eq "工作流目录含 审批中心/审批策略" "YES" "$(mcheck dirchild 工作流 /workflow/approvals /workflow/policies)"
 ast_eq "采购管理排序 10" "10" "$(mcheck sort 采购管理)"
-ast_eq "工作流排序 220" "220" "$(mcheck sort 工作流)"
+ast_eq "工作流排序 40（系统设置内）" "40" "$(mcheck sort 工作流)"
 ast_eq "权限键 采购/应付/审批/供应商" "YES" "$(mcheck keys purchase:order:view purchase:order:create purchase:order:confirm purchase:order:receive purchase:order:cancel purchase:order:delete purchase:order:update finance:payable:view finance:payable:pay partners:partner:view partners:partner:create partners:partner:update partners:partner:delete workflow:approval:view workflow:approval:approve workflow:approval:reject workflow:policy:view workflow:policy:create workflow:policy:update workflow:policy:delete)"
 
 STAMP=$(date +%s)
