@@ -1,10 +1,10 @@
 #!/bin/bash
 # P4-4 类目抽佣与结算单全链路 E2E（D8：费率解析 → 台账留痕 → 结算单聚合 → 状态机）
 #
-# 覆盖 9 组场景（共 155 断言）：
+# 覆盖 9 组场景（159 断言；种子环境含默认规则复用与还原校验）：
 #   0  预清理 + 用户重建（P4E4E 前缀：超管 + 买家，可重复执行）
 #   1  登录 + 权限门控（匿名 401 / 普通买家 403）
-#   2  抽佣规则 CRUD：默认规则冲突 400、父/子类目规则、非法费率 400、更新、删除
+#   2  抽佣规则 CRUD：种子默认规则复用（临时 2%，结束还原）、冲突 400、父/子类目规则、非法费率 400、更新、删除
 #   3  夹具：类目树（父/子）+ 4 入驻商 + 5 商品（甲乙丁自营）+ 归属 + 库存
 #   4  订单履约 → 台账留痕：类目链费率（子 5% / 父 10%）、商家覆盖费率（12%）、
 #      自营与未送达不计账；台账金额/佣金/费率快照契约
@@ -142,10 +142,42 @@ req "买家访问台账 403" 403 "$OUT/u_txn.json" "${UAUTH[@]}" "$BASE/api/sett
 req "买家建规则 403" 403 "$OUT/u_rule.json" "${UAUTH[@]}" -X POST "$BASE/api/settlement/commission-rules/" -d '{"name":"x","rate":"0.01"}'
 
 echo "== 2. 抽佣规则 CRUD =="
-# 默认规则（无类目）
-req "创建默认规则" 201 "$OUT/rule0.json" "${AUTH[@]}" -X POST "$BASE/api/settlement/commission-rules/" -d '{"name":"P4E4E 默认规则","rate":"0.02"}'
-R0_ID=$(jget "$OUT/rule0.json" "['id']")
+# 默认规则（无类目）：种子里已有「种子·全场默认 5%」时复用之（临时改 2%，退出时还原原费率），无种子时新建
+req "预检规则列表" 200 "$OUT/rule_pre.json" "${AUTH[@]}" "$BASE/api/settlement/commission-rules/"
+DEFAULT_RULE=$("$PY" -c "
+import json
+rows = json.load(open('$OUT/rule_pre.json'))
+d = next((r for r in rows if r.get('category') is None), None)
+print('%s|%s|%s' % (d['id'], d['name'], d['rate']) if d else '')
+" 2>/dev/null)
+if [ -n "$DEFAULT_RULE" ]; then
+  R0_REUSED=1
+  R0_ID=${DEFAULT_RULE%%|*}
+  R0_REST=${DEFAULT_RULE#*|}
+  R0_NAME=${R0_REST%%|*}
+  R0_RATE=${R0_REST##*|}
+  R0_BODY=$("$PY" -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"rate":"0.02"}))' "$R0_NAME")
+  req "复用种子默认规则(临时 2%)" 200 "$OUT/rule0.json" "${AUTH[@]}" -X PUT "$BASE/api/settlement/commission-rules/$R0_ID/" -d "$R0_BODY"
+  # 退出时还原种子默认规则（正常结束与中途失败都还原；cleanup 删除测试用户后 token 失效，
+  # 故成功路径在 §9 cleanup 之前调用，trap 只兜底异常退出）
+  restore_default_rule(){
+    if [ "${R0_RESTORED:-0}" = "1" ]; then
+      return 0
+    fi
+    "$PY" -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"rate":sys.argv[2]}))' "$R0_NAME" "$R0_RATE" > "$OUT/rule0_restore.json" 2>/dev/null
+    curl -s -o /dev/null -X PUT "$BASE/api/settlement/commission-rules/$R0_ID/" \
+      -H "$H" -H "Authorization: Token $ATOKEN" -H "$J" -d @"$OUT/rule0_restore.json" || true
+    R0_RESTORED=1
+    :
+  }
+  trap restore_default_rule EXIT
+else
+  R0_REUSED=0
+  req "创建默认规则" 201 "$OUT/rule0.json" "${AUTH[@]}" -X POST "$BASE/api/settlement/commission-rules/" -d '{"name":"P4E4E 默认规则","rate":"0.02"}'
+  R0_ID=$(jget "$OUT/rule0.json" "['id']")
+fi
 ast_eq "默认规则 category 空" "None" "$(jget "$OUT/rule0.json" "['category']")"
+ast_eq "默认规则费率 0.02" "0.0200" "$(jget "$OUT/rule0.json" "['rate']")"
 # 重复默认规则 → 400
 req "重复默认规则 400" 400 "$OUT/rule0d.json" "${AUTH[@]}" -X POST "$BASE/api/settlement/commission-rules/" -d '{"name":"P4E4E 默认规则2","rate":"0.03"}'
 ast_eq "报默认规则已存在" "True" "$(jhas "$OUT/rule0d.json" '默认')"
@@ -428,6 +460,12 @@ req "删除己 400(台账)" 400 "$OUT/d_m6.json" "${AUTH[@]}" -X DELETE "$BASE/a
 ast_eq "报存在台账" "True" "$(jhas "$OUT/d_m6.json" '结算台账')"
 
 echo "== 9. 终清理与核验 =="
+# 先还原种子默认规则（此时超管 token 仍有效；cleanup 会删除测试用户使 token 失效）
+if [ "${R0_REUSED:-0}" = "1" ]; then
+  restore_default_rule
+  req "种子默认规则回读" 200 "$OUT/rule0_restore_check.json" "${AUTH[@]}" "$BASE/api/settlement/commission-rules/$R0_ID/"
+  ast_eq "种子默认规则费率已还原" "$R0_RATE" "$(jget "$OUT/rule0_restore_check.json" "['rate']")"
+fi
 cleanup_all
 REMAIN=$("$PY" "$BACK_DIR/manage.py" shell -c "
 from django.contrib.auth import get_user_model

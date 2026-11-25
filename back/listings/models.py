@@ -112,3 +112,79 @@ class DouyinListing(models.Model):
 
     def __str__(self):
         return f'{self.product.title}（{self.get_status_display()}）'
+
+
+class WechatChannelsListing(models.Model):
+    """视频号渠道商品（D11/D15）：一种渠道一张 listing 表，挂 SPU。
+
+    同步与上架/下架经 service_plugins 的 wechat_channels 渠道插件；
+    external_id/external_status 为视频号侧标识与状态快照，本表 status 为本地镜像。
+    """
+    STATUS_CHOICES = [
+        ('on_sale', '在售'),
+        ('off_sale', '下架'),
+    ]
+
+    product = models.OneToOneField(
+        'products.Product', on_delete=models.CASCADE,
+        related_name='wechat_channels_listing', verbose_name='商品（SPU）',
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='off_sale', verbose_name='视频号状态（本地镜像）',
+    )
+    external_id = models.CharField(
+        max_length=64, blank=True, default='', db_index=True, verbose_name='视频号商品ID',
+    )
+    external_status = models.CharField(
+        max_length=32, blank=True, default='', verbose_name='视频号平台状态快照',
+    )
+    last_synced_at = models.DateTimeField(null=True, blank=True, verbose_name='最近同步时间')
+    sync_message = models.CharField(max_length=255, blank=True, default='', verbose_name='同步信息')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        verbose_name = '视频号渠道商品'
+        verbose_name_plural = '视频号渠道商品'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.product.title}（{self.get_status_display()}）'
+
+
+class XiaohongshuListing(models.Model):
+    """小红书渠道商品（D11/D15）：一种渠道一张 listing 表，挂 SPU。
+
+    同步与上架/下架经 service_plugins 的 xiaohongshu 渠道插件；
+    external_id/external_status 为小红书侧标识与状态快照，本表 status 为本地镜像。
+    """
+    STATUS_CHOICES = [
+        ('on_sale', '在售'),
+        ('off_sale', '下架'),
+    ]
+
+    product = models.OneToOneField(
+        'products.Product', on_delete=models.CASCADE,
+        related_name='xiaohongshu_listing', verbose_name='商品（SPU）',
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='off_sale', verbose_name='小红书状态（本地镜像）',
+    )
+    external_id = models.CharField(
+        max_length=64, blank=True, default='', db_index=True, verbose_name='小红书商品ID',
+    )
+    external_status = models.CharField(
+        max_length=32, blank=True, default='', verbose_name='小红书平台状态快照',
+    )
+    last_synced_at = models.DateTimeField(null=True, blank=True, verbose_name='最近同步时间')
+    sync_message = models.CharField(max_length=255, blank=True, default='', verbose_name='同步信息')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        verbose_name = '小红书渠道商品'
+        verbose_name_plural = '小红书渠道商品'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.product.title}（{self.get_status_display()}）'
