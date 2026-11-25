@@ -158,6 +158,12 @@ const OrderDetail: React.FC = () => {
       key: 'product_name',
     },
     {
+      title: '基础水种',
+      key: 'base_product',
+      render: (_: unknown, record: any) =>
+        record.base_product?.title || record.water_snapshot?.base_product_name || '-',
+    },
+    {
       title: 'SKU编码',
       dataIndex: 'sku_code',
       key: 'sku_code',

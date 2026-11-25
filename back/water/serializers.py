@@ -25,12 +25,14 @@ from .user_helpers import user_display_name, user_phone
 
 class WaterProductConfigSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.title', read_only=True)
+    base_product_name = serializers.CharField(source='base_product.title', read_only=True, default='')
     water_type_display = serializers.CharField(source='get_water_type_display', read_only=True)
 
     class Meta:
         model = WaterProductConfig
         fields = [
-            'id', 'product', 'product_name', 'water_type', 'water_type_display',
+            'id', 'product', 'product_name', 'base_product', 'base_product_name',
+            'water_type', 'water_type_display',
             'is_bucket_deposit', 'deposit_price', 'buy_count', 'give_buckets',
             'total_buckets', 'expire_days', 'delivery_fee', 'delivery_fee_once',
             'min_delivery_buckets', 'credit_amount', 'allow_pickup',
@@ -42,11 +44,32 @@ class WaterProductConfigSerializer(serializers.ModelSerializer):
         water_type = attrs.get(
             'water_type', getattr(self.instance, 'water_type', 0),
         )
+        product = attrs.get('product', getattr(self.instance, 'product', None))
+        base_product = attrs.get(
+            'base_product', getattr(self.instance, 'base_product', None),
+        )
         buy_count = attrs.get('buy_count', getattr(self.instance, 'buy_count', 0))
         give_buckets = attrs.get(
             'give_buckets', getattr(self.instance, 'give_buckets', 0),
         )
         attrs['total_buckets'] = buy_count + give_buckets
+        if water_type == 2:
+            if base_product is None:
+                raise serializers.ValidationError({'base_product': '促销套餐必须归属基础水种'})
+            if product is not None and base_product.pk == product.pk:
+                raise serializers.ValidationError({'base_product': '基础水种不能是套餐自身'})
+            base_config = WaterProductConfig.objects.filter(product=base_product).first()
+            if base_config is None or base_config.water_type != 1:
+                raise serializers.ValidationError({'base_product': '归属商品必须是水票类基础水种'})
+        else:
+            attrs['base_product'] = None
+            was_base = self.instance is not None and self.instance.water_type == 1
+            if was_base and water_type != 1 and product is not None and WaterProductConfig.objects.filter(
+                base_product=product,
+            ).exclude(pk=self.instance.pk).exists():
+                raise serializers.ValidationError({
+                    'water_type': '已有促销套餐归属该基础水种，不能改为非水票类型',
+                })
         if attrs.get('deposit_price', 0) is not None and attrs.get('deposit_price', 0) < 0:
             raise serializers.ValidationError({'deposit_price': '单桶押金不能为负'})
         if attrs.get('delivery_fee', 0) is not None and attrs.get('delivery_fee', 0) < 0:

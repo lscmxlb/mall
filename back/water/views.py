@@ -86,7 +86,7 @@ class OwnedReadMixin:
 
 
 class WaterProductConfigViewSet(QueryFilterMixin, StaffWriteMixin, viewsets.ModelViewSet):
-    queryset = WaterProductConfig.objects.select_related('product').all()
+    queryset = WaterProductConfig.objects.select_related('product', 'base_product').all()
     serializer_class = WaterProductConfigSerializer
     filterset_fields = ['product', 'status', 'water_type']
     search_fields = ['product__title']

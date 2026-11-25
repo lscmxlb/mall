@@ -28,6 +28,13 @@ WRITABLE_FIELDS = (
 )
 
 
+def _base_product_for(product):
+    if product is None:
+        return None
+    config = WaterProductConfig.objects.filter(product=product).first()
+    return config.ticket_product if config else product
+
+
 def _infer_buckets(order, product):
     item = order.items.filter(product=product).first() if product else None
     if item is None:
@@ -74,10 +81,8 @@ def prepare_water_order(order, *, actor=None, **data):
         if field in data and data[field] is not None:
             setattr(detail, field, data[field])
     if detail.product is None:
-        detail.product = (
-            order.items.select_related('product').first().product
-            if order.items.exists() else None
-        )
+        first_item = order.items.filter(product__isnull=False).select_related('product').first()
+        detail.product = first_item.product if first_item else None
     paid, total = _infer_buckets(order, detail.product)
     if not detail.total_buckets:
         detail.total_buckets = total or paid
@@ -105,6 +110,14 @@ def _ensure_tickets(order, targets):
             config = WaterProductConfig.objects.filter(product=item.product, status=True).first()
             if config is None or config.water_type == 3:
                 continue
+            base_product = config.base_product or item.product
+            if base_product is None:
+                continue
+            base_config = (
+                config if base_product.pk == item.product_id
+                else WaterProductConfig.objects.filter(product=base_product).first()
+            )
+            valid_days = (base_config or config).expire_days
             quantity = item.quantity or 1
             paid_buckets = max(config.buy_count, config.total_buckets - config.give_buckets) * quantity
             gift_buckets = config.give_buckets * quantity
@@ -114,17 +127,17 @@ def _ensure_tickets(order, targets):
                 if total_buckets:
                     amount = item.total_price * Decimal(paid_buckets) / Decimal(total_buckets)
                 water_services.buy_ticket(
-                    order.user, item.product, paid_buckets, order_id=target.pk,
-                    amount=amount, valid_days=config.expire_days, source_id=item.pk,
+                    order.user, base_product, paid_buckets, order_id=target.pk,
+                    amount=amount, valid_days=valid_days, source_id=item.pk,
                 )
             if gift_buckets > 0:
                 water_services.gift_ticket(
-                    order.user, item.product, gift_buckets, order_id=target.pk,
+                    order.user, base_product, gift_buckets, order_id=target.pk,
                     remark=f'订单 {target.order_number} 买赠', source_id=item.pk,
                 )
             if spreader is not None and paid_buckets > 0:
                 distribution_services.apply_order_commission(
-                    spreader, item.product,
+                    spreader, base_product,
                     buckets=paid_buckets,
                     base_amount=item.total_price,
                     is_new=is_new,
@@ -157,6 +170,7 @@ def _create_delivery_for_detail(detail, order):
     district = detail.district or (mall.district if mall else '')
     address_detail = detail.address_detail or (mall.detail if mall else '')
     product_name = detail.product.title if detail.product else ''
+    delivery_product = _base_product_for(detail.product)
     delivery = DeliveryOrder.objects.create(
         order_sn=delivery_services.generate_order_sn(),
         user=order.user,
@@ -183,8 +197,8 @@ def _create_delivery_for_detail(detail, order):
         status=DeliveryStatus.PENDING,
         deposit_amount=detail.deposit_amount,
         total_amount=order.final_amount,
-        product=detail.product,
-        product_name=product_name,
+        product=delivery_product,
+        product_name=delivery_product.title if delivery_product else product_name,
         floor=detail.floor,
         has_elevator=detail.has_elevator,
         remark=detail.remark,

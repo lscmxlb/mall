@@ -28,7 +28,8 @@ from distribution.models import (
 from distribution.services import available_balance
 from legacy_migration.models import LegacyIdMap
 from legacy_migration.services import (
-    ImportContext, _as_date, _as_decimal, _as_dt, _as_int, import_water_ledgers,
+    ImportContext, _as_date, _as_decimal, _as_dt, _as_int, _import_product_configs,
+    import_water_ledgers,
 )
 from legacy_migration.sql_dump import load_dump
 from orders.models import (
@@ -36,13 +37,14 @@ from orders.models import (
 )
 from products.models import GoodsSpecType, GoodsSpecValue, Product, ProductImage, Sku
 from regions.models import Region, RegionStore
+from roles.services import default_org
 from stored_card.models import StoredCardFace
 from store.models import Store
 from users.models import UserAddress
 from users.models_p1 import UserIntegralLog
 from water.models import (
     BucketDeposit, BucketInstance, BucketLifecycleLog, BucketState, HolderType,
-    TicketAccount,
+    TicketAccount, WaterProductConfig,
 )
 from water_delivery.models import (
     DeliveryMan, DeliveryOrder, DeliveryOrderMan, LogisticsCompany, Vehicle,
@@ -755,6 +757,52 @@ def _payment_method(value):
     }.get(raw, 'cod')
 
 
+def _link_water_base_products(ctx, product_rows, config_rows):
+    """旧库 base_product_id 表示促销套餐归属的基础水种；水票/押金/配送/佣金按基础水种归集。"""
+    base_map = {}
+    base_ids = set()
+    for row in product_rows:
+        base_id = _as_int(row.get('base_product_id'))
+        if base_id <= 0:
+            continue
+        product = ctx.product(_as_int(row.get('id')))
+        base = ctx.product(base_id) or _existing('products.product', base_id, Product)
+        if product is None or base is None or product.pk == base.pk:
+            ctx.fail('water.product_config', row.get('id'), f'基础商品 {base_id} 未映射或自引用')
+            continue
+        base_map[product.pk] = base
+        base_ids.add(base.pk)
+        config, _ = WaterProductConfig.objects.get_or_create(
+            product=product, defaults={'water_type': 2, 'status': True},
+        )
+        changed = []
+        if config.water_type != 2:
+            config.water_type = 2
+            changed.append('water_type')
+        if config.base_product_id != base.pk:
+            config.base_product = base
+            changed.append('base_product')
+        if changed:
+            config.save(update_fields=changed + ['updated_at'])
+        ctx.bump('product_configs', 'updated')
+    for row in config_rows:
+        product = ctx.product(_as_int(row.get('product_id')))
+        if product is None or product.pk in base_map:
+            continue
+        config = WaterProductConfig.objects.filter(product=product).first()
+        if config is not None and config.water_type == 0:
+            config.water_type = 1
+            config.save(update_fields=['water_type', 'updated_at'])
+    for base_id in base_ids:
+        config, created = WaterProductConfig.objects.get_or_create(
+            product_id=base_id, defaults={'water_type': 1, 'status': True},
+        )
+        if not created and config.water_type == 0:
+            config.water_type = 1
+            config.save(update_fields=['water_type', 'updated_at'])
+    ctx._base_product_map = base_map
+
+
 def _import_orders(ctx, rows, cart_rows):
     channel, _ = Channel.objects.get_or_create(
         code='legacy-migration', defaults={'name': '旧系统迁移', 'is_active': True},
@@ -762,6 +810,7 @@ def _import_orders(ctx, rows, cart_rows):
     cart_by_order = defaultdict(list)
     for row in cart_rows:
         cart_by_order[_as_int(row.get('oid'))].append(row)
+    org = default_org()
 
     for row in rows:
         legacy_id = row.get('id')
@@ -781,6 +830,7 @@ def _import_orders(ctx, rows, cart_rows):
             'order_number': order_number,
             'status': _order_status(row),
             'order_type': 'product',
+            'org': org,
             'total_amount': total,
             'discount_amount': discount,
             'final_amount': paid,
@@ -870,46 +920,79 @@ def _import_orders(ctx, rows, cart_rows):
             ctx.bump('order_items', 'skipped')
 
 
+def _water_snapshot(product):
+    if product is None:
+        return {}
+    config = WaterProductConfig.objects.filter(product=product).first()
+    if config is None:
+        return {}
+    base = config.base_product or product
+    base_config = config
+    if base.pk != product.pk:
+        base_config = WaterProductConfig.objects.filter(product=base).first() or config
+    return {
+        'water_type': config.water_type,
+        'base_product_id': base.pk,
+        'base_product_name': base.title,
+        'buy_count': config.buy_count,
+        'give_buckets': config.give_buckets,
+        'total_buckets': config.total_buckets,
+        'expire_days': base_config.expire_days,
+        'is_bucket_deposit': base_config.is_bucket_deposit,
+        'deposit_price': str(base_config.deposit_price),
+        'delivery_fee': str(base_config.delivery_fee),
+        'delivery_fee_once': base_config.delivery_fee_once,
+        'min_delivery_buckets': base_config.min_delivery_buckets,
+        'allow_pickup': base_config.allow_pickup,
+        'source': 'legacy_import',
+    }
+
+
 def _import_order_item(ctx, order, row, order_created):
     product_id = _as_int(row.get('product_id'))
-    product = _existing('products.product', product_id, Product)
-    if product is None:
-        ctx.bump('order_items', 'skipped')
-        ctx.fail('orders.order_item', row.get('id'), f'商品 {product_id} 未映射')
-        return
+    product = ctx.product(product_id) or _existing('products.product', product_id, Product)
     cart = _json_value(row.get('cart_info'), {})
     attr = cart.get('attrInfo') or {}
     attr_id = _as_int(attr.get('id'))
-    sku = ctx.sku_map.get((product_id, attr_id))
-    if sku is None:
+    sku = (getattr(ctx, 'sku_map', None) or {}).get((product_id, attr_id)) if product is not None else None
+    if sku is None and product is not None:
         sku = Sku.objects.filter(product=product).order_by('id').first()
-    if sku is None:
-        ctx.bump('order_items', 'skipped')
-        ctx.fail('orders.order_item', row.get('id'), f'商品 {product_id} 无 SKU')
-        return
+    if product is None:
+        ctx.fail('orders.order_item', row.get('id'), f'商品 {product_id} 未映射，按快照保留')
+    elif sku is None:
+        ctx.fail('orders.order_item', row.get('id'), f'商品 {product_id} 无 SKU，按快照保留')
     quantity = _as_int(row.get('cart_num'), 1)
-    unit_price = _as_decimal(cart.get('pay_price') or attr.get('price') or sku.price, '0')
+    fallback_price = sku.price if sku is not None else Decimal('0')
+    unit_price = _as_decimal(cart.get('pay_price') or attr.get('price') or fallback_price, '0')
     total_price = _as_decimal(cart.get('sum_price'), '0')
     if total_price <= 0:
         total_price = unit_price * quantity
+    product_info = attr.get('productInfo') if isinstance(attr.get('productInfo'), dict) else {}
+    base_product = None
+    if product is not None:
+        base_product = getattr(ctx, '_base_product_map', {}).get(product.pk)
     defaults = {
         'order': order,
         'product': product,
         'sku': sku,
+        'base_product': base_product,
         'quantity': max(quantity, 0),
         'uom': None,
         'qty_entered': quantity,
         'qty_converted': quantity,
         'unit_price': unit_price,
         'total_price': total_price,
-        'sku_code': sku.code,
+        'sku_code': _trunc(sku.code if sku is not None else '', 100),
         'specs_snapshot': {
             'suk': attr.get('suk', ''),
             'attr_id': attr_id,
             'product_attr_unique': cart.get('product_attr_unique', ''),
+            'legacy_product_id': product_id,
+            'product_attr': attr.get('attr', '') or '',
         },
-        'product_name': _trunc(attr.get('productInfo', {}).get('store_name') if isinstance(attr.get('productInfo'), dict) else '', 200, product.title),
+        'product_name': _trunc(product_info.get('store_name'), 200, product.title if product else f'旧商品 {product_id}'),
         'product_image': _media_url(attr.get('image') or '')[:500],
+        'water_snapshot': _water_snapshot(product),
     }
     item = _upsert(
         ctx, 'order_items', 'orders.order_item', row.get('id'), OrderItem, defaults,
@@ -1859,6 +1942,8 @@ def import_legacy_full(dump_path, *, strict=False, dry_run=False):
             data.get('eb_water_ticket_account', []),
             data.get('eb_water_bucket_deposit', []),
             data.get('eb_water_ticket_verify', []),
+            data.get('eb_store_order', []),
+            data.get('eb_store_order_cart_info', []),
         ))
         _import_wechat_bindings(ctx, data.get('eb_wechat_user', []))
         _import_addresses(ctx, data.get('eb_user_address', []))
@@ -1872,6 +1957,10 @@ def import_legacy_full(dump_path, *, strict=False, dry_run=False):
         )
         _link_product_categories(ctx, data.get('eb_store_product_cate', []))
         _ensure_missing_products(ctx, data.get('eb_water_ticket_account', []))
+        _import_product_configs(ctx, data.get('eb_water_product_config', []))
+        _link_water_base_products(
+            ctx, data.get('eb_store_product', []), data.get('eb_water_product_config', []),
+        )
         _import_companies(ctx, data.get('eb_logistics_company', []))
         _import_delivery_men(ctx, data.get('eb_water_delivery_man', []))
         _import_vehicles(ctx, data.get('eb_vehicle', []))

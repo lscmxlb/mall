@@ -42,6 +42,7 @@ interface ProductFormData {
   params?: { name: string; value: string }[];
   service_tags?: string[];
   water_type?: number;
+  base_product?: number;
   is_bucket_deposit?: boolean;
   deposit_price?: number;
   buy_count?: number;
@@ -55,7 +56,7 @@ interface ProductFormData {
 }
 
 const WATER_BUSINESS_FIELDS = new Set([
-  'water_type', 'is_bucket_deposit', 'deposit_price', 'buy_count', 'give_buckets',
+  'water_type', 'base_product', 'is_bucket_deposit', 'deposit_price', 'buy_count', 'give_buckets',
   'expire_days', 'delivery_fee', 'delivery_fee_once', 'min_delivery_buckets',
   'credit_amount', 'allow_pickup',
 ]);
@@ -90,6 +91,23 @@ const ProductForm: React.FC = () => {
   const [activeTab, setActiveTab] = useState('basic');
   const [videoUploading, setVideoUploading] = useState(false);
   const [waterConfigId, setWaterConfigId] = useState<number | null>(null);
+  const [waterConfigs, setWaterConfigs] = useState<any[]>([]);
+
+  useEffect(() => {
+    waterProductConfigApi.list({ page_size: 200 })
+      .then((res: any) => {
+        const body = res.data;
+        setWaterConfigs(Array.isArray(body) ? body : body?.results || []);
+      })
+      .catch(() => setWaterConfigs([]));
+  }, []);
+
+  const baseProductOptions = useMemo(
+    () => waterConfigs
+      .filter((item: any) => item.water_type === 1 && String(item.product) !== String(params.id))
+      .map((item: any) => ({ value: item.product, label: item.product_name || `#${item.product}` })),
+    [waterConfigs, params.id],
+  );
 
   const hasSpecs = Form.useWatch('has_specs', form);
   const watchStatus = Form.useWatch('status', form);
@@ -163,6 +181,7 @@ const ProductForm: React.FC = () => {
         service_tags: Array.isArray(product.service_tags) ? product.service_tags : [],
         ...(product.water_config ? {
           water_type: product.water_config.water_type,
+          base_product: product.water_config.base_product ?? undefined,
           is_bucket_deposit: product.water_config.is_bucket_deposit,
           deposit_price: Number(product.water_config.deposit_price) || 0,
           buy_count: product.water_config.buy_count,
@@ -191,6 +210,7 @@ const ProductForm: React.FC = () => {
     const payload = {
       product: productId,
       water_type: waterTypeValue,
+      base_product: waterTypeValue === 2 ? values.base_product : null,
       is_bucket_deposit: !!values.is_bucket_deposit,
       deposit_price: Number(values.deposit_price ?? 0),
       buy_count: Number(values.buy_count ?? 0),
@@ -638,6 +658,21 @@ const ProductForm: React.FC = () => {
                   <Option value={2}>促销套餐</Option>
                   <Option value={3}>配送费</Option>
                 </Select>
+              </Form.Item>
+              <Form.Item
+                name="base_product"
+                label="归属基础水种"
+                rules={[{ required: waterType === 2, message: '促销套餐必须归属水票类基础水种' }]}
+                extra={waterType === 2 ? '水票到账、押金、配送与佣金按基础水种归集' : '仅促销套餐需要'}
+              >
+                <Select
+                  showSearch
+                  allowClear
+                  optionFilterProp="label"
+                  placeholder="选择水票类基础商品"
+                  disabled={waterType !== 2}
+                  options={baseProductOptions}
+                />
               </Form.Item>
               <Form.Item name="allow_pickup" label="允许自提" valuePropName="checked">
                 <Checkbox>支持网点自提</Checkbox>

@@ -25,6 +25,7 @@ const WaterPackages: React.FC = () => {
     listLoader, filters, reloadToken,
   );
   const products = useOptions('/products/');
+  const waterConfigs = useOptions('/water/product-configs/');
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
@@ -36,6 +37,16 @@ const WaterPackages: React.FC = () => {
       label: `${item.title || item.name || item.id}${item.sku_code ? `（${item.sku_code}）` : ''}`,
     })),
     [products],
+  );
+
+  const baseOptions = useMemo(
+    () => waterConfigs
+      .filter((item: any) => item.water_type === 1)
+      .map((item: any) => ({
+        value: item.product,
+        label: item.product_name || `#${item.product}`,
+      })),
+    [waterConfigs],
   );
 
   const openModal = (record?: any) => {
@@ -160,6 +171,14 @@ const WaterPackages: React.FC = () => {
             render: (value, record: any) => value || `#${record.product}`,
           },
           {
+            title: '归属基础水种',
+            dataIndex: 'base_product_name',
+            width: 160,
+            render: (value: string, record: any) => (
+              record.water_type === 2 ? (value || <Tag color="red">未设置</Tag>) : '-'
+            ),
+          },
+          {
             title: '类型',
             dataIndex: 'water_type',
             width: 110,
@@ -246,6 +265,23 @@ const WaterPackages: React.FC = () => {
           </Form.Item>
           <Form.Item name="water_type" label="业务类型" rules={[{ required: true }]}>
             <Select options={WATER_TYPES} />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(prev, next) => prev.water_type !== next.water_type}>
+            {() => (form.getFieldValue('water_type') === 2 ? (
+              <Form.Item
+                name="base_product"
+                label="归属基础水种"
+                rules={[{ required: true, message: '促销套餐必须归属水票类基础水种' }]}
+                extra="水票到账、押金、配送与佣金均按基础水种归集"
+              >
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="选择水票类基础商品"
+                  options={baseOptions}
+                />
+              </Form.Item>
+            ) : null)}
           </Form.Item>
           <Space size={16} style={{ display: 'flex' }}>
             <Form.Item name="buy_count" label="购买桶数" style={{ width: 150 }}>

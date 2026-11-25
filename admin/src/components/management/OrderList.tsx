@@ -24,7 +24,11 @@ interface Order {
     id: number;
     username: string;
     email: string;
-  };
+    first_name?: string;
+    is_active?: boolean;
+  } | null;
+  receiver_name?: string;
+  receiver_phone?: string;
   created_at: string;
   updated_at: string;
 }
@@ -182,8 +186,8 @@ const OrderList: React.FC = () => {
       key: 'customer',
       render: (_: any, record: Order) => (
         <div>
-          <div>{record.user?.username || '-'}</div>
-          <div className="text-3" style={{ fontSize: 11.5 }}>{record.user?.email || '-'}</div>
+          <div>{record.user?.username || record.receiver_name || '-'}</div>
+          <div className="text-3" style={{ fontSize: 11.5 }}>{record.user?.email || record.receiver_phone || '-'}</div>
         </div>
       ),
     },

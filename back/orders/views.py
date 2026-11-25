@@ -75,7 +75,7 @@ def order_list(request):
     拆单（P4-3）：C 端只展示主单（子单进度在详情聚合呈现）；商户/管理端可见子单。
     """
     user = request.user
-    qs = Order.objects.select_related('merchant', 'channel').prefetch_related(
+    qs = Order.objects.select_related('merchant', 'channel', 'user', 'mall').prefetch_related(
         'items', 'sub_orders', 'sub_orders__items'
     ).all()
 
@@ -98,6 +98,15 @@ def order_list(request):
     channel = request.GET.get('channel')
     if channel:
         qs = qs.filter(channel__code=channel)
+    user_keyword = (request.GET.get('user') or '').strip()
+    if user_keyword:
+        from django.db.models import Q
+
+        qs = qs.filter(
+            Q(user__username__icontains=user_keyword)
+            | Q(user__email__icontains=user_keyword)
+            | Q(user__first_name__icontains=user_keyword)
+        )
 
     page = int(request.GET.get('page', 1))
     page_size = int(request.GET.get('page_size', 20))
@@ -120,8 +129,9 @@ def order_detail(request, pk):
     """订单详情（拆单主单聚合子单商品与状态）"""
     try:
         order = Order.objects.select_related('merchant', 'channel', 'mall', 'store__store').prefetch_related(
-            'items__product', 'items__sku', 'payments', 'refunds', 'reviews', 'aftersales',
-            'sub_orders__merchant', 'sub_orders__items__product', 'sub_orders__items__sku',
+            'items__product', 'items__base_product', 'items__sku', 'payments', 'refunds', 'reviews', 'aftersales',
+            'sub_orders__merchant', 'sub_orders__items__product', 'sub_orders__items__base_product',
+            'sub_orders__items__sku',
         ).get(pk=pk)
     except Order.DoesNotExist:
         return Response({'error': '订单不存在'}, status=404)

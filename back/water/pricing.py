@@ -25,7 +25,12 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
         for config in WaterProductConfig.objects.filter(
             product_id__in=product_ids, status=True,
             water_type__in=WATER_PACKAGE_TYPES,
-        ).select_related('product')
+        ).select_related('product', 'base_product')
+    }
+    base_ids = {config.base_product_id for config in configs.values() if config.base_product_id}
+    base_configs = {
+        config.product_id: config
+        for config in WaterProductConfig.objects.filter(product_id__in=base_ids)
     }
 
     lines = []
@@ -40,10 +45,12 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
             continue
         buckets = _line_buckets(config, quantity)
         total_buckets += buckets
+        base_config = base_configs.get(config.base_product_id) or config
         lines.append({
             'product_id': product.pk,
             'product_name': product.title,
             'config': config,
+            'base_config': base_config,
             'quantity': quantity,
             'buckets': buckets,
         })
@@ -74,8 +81,8 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
         covered = min(line['buckets'], remaining_paid)
         remaining_paid -= covered
         line['needed_buckets'] = line['buckets'] - covered
-        line['deposit_price'] = line['config'].deposit_price or Decimal('0.00')
-        needed_total += line['needed_buckets'] if line['config'].is_bucket_deposit else 0
+        line['deposit_price'] = line['base_config'].deposit_price or Decimal('0.00')
+        needed_total += line['needed_buckets'] if line['base_config'].is_bucket_deposit else 0
 
     if not is_delivery:
         selected = 0
@@ -91,7 +98,7 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
     left = selected
     deposit_amount = Decimal('0.00')
     for line in lines:
-        line_needed = line['needed_buckets'] if line['config'].is_bucket_deposit else 0
+        line_needed = line['needed_buckets'] if line['base_config'].is_bucket_deposit else 0
         take = min(left, line_needed)
         line['deposit_count'] = take
         line['deposit_amount'] = (line['deposit_price'] * take).quantize(Decimal('0.01'))
@@ -103,7 +110,7 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
     min_delivery = 0
     allow_pickup = True
     for line in lines:
-        config = line['config']
+        config = line['base_config']
         min_delivery = max(min_delivery, config.min_delivery_buckets or 0)
         allow_pickup = allow_pickup and config.allow_pickup
         fee = config.delivery_fee or Decimal('0.00')
@@ -116,7 +123,7 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
 
     delivery_fee = (max_once_fee + extra_fee).quantize(Decimal('0.01')) if is_delivery else Decimal('0.00')
 
-    deposit_prices = {line['deposit_price'] for line in lines if line['config'].is_bucket_deposit}
+    deposit_prices = {line['deposit_price'] for line in lines if line['base_config'].is_bucket_deposit}
     if len(deposit_prices) == 1:
         display_price = next(iter(deposit_prices))
     else:
@@ -141,7 +148,7 @@ def quote_water_order(user, items, *, delivery_type=DELIVERY_TYPE_DELIVERY, depo
                 'buy_count': line['config'].buy_count,
                 'give_buckets': line['config'].give_buckets,
                 'total_buckets': line['buckets'],
-                'expire_days': line['config'].expire_days,
+                'expire_days': line['base_config'].expire_days,
                 'deposit_price': str(line['deposit_price'].quantize(Decimal('0.01'))),
                 'needed_buckets': line['needed_buckets'],
                 'deposit_count': line['deposit_count'],

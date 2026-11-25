@@ -11,6 +11,12 @@ class ChannelSerializer(serializers.ModelSerializer):
         fields = ['id', 'code', 'name', 'is_active', 'sort_order', 'remark']
 
 
+class OrderUserBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'email', 'first_name', 'is_active']
+
+
 # 兼容旧接口的 OrderSerializer
 class OrderSerializer(serializers.ModelSerializer):
     user = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), required=False, allow_null=True)
@@ -60,16 +66,19 @@ class OrderItemCreateSerializer(serializers.Serializer):
 
 class OrderItemListSerializer(serializers.ModelSerializer):
     product = ProductSerializer(read_only=True)
+    base_product = ProductSerializer(read_only=True)
 
     class Meta:
         model = OrderItem
         fields = [
-            'id', 'product', 'sku', 'sku_code', 'specs_snapshot', 'quantity',
-            'unit_price', 'total_price', 'product_name', 'product_image'
+            'id', 'product', 'base_product', 'sku', 'sku_code', 'specs_snapshot',
+            'water_snapshot', 'quantity', 'unit_price', 'total_price',
+            'product_name', 'product_image'
         ]
 
 
 class OrderListSerializer(serializers.ModelSerializer):
+    user = OrderUserBriefSerializer(read_only=True)
     merchant_name = serializers.CharField(source='merchant.name', read_only=True)
     channel_code = serializers.CharField(source='channel.code', read_only=True)
     channel_name = serializers.CharField(source='channel.name', read_only=True)
@@ -78,15 +87,17 @@ class OrderListSerializer(serializers.ModelSerializer):
     items_count = serializers.SerializerMethodField()
     is_sub_order = serializers.SerializerMethodField()
     sub_orders_count = serializers.SerializerMethodField()
+    receiver_name = serializers.SerializerMethodField()
+    receiver_phone = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = [
-            'id', 'order_number', 'merchant', 'merchant_name',
+            'id', 'order_number', 'user', 'merchant', 'merchant_name',
             'parent_order_id', 'is_sub_order', 'sub_orders_count',
             'channel_code', 'channel_name', 'status', 'status_display', 'order_type',
             'total_amount', 'delivery_fee', 'deposit_amount', 'final_amount',
-            'items_count', 'created_at',
+            'items_count', 'receiver_name', 'receiver_phone', 'created_at',
         ]
 
     def get_items_count(self, obj):
@@ -94,6 +105,14 @@ class OrderListSerializer(serializers.ModelSerializer):
         if subs:
             return sum(len(sub.items.all()) for sub in subs)
         return obj.items.count()
+
+    def get_receiver_name(self, obj):
+        mall = getattr(obj, 'mall', None)
+        return mall.receiver_name if mall else ''
+
+    def get_receiver_phone(self, obj):
+        mall = getattr(obj, 'mall', None)
+        return mall.receiver_phone if mall else ''
 
     def get_is_sub_order(self, obj):
         return obj.parent_order_id is not None

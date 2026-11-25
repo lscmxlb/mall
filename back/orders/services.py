@@ -147,6 +147,33 @@ def _create_store_extension(order, channel_code, store, contact, pickup_code=Non
     )
 
 
+def _water_item_snapshot(product):
+    """冻结下单时的水业务配置与基础水种，历史订单不随现行配置变化。"""
+    from water.models import WaterProductConfig
+
+    config = WaterProductConfig.objects.filter(product=product).first()
+    if config is None:
+        return None, {}
+    base = config.base_product or product
+    base_config = config
+    if base.pk != product.pk:
+        base_config = WaterProductConfig.objects.filter(product=base).first() or config
+    snapshot = {
+        'water_type': config.water_type,
+        'base_product_id': base.pk,
+        'base_product_name': base.title,
+        'buy_count': config.buy_count,
+        'give_buckets': config.give_buckets,
+        'total_buckets': config.total_buckets,
+        'expire_days': base_config.expire_days,
+        'is_bucket_deposit': base_config.is_bucket_deposit,
+        'deposit_price': str(base_config.deposit_price),
+        'delivery_fee': str(base_config.delivery_fee),
+        'min_delivery_buckets': base_config.min_delivery_buckets,
+    }
+    return base, snapshot
+
+
 def _create_items_and_lock(order, item_snapshots, warehouse, user):
     """在指定订单下落订单项并写 sale_lock 流水（biz_ref 用该单自身编号）。"""
     for snap in item_snapshots:
@@ -156,10 +183,13 @@ def _create_items_and_lock(order, item_snapshots, warehouse, user):
             {'type': v.spec_type.name, 'value': v.name}
             for v in sku.specs.select_related('spec_type').all()
         ]
+        base_product, water_snapshot = _water_item_snapshot(product)
         OrderItem.objects.create(
             order=order,
             product=product,
             sku=sku,
+            base_product=base_product,
+            water_snapshot=water_snapshot,
             sku_code=sku.code,
             specs_snapshot=specs,
             product_name=product.title,
@@ -449,7 +479,7 @@ def pay_order(order, *, payment_method=None, operator=None, transaction_id='', r
         warehouse = _default_warehouse()
         for target in fulfillment_orders(order):
             for item in target.items.select_related('sku').all():
-                if warehouse:
+                if warehouse and item.sku_id:
                     record_movement(
                         sku=item.sku, warehouse=warehouse, biz_type='sale_out',
                         quantity=-item.quantity, locked_quantity=-item.quantity,
@@ -499,7 +529,7 @@ def cancel_order(order, *, operator=None, reason=''):
         warehouse = _default_warehouse()
         for target in fulfillment_orders(order):
             for item in target.items.select_related('sku').all():
-                if warehouse:
+                if warehouse and item.sku_id:
                     record_movement(
                         sku=item.sku, warehouse=warehouse, biz_type='sale_unlock',
                         locked_quantity=-item.quantity,
@@ -630,7 +660,7 @@ def return_order_stock(order, *, operator=None, reason=''):
     with transaction.atomic():
         for target in fulfillment_orders(order):
             for item in target.items.select_related('sku').all():
-                if warehouse:
+                if warehouse and item.sku_id:
                     movements.append(record_movement(
                         sku=item.sku, warehouse=warehouse, biz_type='refund_in',
                         quantity=item.quantity,

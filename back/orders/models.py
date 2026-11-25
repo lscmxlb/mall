@@ -296,9 +296,23 @@ class OrderItem(models.Model):
     订单项模型（D17：挂 SKU + 下单时快照）
     """
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items', verbose_name='订单')
-    product = models.ForeignKey(Product, on_delete=models.PROTECT, verbose_name='产品')
+    product = models.ForeignKey(
+        Product, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='order_items', verbose_name='产品',
+        help_text='历史订单可能已无对应现行商品，以快照字段为准',
+    )
     sku = models.ForeignKey(
-        'products.Sku', on_delete=models.PROTECT, related_name='order_items', verbose_name='SKU'
+        'products.Sku', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='order_items', verbose_name='SKU',
+    )
+    base_product = models.ForeignKey(
+        Product, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='base_order_items', verbose_name='基础水种',
+        help_text='水票/押金/配送/佣金按基础水种归集；历史订单可为空',
+    )
+    water_snapshot = models.JSONField(
+        default=dict, blank=True, verbose_name='水业务快照',
+        help_text='下单时的水业务类型、买赠、有效期、押金等配置快照',
     )
     quantity = models.PositiveIntegerField(default=1, verbose_name='数量', help_text='基本单位数量（库存/过账口径）')
     uom = models.ForeignKey(

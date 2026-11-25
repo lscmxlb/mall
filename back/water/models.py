@@ -87,7 +87,12 @@ class WaterProductConfig(models.Model):
 
     product = models.OneToOneField(
         'products.Product', on_delete=models.CASCADE,
-        related_name='water_config', verbose_name='基础商品',
+        related_name='water_config', verbose_name='销售商品',
+    )
+    base_product = models.ForeignKey(
+        'products.Product', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='water_base_configs', verbose_name='归属基础水种',
+        help_text='促销套餐必须归属一个水票类基础商品；水票/押金/配送/佣金按基础水种归集',
     )
     water_type = models.SmallIntegerField(
         choices=WATER_TYPE_CHOICES, default=0, verbose_name='业务类型',
@@ -123,6 +128,11 @@ class WaterProductConfig(models.Model):
         if not self.total_buckets:
             self.total_buckets = self.buy_count + self.give_buckets
         super().save(*args, **kwargs)
+
+    @property
+    def ticket_product(self):
+        """水票账户/押金/配送/佣金归集口径：套餐落到基础水种，基础/普通商品落到自身。"""
+        return self.base_product or self.product
 
     def __str__(self):
         return f'{self.product.title}（{self.total_buckets}桶）'
