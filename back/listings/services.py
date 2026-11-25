@@ -1,7 +1,13 @@
 """商城 listing 服务（D11）：listing 生命周期唯一入口。"""
 from django.utils import timezone
 
-from .models import DouyinListing, MallListing, StoreListing
+from .models import (
+    DouyinListing,
+    MallListing,
+    StoreListing,
+    WechatChannelsListing,
+    XiaohongshuListing,
+)
 
 
 def ensure_mall_listing(product):
@@ -52,6 +58,26 @@ def ensure_douyin_listing(product):
     except DouyinListing.DoesNotExist:
         pass
     listing, _ = DouyinListing.objects.get_or_create(product=product)
+    return listing
+
+
+def ensure_wechat_channels_listing(product):
+    """返回商品的视频号 listing；不存在则创建（幂等，默认已下架、待同步）。"""
+    try:
+        return product.wechat_channels_listing
+    except WechatChannelsListing.DoesNotExist:
+        pass
+    listing, _ = WechatChannelsListing.objects.get_or_create(product=product)
+    return listing
+
+
+def ensure_xiaohongshu_listing(product):
+    """返回商品的小红书 listing；不存在则创建（幂等，默认已下架、待同步）。"""
+    try:
+        return product.xiaohongshu_listing
+    except XiaohongshuListing.DoesNotExist:
+        pass
+    listing, _ = XiaohongshuListing.objects.get_or_create(product=product)
     return listing
 
 

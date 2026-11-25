@@ -52,8 +52,10 @@ import SettlementDetail from '../views/settlement/SettlementDetail';
 import TransactionList from '../views/settlement/TransactionList';
 import CommissionRuleList from '../views/settlement/CommissionRuleList';
 
-// 自媒体渠道（P4-6/D15）
+// 自媒体渠道（P4-6/D15、P4-7）
 import DouyinProducts from '../views/channels/DouyinProducts';
+import WechatChannelsProducts from '../views/channels/WechatChannelsProducts';
+import XiaohongshuProducts from '../views/channels/XiaohongshuProducts';
 
 // 评价管理
 import ReviewList from '../views/reviews/ReviewList';
@@ -287,8 +289,10 @@ const router = createBrowserRouter([
       { path: 'settlement/:id', element: <SettlementDetail /> },
       { path: 'settlement/transactions', element: <TransactionList /> },
       { path: 'settlement/commission-rules', element: <CommissionRuleList /> },
-      // 自媒体渠道路由（P4-6/D15）
+      // 自媒体渠道路由（P4-6/D15、P4-7）
       { path: 'channels/douyin', element: <DouyinProducts /> },
+      { path: 'channels/wechat-channels', element: <WechatChannelsProducts /> },
+      { path: 'channels/xiaohongshu', element: <XiaohongshuProducts /> },
       // 评价管理路由
       { path: 'reviews', element: <ReviewList /> },
       { path: 'reviews/:id', element: <ReviewDetail /> },
