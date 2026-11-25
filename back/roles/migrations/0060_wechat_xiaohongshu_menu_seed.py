@@ -74,7 +74,8 @@ def unseed_menus(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('roles', '0057_hr_attendance_menu_seed'),
+        # 远端已占用 0058/0059（桶装水 P1/P2 菜单），本迁移顺延为 0060
+        ('roles', '0059_water_p2_menu_seed'),
     ]
 
     operations = [
