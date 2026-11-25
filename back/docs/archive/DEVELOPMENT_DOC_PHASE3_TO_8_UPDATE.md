@@ -1,4 +1,8 @@
-# Django管理后台开发文档 - 阶段状态更新
+# Django管理后台开发文档 - 阶段状态更新（已归档）
+
+> **归档说明**（2026-11-24）：本文件是 2026-03-10 的旧计划，所描述的「第五至第八阶段」已由
+> 后续基线（`SAAS_ARCHITECTURE_BASELINE.md`、`COMPIERE_PARITY_SPEC.md`、`BULK_TRADE_SPEC.md`）
+> 取代，仅作历史留存；当前进度以 `back/docs/progress.md` 为准。
 
 > **更新时间**: 2026-03-10  
 > **当前状态**: 第三、四阶段基本完成，第五至第八阶段待开发
